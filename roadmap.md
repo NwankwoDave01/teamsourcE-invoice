@@ -1,5 +1,11 @@
 # Frontend SI → APP alignment
 
+## TS-Flow landing-page visual updates
+- [ ] Reduce trusted-company logo cards and image areas without changing marquee behavior
+- [ ] Refresh invoice-management presentation while preserving copy, screenshot tabs, enlargement and links
+- [ ] Build the responsive five-stage NRS flow with the supplied official logo
+- [ ] Verify desktop, tablet and mobile layouts; run available checks; inspect and commit the final diff
+
 ## Shared visual foundation and app shell (presentation only)
 - [x] Update semantic palette, typography and shared cards/buttons/tables/page headers
 - [x] Align responsive tenant/admin navigation and top bar without functional changes
