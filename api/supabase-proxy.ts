@@ -80,7 +80,7 @@ function isSameOriginBrowserRequest(req: ApiRequest): boolean {
     return typeof origin === "string" && hasSameOrigin(req);
   }
 
-  return fetchSite === "same-origin";
+  return fetchSite === "same-origin" && hasSameOrigin(req);
 }
 
 // Node Buffers are valid fetch bodies at runtime; copy into a plain Uint8Array for DOM typings.

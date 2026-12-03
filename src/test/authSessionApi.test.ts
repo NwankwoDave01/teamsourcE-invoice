@@ -55,7 +55,6 @@ function makeRequest(
     headers: {
       host: "app.example.com",
       origin: "https://app.example.com",
-      "x-forwarded-proto": "https",
       ...headers,
     },
   } as unknown as ApiRequest;
@@ -101,6 +100,14 @@ beforeEach(() => {
   vi.stubEnv("SUPABASE_URL", "https://project.supabase.co");
   vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "publishable-key");
   vi.stubEnv("AUTH_SITE_URL", "https://app.example.com");
+  vi.stubEnv("VERCEL", "");
+  vi.stubEnv("VERCEL_ENV", "");
+  vi.stubEnv("VERCEL_URL", "");
+  vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
+  vi.stubEnv("CODESPACES", "");
+  vi.stubEnv("CODESPACE_NAME", "");
+  vi.stubEnv("CODESPACE_PORT", "");
+  vi.stubEnv("DEV_ALLOWED_ORIGINS", "");
   mocks.auth.getSession.mockReset().mockResolvedValue({ data: { session: activeSession }, error: null });
   mocks.auth.getUser.mockReset().mockResolvedValue({ data: { user }, error: null });
   mocks.auth.refreshSession.mockReset().mockResolvedValue({ data: { session: activeSession }, error: null });
@@ -259,7 +266,7 @@ describe("Vercel-managed Supabase sessions", () => {
     vi.stubEnv("AUTH_SITE_URL", "http://localhost:8080");
     expect(registrationOrigin()).toBe("http://localhost:8080");
     const local = makeResponse();
-    await authHandler(makeRequest("POST", "/api/auth/register", registration, { host: "localhost:8080", origin: "http://localhost:8080", "x-forwarded-proto": "http" }), local.response);
+    await authHandler(makeRequest("POST", "/api/auth/register", registration, { host: "localhost:8080", origin: "http://localhost:8080" }), local.response);
     expect(local.result.statusCode).toBe(200);
     expect(mocks.auth.signUp.mock.calls[0][0].options.emailRedirectTo).toBe("http://localhost:8080/auth/confirm");
     vi.stubEnv("AUTH_SITE_URL", "https://preview.example.com");
@@ -525,6 +532,311 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(init.body).toBe(JSON.stringify({ action: "list", company_id: "company-target" }));
     expect(result.statusCode).toBe(200);
     expect([...new Headers(init.headers).values()].join(" ")).not.toContain("service_role");
+  });
+
+  it("accepts a canonical production Team request and forwards its authenticated session", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ok: true, members: [], invitations: [] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const { response, result } = makeResponse();
+
+    await supabaseHandler(
+      makeRequest("POST", "/api/supabase/functions/v1/tenant-admin", { action: "list", company_id: "company-a" }),
+      response,
+    );
+
+    expect(result.statusCode).toBe(200);
+    expect(mocks.auth.getUser).toHaveBeenCalledWith("user-access-token");
+    const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer user-access-token");
+  });
+
+  it("accepts the exact Codespaces login and Team proxy origin only in development", async () => {
+    const codespaceName = "cuddly-adventure-5gggj576v4xgf4gj7";
+    const codespacesOrigin = `https://${codespaceName}-8081.app.github.dev`;
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("CODESPACES", "true");
+    vi.stubEnv("CODESPACE_NAME", codespaceName);
+    vi.stubEnv("CODESPACE_PORT", "8081");
+
+    const login = makeResponse();
+    await authHandler(
+      makeRequest("POST", "/api/auth/login", {
+        email: "admin@example.test",
+        password: "example-password",
+        captchaToken: "example-captcha",
+      }, {
+        host: `${codespaceName}-8081.app.github.dev`,
+        origin: codespacesOrigin,
+      }),
+      login.response,
+    );
+    expect(login.result.statusCode).toBe(200);
+    expect(mocks.auth.signInWithPassword).toHaveBeenCalledOnce();
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ok: true, members: [], invitations: [] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const teamRequest = makeResponse();
+    await supabaseHandler(
+      makeRequest("POST", "/api/supabase/functions/v1/tenant-admin", { action: "list", company_id: "company-a" }, {
+        host: `${codespaceName}-8081.app.github.dev`,
+        origin: codespacesOrigin,
+      }),
+      teamRequest.response,
+    );
+    expect(teamRequest.result.statusCode).toBe(200);
+  });
+
+  it("rejects a different Codespace name, public port, and invalid configured port", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("CODESPACES", "true");
+    vi.stubEnv("CODESPACE_NAME", "cuddly-adventure-5gggj576v4xgf4gj7");
+    vi.stubEnv("CODESPACE_PORT", "8081");
+
+    for (const host of [
+      "other-codespace-8081.app.github.dev",
+      "cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+    ]) {
+      const { response, result } = makeResponse();
+      await authHandler(
+        makeRequest("POST", "/api/auth/login", {
+          email: "admin@example.test",
+          password: "example-password",
+          captchaToken: "example-captcha",
+        }, { host, origin: `https://${host}` }),
+        response,
+      );
+      expect(result.statusCode).toBe(403);
+    }
+
+    vi.stubEnv("CODESPACE_PORT", "8081abc");
+    const invalidPort = makeResponse();
+    const validHost = "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev";
+    await authHandler(
+      makeRequest("POST", "/api/auth/login", {
+        email: "admin@example.test",
+        password: "example-password",
+        captchaToken: "example-captcha",
+      }, { host: validHost, origin: `https://${validHost}` }),
+      invalidPort.response,
+    );
+    expect(invalidPort.result.statusCode).toBe(403);
+    expect(mocks.auth.signInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it("rejects Codespaces origins in production even when Codespaces runtime metadata is set", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("CODESPACES", "true");
+    vi.stubEnv("CODESPACE_NAME", "cuddly-adventure-5gggj576v4xgf4gj7");
+    vi.stubEnv("CODESPACE_PORT", "8081");
+    const { response, result } = makeResponse();
+    await authHandler(
+      makeRequest("POST", "/api/auth/login", {
+        email: "admin@example.test",
+        password: "example-password",
+        captchaToken: "example-captcha",
+      }, {
+        host: "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+      }),
+      response,
+    );
+    expect(result.statusCode).toBe(403);
+    expect(mocks.auth.signInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it("accepts Codespaces forwarding only for the matching local API authority", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("CODESPACES", "true");
+    vi.stubEnv("CODESPACE_NAME", "cuddly-adventure-5gggj576v4xgf4gj7");
+    vi.stubEnv("CODESPACE_PORT", "8081");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]", { status: 200 })));
+    const { response, result } = makeResponse();
+
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "localhost:8081",
+        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        "x-forwarded-host": "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        "x-forwarded-proto": "https",
+      }),
+      response,
+    );
+    expect(result.statusCode).toBe(200);
+
+    const otherLocalPort = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "localhost:8080",
+        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        "x-forwarded-host": "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        "x-forwarded-proto": "https",
+      }),
+      otherLocalPort.response,
+    );
+    expect(otherLocalPort.result.statusCode).toBe(403);
+  });
+
+  it("accepts only the current Vercel preview origin, not the production origin", async () => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("VERCEL_URL", "preview-abc.vercel.app");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 200 })));
+
+    const preview = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "preview-abc.vercel.app",
+        origin: "https://preview-abc.vercel.app",
+      }),
+      preview.response,
+    );
+    expect(preview.result.statusCode).toBe(200);
+
+    const production = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices"),
+      production.response,
+    );
+    expect(production.result.statusCode).toBe(403);
+  });
+
+  it("accepts trusted Vercel forwarding only for a known deployment host", async () => {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("VERCEL_URL", "deployment-abc.vercel.app");
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "app.example.com");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]", { status: 200 })));
+    const { response, result } = makeResponse();
+
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "deployment-abc.vercel.app",
+        origin: "https://app.example.com",
+        "x-forwarded-host": "app.example.com",
+        "x-forwarded-proto": "https",
+      }),
+      response,
+    );
+
+    expect(result.statusCode).toBe(200);
+  });
+
+  it("rejects untrusted forwarded headers and mismatched hosts", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const forwarded = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        "x-forwarded-host": "app.example.com",
+        "x-forwarded-proto": "https",
+      }),
+      forwarded.response,
+    );
+    expect(forwarded.result.statusCode).toBe(403);
+
+    const mismatch = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "attacker.example",
+        origin: "https://app.example.com",
+      }),
+      mismatch.response,
+    );
+    expect(mismatch.result.statusCode).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts local development only in development mode", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]", { status: 200 })));
+    const local = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "localhost:5173",
+        origin: "http://localhost:5173",
+      }),
+      local.response,
+    );
+    expect(local.result.statusCode).toBe(200);
+
+    vi.stubEnv("NODE_ENV", "production");
+    const production = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "localhost:5173",
+        origin: "http://localhost:5173",
+      }),
+      production.response,
+    );
+    expect(production.result.statusCode).toBe(403);
+
+    const missingProductionOrigin = makeResponse();
+    const requestWithoutOrigin = makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+      host: "localhost:5173",
+      "sec-fetch-site": "same-origin",
+    });
+    delete requestWithoutOrigin.headers.origin;
+    await supabaseHandler(requestWithoutOrigin, missingProductionOrigin.response);
+    expect(missingProductionOrigin.result.statusCode).toBe(403);
+  });
+
+  it("uses same-origin Fetch Metadata when Origin is absent, and rejects malformed origins", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]", { status: 200 })));
+    const sameOrigin = makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+      "sec-fetch-site": "same-origin",
+    });
+    delete sameOrigin.headers.origin;
+    const accepted = makeResponse();
+    await supabaseHandler(sameOrigin, accepted.response);
+    expect(accepted.result.statusCode).toBe(200);
+
+    const malformed = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, { origin: "not-an-origin" }),
+      malformed.response,
+    );
+    expect(malformed.result.statusCode).toBe(403);
+  });
+
+  it("keeps unauthenticated and non-admin Team requests unauthorized by the backend", async () => {
+    mocks.auth.getSession.mockResolvedValueOnce({ data: { session: null }, error: null });
+    const unauthenticated = makeResponse();
+    await supabaseHandler(
+      makeRequest("POST", "/api/supabase/functions/v1/tenant-admin", { action: "list", company_id: "company-a" }),
+      unauthenticated.response,
+    );
+    expect(unauthenticated.result.statusCode).toBe(401);
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ok: false, error: "Forbidden: active company administrator permission required" }),
+      { status: 403, headers: { "content-type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const staffRequest = makeResponse();
+    await supabaseHandler(
+      makeRequest("POST", "/api/supabase/functions/v1/tenant-admin", { action: "list", company_id: "company-a" }),
+      staffRequest.response,
+    );
+    expect(staffRequest.result.statusCode).toBe(403);
+  });
+
+  it("does not add permissive CORS behavior for OPTIONS on the same-origin proxy", async () => {
+    const { response, result } = makeResponse();
+    await supabaseHandler(
+      makeRequest("OPTIONS", "/api/supabase/functions/v1/tenant-admin", {}),
+      response,
+    );
+    expect(result.statusCode).toBe(405);
+    expect(result.getHeader("access-control-allow-origin")).toBeUndefined();
   });
 
   it.each(["GET", "HEAD"])("rejects %s requests to Edge Functions", async (method) => {

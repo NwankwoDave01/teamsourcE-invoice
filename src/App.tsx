@@ -36,6 +36,11 @@ import Reports from "./pages/tenant/Reports";
 import Team from "./pages/tenant/Team";
 import TenantSettings from "./pages/tenant/Settings";
 import AuditLogs from "./pages/tenant/AuditLogs";
+import ChartOfAccounts from "./pages/tenant/ChartOfAccounts";
+import AccountingSetup from "./pages/tenant/AccountingSetup";
+import JournalEntries from "./pages/tenant/JournalEntries";
+import JournalComposer from "./pages/tenant/JournalComposer";
+import JournalDetail from "./pages/tenant/JournalDetail";
 
 import AdminOverview from "./pages/admin/Overview";
 import AdminCompanies from "./pages/admin/Companies";
@@ -87,6 +92,12 @@ const App = () => (
             <Route path="team" element={<Team />} />
             <Route path="settings" element={<TenantSettings />} />
             <Route path="audit-logs" element={<AuditLogs />} />
+            <Route path="accounting/chart-of-accounts" element={<ChartOfAccounts />} />
+            <Route path="accounting/setup" element={<AccountingSetup />} />
+            <Route path="accounting/journals" element={<JournalEntries />} />
+            <Route path="accounting/journals/new" element={<JournalComposer />} />
+            <Route path="accounting/journals/:journalId/edit" element={<JournalComposer />} />
+            <Route path="accounting/journals/:journalId" element={<JournalDetail />} />
               </Route>
             </Route>
 

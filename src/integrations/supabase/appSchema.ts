@@ -1,10 +1,108 @@
 import type { Database, Json } from "./types";
 
-// Frontend-only additions evidenced by checked-in migrations; generated types
-// remain untouched and the existing authenticated client is reused unchanged.
+export type AccountingAccountType = "asset" | "liability" | "equity" | "revenue" | "expense";
+export type AccountingNormalBalance = "debit" | "credit";
+export type AccountingPeriodStatus = "open" | "closed" | "locked";
+export type AccountingFiscalYearStatus = "open" | "closed";
+export type AccountingJournalStatus = "draft" | "submitted" | "approved" | "rejected" | "posted" | "reversed";
+
+export type AccountingChartAccount = {
+  id: string;
+  company_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountingAccountType;
+  account_subtype: string | null;
+  normal_balance: AccountingNormalBalance;
+  parent_account_id: string | null;
+  is_control_account: boolean;
+  allow_manual_posting: boolean;
+  is_active: boolean;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AccountingSettings = {
+  company_id: string;
+  base_currency: string;
+  decimal_places: number;
+  require_separate_approver: boolean;
+};
+
+export type AccountingFiscalYear = {
+  id: string;
+  company_id: string;
+  name: string;
+  starts_on: string;
+  ends_on: string;
+  status: AccountingFiscalYearStatus;
+  created_at?: string;
+};
+
+export type AccountingPeriod = {
+  id: string;
+  company_id: string;
+  fiscal_year_id: string;
+  name: string;
+  starts_on: string;
+  ends_on: string;
+  status: AccountingPeriodStatus;
+  created_at?: string;
+};
+
+export type AccountingJournalEntry = {
+  id: string;
+  company_id: string;
+  journal_date: string;
+  period_id: string;
+  description: string;
+  reference: string | null;
+  currency: string | null;
+  status: AccountingJournalStatus;
+  created_at?: string;
+  created_by?: string | null;
+  submitted_at?: string | null;
+  submitted_by?: string | null;
+  approved_at?: string | null;
+  approved_by?: string | null;
+  rejected_at?: string | null;
+  rejected_by?: string | null;
+  rejection_reason?: string | null;
+  posted_at?: string | null;
+  posted_by?: string | null;
+  reversed_by_id?: string | null;
+  reversal_of_id?: string | null;
+  entry_number?: string | null;
+};
+
+export type AccountingJournalLine = {
+  id?: string;
+  company_id?: string;
+  journal_entry_id?: string;
+  account_id: string;
+  description?: string | null;
+  debit: number;
+  credit: number;
+  line_number?: number;
+};
+
+export type AccountingAuditEntry = {
+  id?: string;
+  company_id: string;
+  entity_type?: string;
+  entity_id?: string;
+  action?: string;
+  actor_id?: string | null;
+  details?: Json | null;
+  created_at?: string;
+};
+
+// Frontend-only additions from deployed contracts and checked-in migrations;
+// generated types and the existing authenticated client remain unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -55,11 +153,127 @@ export type AppDatabase = Omit<Database, "public"> & {
           line_uuid?: string | null;
         };
       };
+      accounting_chart_of_accounts: {
+        Row: AccountingChartAccount;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      accounting_settings: { Row: AccountingSettings; Insert: never; Update: never; Relationships: [] };
+      accounting_fiscal_years: { Row: AccountingFiscalYear; Insert: never; Update: never; Relationships: [] };
+      accounting_periods: { Row: AccountingPeriod; Insert: never; Update: never; Relationships: [] };
+      accounting_journal_entries: { Row: AccountingJournalEntry; Insert: never; Update: never; Relationships: [] };
+      accounting_journal_lines: { Row: AccountingJournalLine; Insert: never; Update: never; Relationships: [] };
+      accounting_audit_log: { Row: AccountingAuditEntry; Insert: never; Update: never; Relationships: [] };
     };
     Functions: Database["public"]["Functions"] & {
       update_invoice_atomic: {
         Args: { p_invoice_id: string; p_company_id: string; p_header: Json; p_lines: Json };
         Returns: Json;
+      };
+      accounting_create_account: {
+        Args: {
+          p_company_id: string;
+          p_account_code: string;
+          p_account_name: string;
+          p_account_type: string;
+          p_normal_balance: string;
+          p_account_subtype?: string | null;
+          p_parent_account_id?: string | null;
+          p_is_control_account?: boolean;
+          p_allow_manual_posting?: boolean;
+          p_description?: string | null;
+        };
+        Returns: string;
+      };
+      accounting_update_account: {
+        Args: {
+          p_company_id: string;
+          p_account_id: string;
+          p_account_name: string;
+          p_account_subtype?: string | null;
+          p_parent_account_id?: string | null;
+          p_is_control_account?: boolean;
+          p_allow_manual_posting?: boolean;
+          p_description?: string | null;
+          p_is_active?: boolean;
+        };
+        Returns: undefined;
+      };
+      accounting_update_settings: {
+        Args: {
+          p_company_id: string;
+          p_base_currency?: string;
+          p_decimal_places?: number;
+          p_require_separate_approver?: boolean;
+        };
+        Returns: unknown;
+      };
+      accounting_create_fiscal_year: {
+        Args: { p_company_id: string; p_name: string; p_starts_on: string; p_ends_on: string };
+        Returns: unknown;
+      };
+      accounting_close_fiscal_year: {
+        Args: { p_company_id: string; p_fiscal_year_id: string };
+        Returns: unknown;
+      };
+      accounting_create_period: {
+        Args: { p_company_id: string; p_fiscal_year_id: string; p_name: string; p_starts_on: string; p_ends_on: string };
+        Returns: unknown;
+      };
+      accounting_set_period_status: {
+        Args: { p_company_id: string; p_period_id: string; p_status: string };
+        Returns: unknown;
+      };
+      accounting_create_journal: {
+        Args: {
+          p_company_id: string;
+          p_journal_date: string;
+          p_period_id: string;
+          p_description: string;
+          p_lines: Json;
+          p_reference?: string;
+          p_currency?: string;
+        };
+        Returns: unknown;
+      };
+      accounting_update_draft_journal: {
+        Args: {
+          p_company_id: string;
+          p_journal_id: string;
+          p_journal_date: string;
+          p_period_id: string;
+          p_description: string;
+          p_lines: Json;
+          p_reference?: string;
+        };
+        Returns: unknown;
+      };
+      accounting_submit_journal: {
+        Args: { p_company_id: string; p_journal_id: string };
+        Returns: unknown;
+      };
+      accounting_approve_journal: {
+        Args: { p_company_id: string; p_journal_id: string };
+        Returns: unknown;
+      };
+      accounting_reject_journal: {
+        Args: { p_company_id: string; p_journal_id: string; p_reason: string };
+        Returns: unknown;
+      };
+      accounting_post_journal: {
+        Args: { p_company_id: string; p_journal_id: string };
+        Returns: unknown;
+      };
+      accounting_reverse_journal: {
+        Args: {
+          p_company_id: string;
+          p_journal_id: string;
+          p_reversal_date: string;
+          p_period_id: string;
+          p_reason: string;
+        };
+        Returns: unknown;
       };
     };
   };

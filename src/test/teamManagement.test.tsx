@@ -1,7 +1,10 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Team from "@/pages/tenant/Team";
+import { TenantSidebar } from "@/components/shell/TenantSidebar";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { parseTeam, tenantRoles } from "@/lib/tenantAdmin";
 import { useInviteTeamMember } from "@/hooks/useCompanyData";
 
@@ -14,6 +17,9 @@ let client: QueryClient;
 function openTeam() {
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><Team /></QueryClientProvider>);
+}
+function openSidebar() {
+  render(<MemoryRouter initialEntries={["/app/team"]}><SidebarProvider><TenantSidebar /></SidebarProvider></MemoryRouter>);
 }
 beforeEach(() => {
   mocks.roles = ["company_admin"];
@@ -40,6 +46,15 @@ describe("tenant team management", () => {
     mocks.roles = ["staff_user"]; openTeam();
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Invite member" })).not.toBeInTheDocument();
+  });
+  it("shows Team navigation to company admins and hides it from staff", () => {
+    openSidebar();
+    expect(screen.getByRole("link", { name: "Team" })).toHaveAttribute("href", "/app/team");
+    cleanup();
+
+    mocks.roles = ["staff_user"];
+    openSidebar();
+    expect(screen.queryByRole("link", { name: "Team" })).not.toBeInTheDocument();
   });
   it("offers exactly the three supported tenant roles, never super_admin", () => {
     expect([...tenantRoles]).toEqual(["company_admin", "finance_officer", "staff_user"]);

@@ -7,7 +7,7 @@ import type { ApiHandler, ApiRequest, ApiResponse } from "./api/_lib/vercel";
 import authHandler from "./api/auth/[action]";
 import supabaseHandler from "./api/supabase-proxy";
 
-function localApiFunctions(): Plugin {
+function localApiFunctions(isDevelopmentServer: boolean): Plugin {
   const handlers: Record<string, ApiHandler> = {
     auth: authHandler,
     supabase: supabaseHandler,
@@ -16,6 +16,29 @@ function localApiFunctions(): Plugin {
   return {
     name: "local-api-functions",
     configureServer(server) {
+      if (
+        isDevelopmentServer &&
+        process.env.NODE_ENV !== "production" &&
+        process.env.VERCEL_ENV !== "production" &&
+        process.env.CODESPACES === "true"
+      ) {
+        delete process.env.CODESPACE_PORT;
+        const httpServer = server.httpServer;
+        if (httpServer) {
+          httpServer.once("listening", () => {
+            const address = httpServer.address();
+            const port = address && typeof address === "object" ? address.port : null;
+            if (typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535) {
+              process.env.CODESPACE_PORT = String(port);
+            } else {
+              delete process.env.CODESPACE_PORT;
+            }
+          });
+        } else {
+          delete process.env.CODESPACE_PORT;
+        }
+      }
+
       server.middlewares.use(async (req, res, next) => {
         const requestUrl = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
         const route = requestUrl.pathname.startsWith("/api/auth/")
@@ -95,7 +118,7 @@ function localApiFunctions(): Plugin {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   process.env.SUPABASE_URL ??= env.SUPABASE_URL;
   process.env.SUPABASE_PUBLISHABLE_KEY ??= env.SUPABASE_PUBLISHABLE_KEY;
@@ -109,7 +132,7 @@ export default defineConfig(({ mode }) => {
         overlay: false,
       },
     },
-    plugins: [localApiFunctions(), react(), mode === "development" && componentTagger()].filter(Boolean),
+    plugins: [localApiFunctions(command === "serve" && mode === "development"), react(), mode === "development" && componentTagger()].filter(Boolean),
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),
