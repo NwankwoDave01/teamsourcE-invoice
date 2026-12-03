@@ -2,6 +2,7 @@ import {
   LayoutDashboard, Users, Package, FileText, FilePlus2,
   BarChart3, UserCog, Settings, ScrollText, ChevronsLeft,
   ChevronDown, List, UserPlus, PackagePlus,
+  BookOpen,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link, useLocation } from "react-router-dom";
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "@/components/shared/BrandMark";
+import { useAuth } from "@/contexts/AuthContext";
 
 const main = [
   { title: "Dashboard", url: "/app/dashboard", icon: LayoutDashboard },
@@ -53,10 +55,16 @@ const admin = [
   { title: "Audit Logs", url: "/app/audit-logs", icon: ScrollText },
 ];
 
+const accounting = [
+  { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen },
+];
+
 export function TenantSidebar() {
   const { state, toggleSidebar } = useSidebar();
+  const { roles } = useAuth();
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
+  const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
 
   const renderItems = (items: typeof main) => (
     <SidebarMenu>
@@ -150,6 +158,12 @@ export function TenantSidebar() {
           <SidebarGroupLabel className="text-sidebar-foreground/70">Invoicing</SidebarGroupLabel>
           <SidebarGroupContent>{renderItems(invoicing)}</SidebarGroupContent>
         </SidebarGroup>
+        {canAccessAccounting && (
+          <SidebarGroup>
+            <SidebarGroupLabel className="text-sidebar-foreground/70">Accounting</SidebarGroupLabel>
+            <SidebarGroupContent>{renderItems(accounting)}</SidebarGroupContent>
+          </SidebarGroup>
+        )}
         <SidebarGroup>
           <SidebarGroupLabel className="text-sidebar-foreground/70">Administration</SidebarGroupLabel>
           <SidebarGroupContent>{renderItems(admin)}</SidebarGroupContent>
