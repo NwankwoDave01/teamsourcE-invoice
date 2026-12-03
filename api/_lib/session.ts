@@ -71,41 +71,7 @@ export function createAuthClient(req: ApiRequest, res: ApiResponse) {
 export function hasSameOrigin(req: ApiRequest): boolean {
   const originHeader = readSingleHeader(req.headers.origin);
   const hostHeader = readSingleHeader(req.headers.host);
-  const parsedOrigin = originHeader ? parseOrigin(originHeader) : null;
-  const normalizedHost = hostHeader ? normalizeAuthority(hostHeader) : null;
-  const codespaces = codespacesDevelopmentConfig();
-  const forwardedHost = readSingleHeader(req.headers["x-forwarded-host"]);
-  const forwardedProtocol = readSingleHeader(req.headers["x-forwarded-proto"]);
-  const fetchSiteHeader = readSingleHeader(req.headers["sec-fetch-site"]);
-  const fetchSite = fetchSiteHeader?.toLowerCase();
-  const secFetchSitePasses = fetchSiteHeader !== null &&
-    (fetchSite === undefined || fetchSite === "same-origin");
-  const diagnostic = (reason: string): false => {
-    if (
-      process.env.NODE_ENV === "development" &&
-      process.env.VERCEL_ENV !== "production"
-    ) {
-      console.warn("[origin-guard] rejected", {
-        originExists: req.headers.origin !== undefined,
-        normalizedOrigin: parsedOrigin?.origin ?? null,
-        hostExists: req.headers.host !== undefined,
-        normalizedAuthority: normalizedHost,
-        codespacesEnabled: process.env.CODESPACES === "true",
-        codespaceNameExists: Boolean(process.env.CODESPACE_NAME),
-        codespacePortExists: Boolean(process.env.CODESPACE_PORT),
-        codespacesOriginMatches: Boolean(
-          parsedOrigin && codespaces?.origin.origin === parsedOrigin.origin,
-        ),
-        forwardedHostExists: req.headers["x-forwarded-host"] !== undefined,
-        forwardedProtocolExists: req.headers["x-forwarded-proto"] !== undefined,
-        secFetchSitePasses,
-        rejectionReason: reason,
-      });
-    }
-    return false;
-  };
-  if (originHeader === null) return diagnostic("origin-header-missing-or-malformed");
-  if (hostHeader === null || !hostHeader) return diagnostic("host-header-missing-or-malformed");
+  if (originHeader === null || hostHeader === null || !hostHeader) return false;
 
   const previewOrigin = vercelPreviewOrigin();
   const configuredOrigin = configuredSiteOrigin();
@@ -117,36 +83,28 @@ export function hasSameOrigin(req: ApiRequest): boolean {
   try {
     const requestOrigin = originHeader === undefined
       ? (isProduction() ? expectedOrigin : developmentOrigin(hostHeader))
-      : parsedOrigin;
-    if (!requestOrigin) return diagnostic("origin-unparseable-or-no-development-origin-configured");
+      : parseOrigin(originHeader);
+    if (!requestOrigin) return false;
 
     if (expectedOrigin) {
-      if (requestOrigin.origin !== expectedOrigin.origin) {
-        return diagnostic("origin-does-not-match-configured-deployment-origin");
-      }
+      if (requestOrigin.origin !== expectedOrigin.origin) return false;
     } else if (!isAllowedDevelopmentOrigin(requestOrigin)) {
-      return diagnostic("origin-not-allowed-by-development-policy");
+      return false;
     }
 
     if (originHeader === undefined) {
-      if (fetchSite !== "same-origin") {
-        return diagnostic("origin-missing-without-same-origin-fetch-metadata");
-      }
+      const fetchSiteHeader = readSingleHeader(req.headers["sec-fetch-site"]);
+      if (fetchSiteHeader?.toLowerCase() !== "same-origin") return false;
     }
 
-    const authorityFailure = trustedRequestAuthorityFailure(
-      req,
-      hostHeader,
-      requestOrigin,
-      forwardedHost,
-      forwardedProtocol,
-    );
-    if (authorityFailure) return diagnostic(authorityFailure);
+    if (!isTrustedRequestAuthority(req, hostHeader, requestOrigin)) return false;
 
-    if (!secFetchSitePasses) return diagnostic("fetch-site-is-not-same-origin");
-    return true;
+    const fetchSiteHeader = readSingleHeader(req.headers["sec-fetch-site"]);
+    if (fetchSiteHeader === null) return false;
+    const fetchSite = fetchSiteHeader?.toLowerCase();
+    return fetchSite === undefined || fetchSite === "same-origin";
   } catch {
-    return diagnostic("origin-validation-exception");
+    return false;
   }
 }
 
@@ -270,33 +228,27 @@ function developmentOrigin(host: string): URL | null {
   }
 }
 
-function trustedRequestAuthorityFailure(
-  req: ApiRequest,
-  host: string,
-  origin: URL,
-  forwardedHost: string | undefined | null,
-  forwardedProtocol: string | undefined | null,
-): string | null {
+function isTrustedRequestAuthority(req: ApiRequest, host: string, origin: URL): boolean {
   const normalizedHost = normalizeAuthority(host);
-  if (!normalizedHost) return "host-authority-invalid";
+  if (!normalizedHost) return false;
 
-  if (forwardedHost === null || forwardedProtocol === null) return "forwarded-header-malformed";
+  const forwardedHost = readSingleHeader(req.headers["x-forwarded-host"]);
+  const forwardedProtocol = readSingleHeader(req.headers["x-forwarded-proto"]);
+  if (forwardedHost === null || forwardedProtocol === null) return false;
 
   const isVercel = process.env.VERCEL === "1";
   const codespaces = codespacesDevelopmentConfig();
   const isCodespaces = codespaces?.origin.origin === origin.origin;
   if (!isVercel && !isCodespaces && (forwardedHost !== undefined || forwardedProtocol !== undefined)) {
-    return "forwarded-headers-not-from-known-infrastructure";
+    return false;
   }
   if (forwardedProtocol && `${forwardedProtocol.toLowerCase()}:` !== origin.protocol) {
-    return "forwarded-protocol-does-not-match-origin";
+    return false;
   }
 
   const expectedHost = origin.host.toLowerCase();
   if (normalizedHost.toLowerCase() === expectedHost) {
-    return forwardedHost === undefined || normalizeAuthority(forwardedHost)?.toLowerCase() === expectedHost
-      ? null
-      : "forwarded-host-does-not-match-origin";
+    return forwardedHost === undefined || normalizeAuthority(forwardedHost)?.toLowerCase() === expectedHost;
   }
 
   if (isCodespaces) {
@@ -308,25 +260,17 @@ function trustedRequestAuthorityFailure(
     return localApiHost.includes(normalizedHost.toLowerCase()) &&
       forwardedHost !== undefined &&
       normalizeAuthority(forwardedHost)?.toLowerCase() === expectedHost &&
-      forwardedProtocol?.toLowerCase() === "https"
-      ? null
-      : "codespaces-local-authority-or-forwarded-headers-mismatch";
+      forwardedProtocol?.toLowerCase() === "https";
   }
 
-  if (!isVercel || !forwardedHost || !forwardedProtocol) {
-    return "request-authority-does-not-match-origin";
-  }
-  if (normalizeAuthority(forwardedHost)?.toLowerCase() !== expectedHost) {
-    return "forwarded-host-does-not-match-origin";
-  }
+  if (!isVercel || !forwardedHost || !forwardedProtocol) return false;
+  if (normalizeAuthority(forwardedHost)?.toLowerCase() !== expectedHost) return false;
 
   const knownDeploymentHosts = [
     process.env.VERCEL_URL,
     process.env.VERCEL_PROJECT_PRODUCTION_URL,
   ].flatMap((value) => value ? [normalizeAuthority(value)?.toLowerCase()] : []);
-  return knownDeploymentHosts.includes(normalizedHost.toLowerCase())
-    ? null
-    : "host-is-not-a-known-vercel-deployment-host";
+  return knownDeploymentHosts.includes(normalizedHost.toLowerCase());
 }
 
 export async function getAuthenticatedSession(client: ReturnType<typeof createAuthClient>) {
