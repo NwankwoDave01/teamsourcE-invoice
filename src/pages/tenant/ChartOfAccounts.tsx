@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Loader2, MoreHorizontal, Pencil, Plus, Search, TriangleAlert } from "lucide-react";
 import { Navigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -37,6 +37,15 @@ export default function ChartOfAccounts() {
   const [editingAccount, setEditingAccount] = useState<AccountingChartAccount | null>(null);
   const [deactivatingAccount, setDeactivatingAccount] = useState<AccountingChartAccount | null>(null);
   const accounts = accountsQuery.data ?? EMPTY_ACCOUNTS;
+
+  useEffect(() => {
+    setSearch("");
+    setTypeFilter("all");
+    setStatusFilter("all");
+    setCreateOpen(false);
+    setEditingAccount(null);
+    setDeactivatingAccount(null);
+  }, [companyId]);
 
   const accountById = useMemo(() => new Map(accounts.map((account) => [account.id, account])), [accounts]);
   const summary = useMemo(() => ({

@@ -39,6 +39,8 @@ const mocks = vi.hoisted(() => ({
   useChartOfAccounts: vi.fn(),
 }));
 
+let latestQueryClient: QueryClient;
+
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: mocks.from, rpc: mocks.rpc } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => mocks.auth }));
 vi.mock("@/hooks/useAccountingChartOfAccounts", () => ({
@@ -79,16 +81,16 @@ const draft = (overrides: Partial<AccountDraft> = {}): AccountDraft => ({
 });
 
 function renderPage() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  latestQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={latestQueryClient}>
       <MemoryRouter initialEntries={["/app/accounting/chart-of-accounts"]}>
         <Routes>
           <Route path="/app/accounting/chart-of-accounts" element={<ChartOfAccounts />} />
           <Route path="/app/dashboard" element={<p>Dashboard destination</p>} />
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
 }
 
@@ -330,5 +332,30 @@ describe("Chart of Accounts interface", () => {
     expect(screen.getAllByText("1").length).toBeGreaterThan(0);
     fireEvent.change(screen.getByRole("textbox", { name: "Search accounts" }), { target: { value: "missing" } });
     expect(screen.getByText("No matching accounts")).toBeInTheDocument();
+  });
+
+  it("clears account selection and filters when the active company changes", async () => {
+    mocks.query.data = [account];
+    const view = renderPage();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search accounts" }), { target: { value: "Cash" } });
+    const actions = screen.getByRole("button", { name: "Actions for Cash" });
+    fireEvent.pointerDown(actions, { pointerId: 1, button: 0 });
+    fireEvent.keyDown(actions, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    expect(screen.getByText("Edit account")).toBeInTheDocument();
+
+    mocks.auth.companyId = "company-2";
+    mocks.query.data = [];
+    view.rerender(
+      <QueryClientProvider client={latestQueryClient}>
+        <MemoryRouter initialEntries={["/app/accounting/chart-of-accounts"]}>
+          <Routes><Route path="/app/accounting/chart-of-accounts" element={<ChartOfAccounts />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.queryByText("Edit account")).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "Search accounts" })).toHaveValue("");
+    expect(screen.getByText("No accounts yet")).toBeInTheDocument();
   });
 });

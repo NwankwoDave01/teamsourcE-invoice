@@ -12,6 +12,12 @@ global.IntersectionObserver = class IntersectionObserver {
   takeRecords(): IntersectionObserverEntry[] { return []; }
 };
 
+Object.defineProperties(Element.prototype, {
+  hasPointerCapture: { configurable: true, writable: true, value: () => false },
+  setPointerCapture: { configurable: true, writable: true, value: () => {} },
+  releasePointerCapture: { configurable: true, writable: true, value: () => {} },
+});
+
 Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: (query: string) => ({
