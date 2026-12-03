@@ -67,6 +67,8 @@ export function TenantSidebar() {
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
+  const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
+  const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
 
   const renderItems = (items: typeof main) => (
     <SidebarMenu>
@@ -168,7 +170,7 @@ export function TenantSidebar() {
         )}
         <SidebarGroup>
           <SidebarGroupLabel className="text-sidebar-foreground/70">Administration</SidebarGroupLabel>
-          <SidebarGroupContent>{renderItems(admin)}</SidebarGroupContent>
+          <SidebarGroupContent>{renderItems(adminItems)}</SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
 

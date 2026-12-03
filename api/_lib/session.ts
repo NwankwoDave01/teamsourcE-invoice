@@ -2,7 +2,8 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { parse, serialize } from "cookie";
 import type { ApiRequest, ApiResponse } from "./vercel.js";
 
-const isProduction = () => process.env.NODE_ENV === "production";
+const isProduction = () =>
+  process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
 
 export function setPrivateResponseHeaders(res: ApiResponse) {
   res.setHeader("Cache-Control", "private, no-store, max-age=0");
@@ -68,19 +69,188 @@ export function createAuthClient(req: ApiRequest, res: ApiResponse) {
 }
 
 export function hasSameOrigin(req: ApiRequest): boolean {
-  const origin = req.headers.origin;
-  const host = req.headers.host;
-  const forwardedProtocol = req.headers["x-forwarded-proto"];
-  const protocol = (Array.isArray(forwardedProtocol) ? forwardedProtocol[0] : forwardedProtocol)
-    ?.split(",")[0]
-    ?.trim() ?? (isProduction() ? "https" : "http");
+  const originHeader = readSingleHeader(req.headers.origin);
+  const hostHeader = readSingleHeader(req.headers.host);
+  if (originHeader === null || hostHeader === null || !hostHeader) return false;
 
-  if (typeof origin !== "string" || typeof host !== "string") return false;
+  const previewOrigin = vercelPreviewOrigin();
+  const configuredOrigin = configuredSiteOrigin();
+  const isVercelPreview = process.env.VERCEL === "1" && process.env.VERCEL_ENV === "preview";
+  const expectedOrigin = isProduction()
+    ? isVercelPreview ? previewOrigin : configuredOrigin
+    : null;
+
   try {
-    return new URL(origin).origin === `${protocol}://${host}`;
+    const requestOrigin = originHeader === undefined
+      ? (isProduction() ? expectedOrigin : developmentOrigin(hostHeader))
+      : parseOrigin(originHeader);
+    if (!requestOrigin) return false;
+
+    if (expectedOrigin) {
+      if (requestOrigin.origin !== expectedOrigin.origin) return false;
+    } else if (!isAllowedDevelopmentOrigin(requestOrigin)) {
+      return false;
+    }
+
+    if (originHeader === undefined) {
+      const fetchSiteHeader = readSingleHeader(req.headers["sec-fetch-site"]);
+      if (fetchSiteHeader?.toLowerCase() !== "same-origin") return false;
+    }
+
+    if (!isTrustedRequestAuthority(req, hostHeader, requestOrigin)) return false;
+
+    const fetchSiteHeader = readSingleHeader(req.headers["sec-fetch-site"]);
+    if (fetchSiteHeader === null) return false;
+    const fetchSite = fetchSiteHeader?.toLowerCase();
+    return fetchSite === undefined || fetchSite === "same-origin";
   } catch {
     return false;
   }
+}
+
+function readSingleHeader(value: string | string[] | undefined): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    if (value.length !== 1) return null;
+    value = value[0];
+  }
+  const normalized = value.trim();
+  return normalized && !normalized.includes(",") ? normalized : null;
+}
+
+function parseOrigin(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    if (
+      url.origin !== value ||
+      url.username ||
+      url.password ||
+      (url.protocol !== "https:" && url.protocol !== "http:")
+    ) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function configuredSiteOrigin(): URL | null {
+  const configured = process.env.AUTH_SITE_URL;
+  if (!configured) return null;
+  try {
+    const url = new URL(configured);
+    if (
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== "/" ||
+      (isProduction() && url.protocol !== "https:")
+    ) return null;
+    return new URL(url.origin);
+  } catch {
+    return null;
+  }
+}
+
+function vercelPreviewOrigin(): URL | null {
+  if (process.env.VERCEL !== "1" || process.env.VERCEL_ENV !== "preview") return null;
+  const deploymentHost = process.env.VERCEL_URL;
+  if (!deploymentHost) return null;
+  const normalizedHost = normalizeAuthority(deploymentHost);
+  return normalizedHost ? new URL(`https://${normalizedHost}`) : null;
+}
+
+function normalizeAuthority(value: string): string | null {
+  if (!value || value.includes(",") || /[\\/@?#]/.test(value)) return null;
+  try {
+    const url = new URL(`https://${value}`);
+    return url.pathname === "/" && !url.username && !url.password ? url.host : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLocalDevelopmentOrigin(origin: URL): boolean {
+  return origin.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+}
+
+function codespacesDevelopmentOrigin(): URL | null {
+  if (isProduction() || process.env.CODESPACES !== "true") return null;
+  const name = process.env.CODESPACE_NAME;
+  if (!name || !/^[a-z0-9-]+$/i.test(name)) return null;
+  return new URL(`https://${name.toLowerCase()}-8080.app.github.dev`);
+}
+
+function isAllowedDevelopmentOrigin(origin: URL): boolean {
+  if (isProduction()) return false;
+  if (isLocalDevelopmentOrigin(origin)) return true;
+
+  const allowedOrigins = [
+    codespacesDevelopmentOrigin(),
+    ...((process.env.DEV_ALLOWED_ORIGINS ?? "").split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .map(parseOrigin)),
+  ];
+  return allowedOrigins.some((allowed) => allowed?.origin === origin.origin);
+}
+
+function developmentOrigin(host: string): URL | null {
+  const normalizedHost = normalizeAuthority(host);
+  if (!normalizedHost) return null;
+
+  const explicitlyAllowed = [
+    codespacesDevelopmentOrigin(),
+    ...((process.env.DEV_ALLOWED_ORIGINS ?? "").split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .map(parseOrigin)),
+  ].find((origin) => origin?.host.toLowerCase() === normalizedHost.toLowerCase());
+  if (explicitlyAllowed) return explicitlyAllowed;
+
+  try {
+    const origin = new URL(`http://${normalizedHost}`);
+    return isAllowedDevelopmentOrigin(origin) ? origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTrustedRequestAuthority(req: ApiRequest, host: string, origin: URL): boolean {
+  const normalizedHost = normalizeAuthority(host);
+  if (!normalizedHost) return false;
+
+  const forwardedHost = readSingleHeader(req.headers["x-forwarded-host"]);
+  const forwardedProtocol = readSingleHeader(req.headers["x-forwarded-proto"]);
+  if (forwardedHost === null || forwardedProtocol === null) return false;
+
+  const isVercel = process.env.VERCEL === "1";
+  const isCodespaces = codespacesDevelopmentOrigin()?.origin === origin.origin;
+  if (!isVercel && !isCodespaces && (forwardedHost !== undefined || forwardedProtocol !== undefined)) return false;
+  if (forwardedProtocol && `${forwardedProtocol.toLowerCase()}:` !== origin.protocol) return false;
+
+  const expectedHost = origin.host.toLowerCase();
+  if (normalizedHost.toLowerCase() === expectedHost) {
+    return forwardedHost === undefined || normalizeAuthority(forwardedHost)?.toLowerCase() === expectedHost;
+  }
+
+  if (isCodespaces) {
+    const localApiHost = ["localhost:8080", "127.0.0.1:8080", "[::1]:8080"];
+    return localApiHost.includes(normalizedHost.toLowerCase()) &&
+      forwardedHost !== undefined &&
+      normalizeAuthority(forwardedHost)?.toLowerCase() === expectedHost &&
+      forwardedProtocol?.toLowerCase() === "https";
+  }
+
+  if (!isVercel || !forwardedHost || !forwardedProtocol) return false;
+  if (normalizeAuthority(forwardedHost)?.toLowerCase() !== expectedHost) return false;
+
+  const knownDeploymentHosts = [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  ].flatMap((value) => value ? [normalizeAuthority(value)?.toLowerCase()] : []);
+  return knownDeploymentHosts.includes(normalizedHost.toLowerCase());
 }
 
 export async function getAuthenticatedSession(client: ReturnType<typeof createAuthClient>) {
