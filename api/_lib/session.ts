@@ -176,10 +176,21 @@ function isLocalDevelopmentOrigin(origin: URL): boolean {
 }
 
 function codespacesDevelopmentOrigin(): URL | null {
+  return codespacesDevelopmentConfig()?.origin ?? null;
+}
+
+function codespacesDevelopmentConfig(): { origin: URL; port: string } | null {
   if (isProduction() || process.env.CODESPACES !== "true") return null;
   const name = process.env.CODESPACE_NAME;
-  if (!name || !/^[a-z0-9-]+$/i.test(name)) return null;
-  return new URL(`https://${name.toLowerCase()}-8080.app.github.dev`);
+  const port = process.env.CODESPACE_PORT;
+  if (
+    !name ||
+    !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name) ||
+    !port ||
+    !/^[1-9]\d{0,4}$/.test(port) ||
+    Number(port) > 65535
+  ) return null;
+  return { origin: new URL(`https://${name}-${port}.app.github.dev`), port };
 }
 
 function isAllowedDevelopmentOrigin(origin: URL): boolean {
@@ -226,7 +237,8 @@ function isTrustedRequestAuthority(req: ApiRequest, host: string, origin: URL): 
   if (forwardedHost === null || forwardedProtocol === null) return false;
 
   const isVercel = process.env.VERCEL === "1";
-  const isCodespaces = codespacesDevelopmentOrigin()?.origin === origin.origin;
+  const codespaces = codespacesDevelopmentConfig();
+  const isCodespaces = codespaces?.origin.origin === origin.origin;
   if (!isVercel && !isCodespaces && (forwardedHost !== undefined || forwardedProtocol !== undefined)) return false;
   if (forwardedProtocol && `${forwardedProtocol.toLowerCase()}:` !== origin.protocol) return false;
 
@@ -236,7 +248,11 @@ function isTrustedRequestAuthority(req: ApiRequest, host: string, origin: URL): 
   }
 
   if (isCodespaces) {
-    const localApiHost = ["localhost:8080", "127.0.0.1:8080", "[::1]:8080"];
+    const localApiHost = [
+      `localhost:${codespaces.port}`,
+      `127.0.0.1:${codespaces.port}`,
+      `[::1]:${codespaces.port}`,
+    ];
     return localApiHost.includes(normalizedHost.toLowerCase()) &&
       forwardedHost !== undefined &&
       normalizeAuthority(forwardedHost)?.toLowerCase() === expectedHost &&

@@ -106,6 +106,7 @@ beforeEach(() => {
   vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
   vi.stubEnv("CODESPACES", "");
   vi.stubEnv("CODESPACE_NAME", "");
+  vi.stubEnv("CODESPACE_PORT", "");
   vi.stubEnv("DEV_ALLOWED_ORIGINS", "");
   mocks.auth.getSession.mockReset().mockResolvedValue({ data: { session: activeSession }, error: null });
   mocks.auth.getUser.mockReset().mockResolvedValue({ data: { user }, error: null });
@@ -554,10 +555,11 @@ describe("Vercel-managed Supabase sessions", () => {
 
   it("accepts the exact Codespaces login and Team proxy origin only in development", async () => {
     const codespaceName = "cuddly-adventure-5gggj576v4xgf4gj7";
-    const codespacesOrigin = `https://${codespaceName}-8080.app.github.dev`;
+    const codespacesOrigin = `https://${codespaceName}-8081.app.github.dev`;
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("CODESPACES", "true");
     vi.stubEnv("CODESPACE_NAME", codespaceName);
+    vi.stubEnv("CODESPACE_PORT", "8081");
 
     const login = makeResponse();
     await authHandler(
@@ -566,7 +568,7 @@ describe("Vercel-managed Supabase sessions", () => {
         password: "example-password",
         captchaToken: "example-captcha",
       }, {
-        host: `${codespaceName}-8080.app.github.dev`,
+        host: `${codespaceName}-8081.app.github.dev`,
         origin: codespacesOrigin,
       }),
       login.response,
@@ -582,12 +584,49 @@ describe("Vercel-managed Supabase sessions", () => {
     const teamRequest = makeResponse();
     await supabaseHandler(
       makeRequest("POST", "/api/supabase/functions/v1/tenant-admin", { action: "list", company_id: "company-a" }, {
-        host: `${codespaceName}-8080.app.github.dev`,
+        host: `${codespaceName}-8081.app.github.dev`,
         origin: codespacesOrigin,
       }),
       teamRequest.response,
     );
     expect(teamRequest.result.statusCode).toBe(200);
+  });
+
+  it("rejects a different Codespace name, public port, and invalid configured port", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("CODESPACES", "true");
+    vi.stubEnv("CODESPACE_NAME", "cuddly-adventure-5gggj576v4xgf4gj7");
+    vi.stubEnv("CODESPACE_PORT", "8081");
+
+    for (const host of [
+      "other-codespace-8081.app.github.dev",
+      "cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+    ]) {
+      const { response, result } = makeResponse();
+      await authHandler(
+        makeRequest("POST", "/api/auth/login", {
+          email: "admin@example.test",
+          password: "example-password",
+          captchaToken: "example-captcha",
+        }, { host, origin: `https://${host}` }),
+        response,
+      );
+      expect(result.statusCode).toBe(403);
+    }
+
+    vi.stubEnv("CODESPACE_PORT", "8081abc");
+    const invalidPort = makeResponse();
+    const validHost = "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev";
+    await authHandler(
+      makeRequest("POST", "/api/auth/login", {
+        email: "admin@example.test",
+        password: "example-password",
+        captchaToken: "example-captcha",
+      }, { host: validHost, origin: `https://${validHost}` }),
+      invalidPort.response,
+    );
+    expect(invalidPort.result.statusCode).toBe(403);
+    expect(mocks.auth.signInWithPassword).not.toHaveBeenCalled();
   });
 
   it("rejects Codespaces origins in production even when Codespaces runtime metadata is set", async () => {
@@ -596,6 +635,7 @@ describe("Vercel-managed Supabase sessions", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("CODESPACES", "true");
     vi.stubEnv("CODESPACE_NAME", "cuddly-adventure-5gggj576v4xgf4gj7");
+    vi.stubEnv("CODESPACE_PORT", "8081");
     const { response, result } = makeResponse();
     await authHandler(
       makeRequest("POST", "/api/auth/login", {
@@ -603,8 +643,8 @@ describe("Vercel-managed Supabase sessions", () => {
         password: "example-password",
         captchaToken: "example-captcha",
       }, {
-        host: "cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
-        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+        host: "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
       }),
       response,
     );
@@ -616,19 +656,32 @@ describe("Vercel-managed Supabase sessions", () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("CODESPACES", "true");
     vi.stubEnv("CODESPACE_NAME", "cuddly-adventure-5gggj576v4xgf4gj7");
+    vi.stubEnv("CODESPACE_PORT", "8081");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]", { status: 200 })));
     const { response, result } = makeResponse();
 
     await supabaseHandler(
       makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
-        host: "localhost:8080",
-        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
-        "x-forwarded-host": "cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+        host: "localhost:8081",
+        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        "x-forwarded-host": "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
         "x-forwarded-proto": "https",
       }),
       response,
     );
     expect(result.statusCode).toBe(200);
+
+    const otherLocalPort = makeResponse();
+    await supabaseHandler(
+      makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+        host: "localhost:8080",
+        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        "x-forwarded-host": "cuddly-adventure-5gggj576v4xgf4gj7-8081.app.github.dev",
+        "x-forwarded-proto": "https",
+      }),
+      otherLocalPort.response,
+    );
+    expect(otherLocalPort.result.statusCode).toBe(403);
   });
 
   it("accepts only the current Vercel preview origin, not the production origin", async () => {
