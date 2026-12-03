@@ -22,9 +22,18 @@ function localApiFunctions(isDevelopmentServer: boolean): Plugin {
         process.env.VERCEL_ENV !== "production" &&
         process.env.CODESPACES === "true"
       ) {
-        const port = server.config.server.port;
-        if (typeof port === "number" && Number.isInteger(port) && port > 0 && port <= 65535) {
-          process.env.CODESPACE_PORT = String(port);
+        delete process.env.CODESPACE_PORT;
+        const httpServer = server.httpServer;
+        if (httpServer) {
+          httpServer.once("listening", () => {
+            const address = httpServer.address();
+            const port = address && typeof address === "object" ? address.port : null;
+            if (typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535) {
+              process.env.CODESPACE_PORT = String(port);
+            } else {
+              delete process.env.CODESPACE_PORT;
+            }
+          });
         } else {
           delete process.env.CODESPACE_PORT;
         }
