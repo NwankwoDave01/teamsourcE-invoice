@@ -592,6 +592,55 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(teamRequest.result.statusCode).toBe(200);
   });
 
+  it("reports a missing Codespaces port as the development-origin rejection reason", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("CODESPACES", "true");
+    vi.stubEnv("CODESPACE_NAME", "cuddly-adventure-5gggj576v4xgf4gj7");
+    vi.stubEnv("CODESPACE_PORT", "");
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { response, result } = makeResponse();
+
+    await authHandler(
+      makeRequest("POST", "/api/auth/login", {
+        email: "admin@example.test",
+        password: "example-password",
+        captchaToken: "example-captcha",
+      }, {
+        host: "cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+        origin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+        "sec-fetch-site": "same-origin",
+      }),
+      response,
+    );
+
+    expect(result.statusCode).toBe(403);
+    expect(warning).toHaveBeenCalledWith("[origin-guard] rejected", expect.objectContaining({
+      normalizedOrigin: "https://cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+      normalizedAuthority: "cuddly-adventure-5gggj576v4xgf4gj7-8080.app.github.dev",
+      codespacesEnabled: true,
+      codespaceNameExists: true,
+      codespacePortExists: false,
+      codespacesOriginMatches: false,
+      secFetchSitePasses: true,
+      rejectionReason: "origin-not-allowed-by-development-policy",
+    }));
+    expect(Object.keys(warning.mock.calls[0][1] as object).sort()).toEqual([
+      "codespaceNameExists",
+      "codespacePortExists",
+      "codespacesEnabled",
+      "codespacesOriginMatches",
+      "forwardedHostExists",
+      "forwardedProtocolExists",
+      "hostExists",
+      "normalizedAuthority",
+      "normalizedOrigin",
+      "originExists",
+      "rejectionReason",
+      "secFetchSitePasses",
+    ]);
+    warning.mockRestore();
+  });
+
   it("rejects a different Codespace name, public port, and invalid configured port", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("CODESPACES", "true");
