@@ -79,7 +79,6 @@ export type AccountingJournalEntry = {
 export type AccountingJournalLine = {
   id?: string;
   company_id?: string;
-  journal_id?: string;
   journal_entry_id?: string;
   account_id: string;
   description?: string | null;

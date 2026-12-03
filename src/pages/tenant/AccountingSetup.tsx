@@ -39,6 +39,17 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : "Please try again.";
 }
 
+function isSupportedCurrencyCode(value: string) {
+  if (!/^[A-Z]{3}$/.test(value)) return false;
+  const intl = Intl as typeof Intl & { supportedValuesOf?: (key: "currency") => string[] };
+  if (typeof intl.supportedValuesOf === "function") return intl.supportedValuesOf("currency").includes(value);
+  try {
+    return new Intl.NumberFormat("en", { style: "currency", currency: value }).resolvedOptions().currency === value;
+  } catch {
+    return false;
+  }
+}
+
 function statusClass(status: string) {
   if (status === "open") return "border-success/30 bg-success/10 text-success";
   if (status === "closed") return "border-muted bg-muted text-muted-foreground";
@@ -82,6 +93,7 @@ export default function AccountingSetup() {
   const [closingYear, setClosingYear] = useState<AccountingFiscalYear | null>(null);
   const [pendingStatus, setPendingStatus] = useState<{ period: AccountingPeriod; status: AccountingPeriodStatus } | null>(null);
   const [expandedYears, setExpandedYears] = useState<Record<string, boolean>>({});
+  const settingsReady = settingsLoadedFor === companyId;
 
   useEffect(() => {
     setBaseCurrency(settings?.base_currency ?? "");
@@ -118,8 +130,8 @@ export default function AccountingSetup() {
     event.preventDefault();
     const currency = baseCurrency.trim().toUpperCase();
     const precision = Number(decimalPlaces);
-    if (!/^[A-Z]{3}$/.test(currency)) {
-      toast.error("Enter a three-letter base currency code.");
+    if (!isSupportedCurrencyCode(currency)) {
+      toast.error("Choose a supported three-letter currency code.");
       return;
     }
     if (!Number.isInteger(precision) || precision < 0) {
@@ -134,6 +146,9 @@ export default function AccountingSetup() {
       });
       toast.success("Accounting settings saved");
     } catch (error) {
+      setBaseCurrency(settings?.base_currency ?? "");
+      setDecimalPlaces(settings ? String(settings.decimal_places) : "");
+      setSeparateApprover(settings?.require_separate_approver ?? false);
       toast.error("Settings could not be saved", { description: errorText(error) });
     }
   };
@@ -255,17 +270,17 @@ export default function AccountingSetup() {
                 <div className="grid gap-4 md:grid-cols-3">
                   <div className="space-y-2">
                     <Label htmlFor="base-currency">Base currency</Label>
-                    <Input id="base-currency" required minLength={3} maxLength={3} autoCapitalize="characters" value={baseCurrency} onChange={(event) => setBaseCurrency(event.target.value)} placeholder="e.g. NGN" />
+                    <Input id="base-currency" required minLength={3} maxLength={3} autoCapitalize="characters" value={settingsReady ? baseCurrency : ""} onChange={(event) => setBaseCurrency(event.target.value)} placeholder="e.g. NGN" />
                     <p className="text-xs text-muted-foreground">Three-letter ISO currency code.</p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="decimal-places">Decimal places</Label>
-                    <Input id="decimal-places" type="number" min="0" step="1" required value={decimalPlaces} onChange={(event) => setDecimalPlaces(event.target.value)} />
+                    <Input id="decimal-places" type="number" min="0" step="1" required value={settingsReady ? decimalPlaces : ""} onChange={(event) => setDecimalPlaces(event.target.value)} />
                     <p className="text-xs text-muted-foreground">Precision used to validate journal amounts.</p>
                   </div>
                   <div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
                     <div><Label htmlFor="separate-approver">Require separate approver</Label><p className="mt-1 text-xs text-muted-foreground">Approval and posting must be performed by different users.</p></div>
-                    <Switch id="separate-approver" checked={separateApprover} onCheckedChange={setSeparateApprover} />
+                    <Switch id="separate-approver" checked={settingsReady && separateApprover} onCheckedChange={setSeparateApprover} disabled={!settingsReady} />
                   </div>
                 </div>
                 <div className="flex justify-end">

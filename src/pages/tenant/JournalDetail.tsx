@@ -3,7 +3,6 @@ import { ArrowLeft, Check, Clock3, Loader2, RotateCcw, Send, ShieldCheck, X } fr
 import { Link, Navigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { AccountFormDialog } from "@/components/accounting/AccountFormDialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,14 +19,13 @@ import {
   useAccountingSettings,
   useApproveJournal,
   usePostJournal,
-  usePostableAccounts,
   useRejectJournal,
   useReverseJournal,
   useSubmitJournal,
 } from "@/hooks/useAccountingOperations";
 import { useChartOfAccounts } from "@/hooks/useAccountingChartOfAccounts";
 import { canManageAccounting } from "@/lib/accounting/chartOfAccounts";
-import type { AccountingJournalStatus, AccountingPeriod } from "@/integrations/supabase/appSchema";
+import type { AccountingJournalStatus } from "@/integrations/supabase/appSchema";
 
 const statusClass: Record<AccountingJournalStatus, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -46,6 +44,10 @@ function dateLabel(value?: string | null) {
 }
 function errorText(error: unknown) { return error instanceof Error ? error.message : "Please try again."; }
 function getActorLabel(id?: string | null) { return id || "Not recorded"; }
+function amountLabel(value: number | string | null | undefined) {
+  if (value === null || value === undefined) return "0";
+  return typeof value === "string" ? value : value.toLocaleString();
+}
 
 export default function JournalDetail() {
   const { journalId } = useParams<{ journalId: string }>();
@@ -60,7 +62,7 @@ export default function JournalDetail() {
   const rejectMutation = useRejectJournal();
   const postMutation = usePostJournal();
   const reverseMutation = useReverseJournal();
-  const detail = journalQuery.data;
+  const detail = journalQuery.data?.journal.company_id === companyId ? journalQuery.data : undefined;
   const journal = detail?.journal;
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -108,7 +110,7 @@ export default function JournalDetail() {
       : null;
 
   const runConfirmAction = async () => {
-    if (!confirmAction || !journalId) return;
+    if (!confirmAction || !journalId || isPending) return;
     setActionError(null);
     try {
       if (confirmAction === "submit") {
@@ -130,6 +132,7 @@ export default function JournalDetail() {
 
   const runReject = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (rejectMutation.isPending) return;
     if (!journalId || rejectReason.trim().length < 3) {
       setActionError("Provide a rejection reason of at least three characters.");
       return;
@@ -148,6 +151,7 @@ export default function JournalDetail() {
 
   const runReverse = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (reverseMutation.isPending) return;
     if (!journalId || !reversalDate || !reversalPeriodId || reverseReason.trim().length < 3) {
       setActionError("Choose a reversal date and open period, and provide a reason of at least three characters.");
       return;
@@ -173,17 +177,17 @@ export default function JournalDetail() {
       />
       <div className="space-y-5 p-4 md:p-6">
         <Card className="flex flex-wrap items-center gap-2 p-4">
-          {journal.status === "draft" && <Button asChild variant="outline" size="sm"><Link to={`/app/accounting/journals/${journal.id}/edit`}>Edit draft</Link></Button>}
-          {maySubmit && <Button size="sm" onClick={() => setConfirmAction("submit")} className="gap-1.5"><Send className="h-4 w-4" />Submit</Button>}
-          {journal.status === "submitted" && <><Button size="sm" onClick={() => setConfirmAction("approve")} disabled={!mayApprove} className="gap-1.5"><Check className="h-4 w-4" />Approve</Button><Button size="sm" variant="outline" onClick={() => { setActionError(null); setRejectOpen(true); }}><X className="mr-1 h-4 w-4" />Reject</Button></>}
-          {journal.status === "approved" && <Button size="sm" onClick={() => setConfirmAction("post")} disabled={!mayPost} className="gap-1.5"><ShieldCheck className="h-4 w-4" />Post</Button>}
-          {journal.status === "posted" && <Button size="sm" variant="outline" onClick={() => { setActionError(null); setReversalDate(""); setReversalPeriodId(""); setReverseOpen(true); }} className="gap-1.5"><RotateCcw className="h-4 w-4" />Reverse</Button>}
+          {journal.status === "draft" && <Button asChild variant="outline" size="sm" disabled={isPending}><Link to={`/app/accounting/journals/${journal.id}/edit`}>Edit draft</Link></Button>}
+          {maySubmit && <Button size="sm" disabled={isPending} onClick={() => setConfirmAction("submit")} className="gap-1.5"><Send className="h-4 w-4" />Submit</Button>}
+          {journal.status === "submitted" && <><Button size="sm" onClick={() => setConfirmAction("approve")} disabled={!mayApprove || isPending} className="gap-1.5"><Check className="h-4 w-4" />Approve</Button><Button size="sm" variant="outline" disabled={isPending} onClick={() => { setActionError(null); setRejectOpen(true); }}><X className="mr-1 h-4 w-4" />Reject</Button></>}
+          {journal.status === "approved" && <Button size="sm" onClick={() => setConfirmAction("post")} disabled={!mayPost || isPending} className="gap-1.5"><ShieldCheck className="h-4 w-4" />Post</Button>}
+          {journal.status === "posted" && <Button size="sm" variant="outline" disabled={isPending} onClick={() => { setActionError(null); setReversalDate(""); setReversalPeriodId(""); setReverseOpen(true); }} className="gap-1.5"><RotateCcw className="h-4 w-4" />Reverse</Button>}
           {workflowBlocked && <p className="w-full text-xs text-warning" role="status">{workflowBlocked}</p>}
         </Card>
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(260px,0.7fr)]">
           <Card className="overflow-hidden">
             <div className="border-b border-border p-4"><h2 className="text-sm font-semibold">Journal lines</h2><p className="mt-1 text-xs text-muted-foreground">Period {periods.find((period) => period.id === journal.period_id)?.name ?? journal.period_id} · {journal.currency ?? settingsQuery.data?.base_currency ?? "—"}</p></div>
-            <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm"><thead className="border-b border-border bg-muted/30 text-left text-xs uppercase text-muted-foreground"><tr><th className="px-4 py-3">Account</th><th className="px-4 py-3">Description</th><th className="px-4 py-3 text-right">Debit</th><th className="px-4 py-3 text-right">Credit</th></tr></thead><tbody>{detail.lines.map((line, index) => {const account = accountMap.get(line.account_id); return <tr key={line.id ?? `${line.account_id}-${index}`} className="border-b border-border last:border-0"><td className="px-4 py-3"><span className="font-mono text-xs">{account?.account_code ?? line.account_id}</span><span className="ml-2">{account?.account_name ?? "Account unavailable"}</span></td><td className="px-4 py-3 text-muted-foreground">{line.description || "—"}</td><td className="px-4 py-3 text-right tabular-nums">{Number(line.debit).toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{Number(line.credit).toLocaleString()}</td></tr>;})}</tbody></table></div>
+            <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm"><thead className="border-b border-border bg-muted/30 text-left text-xs uppercase text-muted-foreground"><tr><th className="px-4 py-3">Account</th><th className="px-4 py-3">Description</th><th className="px-4 py-3 text-right">Debit</th><th className="px-4 py-3 text-right">Credit</th></tr></thead><tbody>{detail.lines.map((line, index) => {const account = accountMap.get(line.account_id); return <tr key={line.id ?? `${line.account_id}-${index}`} className="border-b border-border last:border-0"><td className="px-4 py-3"><span className="font-mono text-xs">{account?.account_code ?? line.account_id}</span><span className="ml-2">{account?.account_name ?? "Account unavailable"}</span></td><td className="px-4 py-3 text-muted-foreground">{line.description || "—"}</td><td className="px-4 py-3 text-right tabular-nums">{amountLabel(line.debit)}</td><td className="px-4 py-3 text-right tabular-nums">{amountLabel(line.credit)}</td></tr>;})}</tbody></table></div>
           </Card>
           <Card className="p-4">
             <h2 className="text-sm font-semibold">Workflow details</h2>

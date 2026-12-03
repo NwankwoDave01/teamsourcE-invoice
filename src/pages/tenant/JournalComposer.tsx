@@ -37,10 +37,6 @@ function dateInPeriod(date: string, start: string, end: string) {
   return date >= start && date <= end;
 }
 
-function amountLabel(value: number, precision: number) {
-  return new Intl.NumberFormat(undefined, { minimumFractionDigits: precision, maximumFractionDigits: precision }).format(value);
-}
-
 export default function JournalComposer() {
   const { journalId } = useParams<{ journalId: string }>();
   const isEdit = Boolean(journalId);
@@ -67,6 +63,7 @@ export default function JournalComposer() {
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [formContextKey, setFormContextKey] = useState(`${companyId}:${journalId ?? "new"}`);
 
   useEffect(() => {
     setJournalDate("");
@@ -77,6 +74,7 @@ export default function JournalComposer() {
     setFormErrors([]);
     setSaveError(null);
     setLoadedFor(null);
+    setFormContextKey(`${companyId}:${journalId ?? "new"}`);
   }, [companyId, journalId]);
 
   useEffect(() => {
@@ -106,6 +104,9 @@ export default function JournalComposer() {
   const pending = createMutation.isPending || updateMutation.isPending;
 
   if (!authorized) return <Navigate to="/app/dashboard" replace />;
+  if (formContextKey !== `${companyId}:${journalId ?? "new"}`) {
+    return <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground" role="status"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Switching company context…</div>;
+  }
   if (isEdit && existing && existing.status !== "draft") {
     return (
       <div className="p-6">
@@ -123,6 +124,7 @@ export default function JournalComposer() {
 
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (pending) return;
     setSaveError(null);
     const draft: JournalDraft = {
       journal_date: journalDate,
@@ -130,6 +132,7 @@ export default function JournalComposer() {
       description,
       reference,
       currency: settings?.base_currency ?? "",
+      decimal_places: decimalPlaces,
       lines,
     };
     const validation = validateJournalDraft(draft, accounts, periods, companyId!, decimalPlaces);
@@ -209,12 +212,12 @@ export default function JournalComposer() {
                   );
                 })}
               </tbody>
-              <tfoot className="bg-muted/30 text-sm font-medium"><tr><td colSpan={3} className="px-3 py-3 text-right">Totals</td><td className="px-3 py-3 text-right tabular-nums">{amountLabel(lineTotals.debitTotal, decimalPlaces)} {settings.base_currency}</td><td className="px-3 py-3 text-right tabular-nums">{amountLabel(lineTotals.creditTotal, decimalPlaces)} {settings.base_currency}</td><td /></tr></tfoot>
+              <tfoot className="bg-muted/30 text-sm font-medium"><tr><td colSpan={3} className="px-3 py-3 text-right">Totals</td><td className="px-3 py-3 text-right tabular-nums">{lineTotals.debitTotal} {settings.base_currency}</td><td className="px-3 py-3 text-right tabular-nums">{lineTotals.creditTotal} {settings.base_currency}</td><td /></tr></tfoot>
             </table>
           </div>
           <div className={`flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-sm ${lineTotals.balanced ? "text-success" : "text-destructive"}`}>
             <span>{lineTotals.balanced ? "Debits and credits are balanced." : "Journal is out of balance."}</span>
-            <span className="font-medium tabular-nums">Difference: {amountLabel(lineTotals.difference, decimalPlaces)} {settings.base_currency}</span>
+            <span className="font-medium tabular-nums">Difference: {lineTotals.difference} {settings.base_currency}</span>
           </div>
         </Card>
 

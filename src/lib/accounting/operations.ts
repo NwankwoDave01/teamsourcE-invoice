@@ -32,6 +32,7 @@ export type JournalDraft = {
   description: string;
   reference: string;
   currency: string;
+  decimal_places: number;
   lines: JournalLineDraft[];
 };
 
@@ -102,16 +103,10 @@ export async function getAccountingJournal(companyId: string, journalId: string)
 }
 
 export async function getAccountingJournalLines(companyId: string, journalId: string): Promise<AccountingJournalLine[]> {
-  let missingColumnError: { message: string; code?: string } | null = null;
-  for (const foreignKey of ["journal_id", "journal_entry_id"] as const) {
-    const { data, error } = await supabase.from("accounting_journal_lines")
-      .select("*").eq("company_id", companyId).eq(foreignKey, journalId);
-    if (!error) return data ?? [];
-    if (error.code !== "42703" && !/column .* does not exist/i.test(error.message)) throwOnError(error);
-    missingColumnError = error;
-  }
-  throwOnError(missingColumnError);
-  return [];
+  const { data, error } = await supabase.from("accounting_journal_lines")
+    .select("*").eq("company_id", companyId).eq("journal_entry_id", journalId);
+  throwOnError(error);
+  return data ?? [];
 }
 
 export async function getAccountingAudit(companyId: string, journalId: string): Promise<AccountingAuditEntry[]> {
@@ -174,37 +169,78 @@ export async function setAccountingPeriodStatus(companyId: string, periodId: str
   throwOnError(error);
 }
 
-function toMinorUnits(value: string, decimalPlaces: number): bigint | null {
+function toMinorUnits(value: string, decimalPlaces: number, allowExponent = false): bigint | null {
+  if (!Number.isInteger(decimalPlaces) || decimalPlaces < 0) return null;
   const normalized = value.trim();
-  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(normalized)) return null;
-  const [whole, fraction = ""] = normalized.split(".");
-  if (fraction.length > decimalPlaces) return null;
+  const pattern = allowExponent
+    ? /^(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/
+    : /^(\d+)(?:\.(\d*))?$/;
+  const match = pattern.exec(normalized);
+  if (!match) return null;
+  const fraction = match[2] ?? "";
+  if (!allowExponent && fraction.length > decimalPlaces) return null;
+  const exponent = match[3] ? Number(match[3]) : 0;
+  if (!Number.isInteger(exponent) || Math.abs(exponent) > 308) return null;
+  const digits = BigInt(`${match[1]}${fraction}` || "0");
+  const scalePower = decimalPlaces - fraction.length + exponent;
+  if (scalePower >= 0) return digits * (10n ** BigInt(scalePower));
+  const divisor = 10n ** BigInt(-scalePower);
+  if (digits % divisor !== 0n) return null;
+  return digits / divisor;
+}
+
+type ParsedAmount = { minor: bigint | null; error: string | null };
+
+function parseJournalAmount(value: string, decimalPlaces: number): ParsedAmount {
+  const normalized = value.trim();
+  if (!normalized) return { minor: 0n, error: null };
+  if (normalized.startsWith("-")) return { minor: null, error: "Amounts cannot be negative." };
+  if (!/^\d+(?:\.\d*)?$/.test(normalized)) return { minor: null, error: "Enter a valid non-negative amount." };
+  const fraction = normalized.split(".")[1] ?? "";
+  if (fraction.length > decimalPlaces) {
+    return { minor: null, error: `Use no more than ${decimalPlaces} decimal places.` };
+  }
+  const minor = toMinorUnits(normalized, decimalPlaces);
+  return minor === null
+    ? { minor: null, error: "Enter a valid amount." }
+    : { minor, error: null };
+}
+
+function formatMinorUnits(value: bigint, decimalPlaces: number): string {
+  const negative = value < 0n;
+  const absolute = negative ? -value : value;
   const scale = 10n ** BigInt(decimalPlaces);
-  return BigInt(whole) * scale + BigInt((fraction + "0".repeat(decimalPlaces)).slice(0, decimalPlaces) || "0");
+  const whole = (absolute / scale).toLocaleString();
+  if (decimalPlaces === 0) return `${negative ? "-" : ""}${whole}`;
+  const fraction = (absolute % scale).toString().padStart(decimalPlaces, "0");
+  return `${negative ? "-" : ""}${whole}.${fraction}`;
 }
 
 export function calculateJournalLines(lines: readonly JournalLineDraft[], decimalPlaces: number) {
-  const errors = lines.map((line) => {
-    const debit = toMinorUnits(line.debit || "0", decimalPlaces);
-    const credit = toMinorUnits(line.credit || "0", decimalPlaces);
+  const parsed = lines.map((line) => ({
+    debit: parseJournalAmount(line.debit, decimalPlaces),
+    credit: parseJournalAmount(line.credit, decimalPlaces),
+  }));
+  const errors = lines.map((line, index) => {
+    const { debit, credit } = parsed[index];
     if (!line.account_id) return "Choose an account.";
-    if (debit === null || credit === null) return `Enter valid amounts with no more than ${decimalPlaces} decimal places.`;
-    if (debit < 0n || credit < 0n) return "Amounts cannot be negative.";
-    if ((debit > 0n) === (credit > 0n)) return "Enter a positive debit or credit, but not both.";
+    if (debit.error) return `Debit: ${debit.error}`;
+    if (credit.error) return `Credit: ${credit.error}`;
+    if (debit.minor === null || credit.minor === null) return "Enter valid debit and credit amounts.";
+    if ((debit.minor > 0n) === (credit.minor > 0n)) return "Enter a positive debit or credit, but not both.";
     return null;
   });
-  const debitTotal = lines.reduce((total, line) => total + (toMinorUnits(line.debit || "0", decimalPlaces) ?? 0n), 0n);
-  const creditTotal = lines.reduce((total, line) => total + (toMinorUnits(line.credit || "0", decimalPlaces) ?? 0n), 0n);
+  const debitTotal = parsed.reduce((total, line) => total + (line.debit.minor ?? 0n), 0n);
+  const creditTotal = parsed.reduce((total, line) => total + (line.credit.minor ?? 0n), 0n);
   const difference = debitTotal - creditTotal;
-  const divisor = 10 ** decimalPlaces;
   return {
     errors,
     debitMinor: debitTotal,
     creditMinor: creditTotal,
     differenceMinor: difference,
-    debitTotal: Number(debitTotal) / divisor,
-    creditTotal: Number(creditTotal) / divisor,
-    difference: Number(difference) / divisor,
+    debitTotal: formatMinorUnits(debitTotal, decimalPlaces),
+    creditTotal: formatMinorUnits(creditTotal, decimalPlaces),
+    difference: formatMinorUnits(difference, decimalPlaces),
     balanced: difference === 0n,
     valid: lines.length >= 2 && lines.length <= 500 && errors.every((error) => error === null) && difference === 0n,
   };
@@ -238,12 +274,28 @@ export function validateJournalDraft(
   return { errors, lineTotals, valid: errors.length === 0 };
 }
 
-export function journalLinesPayload(lines: readonly JournalLineDraft[]): Json {
+function exactJsonNumber(value: string, decimalPlaces: number): number {
+  const normalized = value.trim() || "0";
+  const expectedMinor = parseJournalAmount(normalized, decimalPlaces).minor;
+  if (expectedMinor === null) throw new Error("Journal amount is invalid at the configured decimal precision.");
+  const numeric = Number(normalized);
+  if (!Number.isFinite(numeric)) throw new Error("Journal amount is outside the JSON numeric range.");
+  const serialized = JSON.stringify(numeric);
+  const serializedMinor = serialized === undefined ? null : toMinorUnits(serialized, decimalPlaces, true);
+  if (serializedMinor === null || serializedMinor !== expectedMinor) {
+    throw new Error("Journal amount cannot be represented exactly as a JSON number. Use a smaller amount or fewer significant digits.");
+  }
+  return numeric;
+}
+
+export function journalLinesPayload(lines: readonly JournalLineDraft[], decimalPlaces: number): Json {
+  const totals = calculateJournalLines(lines, decimalPlaces);
+  if (!totals.valid) throw new Error(totals.errors.find(Boolean) ?? "Journal lines must contain 2–500 valid, balanced lines.");
   return lines.map((line) => ({
     account_id: line.account_id,
     ...(line.description.trim() ? { description: line.description.trim() } : {}),
-    debit: Number(line.debit || 0),
-    credit: Number(line.credit || 0),
+    debit: exactJsonNumber(line.debit, decimalPlaces),
+    credit: exactJsonNumber(line.credit, decimalPlaces),
   }));
 }
 
@@ -253,7 +305,7 @@ export async function createJournal(companyId: string, draft: JournalDraft): Pro
     p_journal_date: draft.journal_date,
     p_period_id: draft.period_id,
     p_description: draft.description.trim(),
-    p_lines: journalLinesPayload(draft.lines),
+    p_lines: journalLinesPayload(draft.lines, draft.decimal_places),
     ...(draft.reference.trim() ? { p_reference: draft.reference.trim() } : {}),
     ...(draft.currency ? { p_currency: draft.currency } : {}),
   });
@@ -267,7 +319,7 @@ export async function updateDraftJournal(companyId: string, journalId: string, d
     p_journal_date: draft.journal_date,
     p_period_id: draft.period_id,
     p_description: draft.description.trim(),
-    p_lines: journalLinesPayload(draft.lines),
+    p_lines: journalLinesPayload(draft.lines, draft.decimal_places),
     ...(draft.reference.trim() ? { p_reference: draft.reference.trim() } : {}),
   });
   throwOnError(error);

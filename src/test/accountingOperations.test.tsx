@@ -12,6 +12,8 @@ import {
   createAccountingPeriod,
   createFiscalYear,
   createJournal,
+  getAccountingJournalLines,
+  getAccountingJournals,
   journalLinesPayload,
   rejectJournal,
   reverseJournal,
@@ -33,6 +35,7 @@ global.ResizeObserver = class ResizeObserver {
 window.HTMLElement.prototype.scrollIntoView = vi.fn();
 
 const mocks = vi.hoisted(() => ({
+  from: vi.fn(),
   rpc: vi.fn(),
   auth: { companyId: "company-1" as string | null, roles: ["company_admin"] as string[], user: { id: "user-1" } as { id: string } | null },
   settingsQuery: { data: null as unknown, isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
@@ -56,7 +59,7 @@ const mocks = vi.hoisted(() => ({
   lastJournalFilters: null as unknown,
 }));
 
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: mocks.rpc } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: mocks.from, rpc: mocks.rpc } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => mocks.auth }));
 vi.mock("@/hooks/useAccountingOperations", () => ({
   useAccountingSettings: () => mocks.settingsQuery,
@@ -97,6 +100,7 @@ const journal: AccountingJournalEntry = {
 };
 const draft: JournalDraft = {
   journal_date: "2026-01-15", period_id: "period-1", description: "Cash sale", reference: "SALE-1", currency: "NGN",
+  decimal_places: 2,
   lines: [
     { account_id: "account-1", description: "Cash", debit: "100000.00", credit: "0" },
     { account_id: "account-2", description: "Revenue", debit: "0", credit: "100000.00" },
@@ -115,6 +119,7 @@ function renderAt(path: string, page: React.ReactElement) {
 }
 
 beforeEach(() => {
+  mocks.from.mockReset();
   mocks.rpc.mockReset().mockResolvedValue({ data: null, error: null });
   mocks.auth.companyId = "company-1";
   mocks.auth.roles = ["company_admin"];
@@ -135,6 +140,49 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("Accounting RPC contracts", () => {
+  it("loads journal lines using the deployed FK and active-company scope", async () => {
+    const journalLines = [{ journal_entry_id: "journal-1", company_id: "company-1", account_id: "account-1", debit: 10, credit: 0 }];
+    const journalFilter = vi.fn().mockResolvedValue({ data: journalLines, error: null });
+    const companyFilter = vi.fn(() => ({ eq: journalFilter }));
+    const select = vi.fn(() => ({ eq: companyFilter }));
+    mocks.from.mockReturnValue({ select });
+
+    await expect(getAccountingJournalLines("company-1", "journal-1")).resolves.toEqual(journalLines);
+    expect(mocks.from).toHaveBeenCalledTimes(1);
+    expect(mocks.from).toHaveBeenCalledWith("accounting_journal_lines");
+    expect(select).toHaveBeenCalledWith("*");
+    expect(companyFilter).toHaveBeenCalledWith("company_id", "company-1");
+    expect(journalFilter).toHaveBeenCalledWith("journal_entry_id", "journal-1");
+  });
+
+  it("quotes search terms and applies company, date, and pagination filters", async () => {
+    const builder = {
+      eq: vi.fn(),
+      gte: vi.fn(),
+      lte: vi.fn(),
+      or: vi.fn(),
+      order: vi.fn(),
+      range: vi.fn().mockResolvedValue({ data: [], error: null, count: 60 }),
+    };
+    builder.eq.mockReturnValue(builder);
+    builder.gte.mockReturnValue(builder);
+    builder.lte.mockReturnValue(builder);
+    builder.or.mockReturnValue(builder);
+    builder.order.mockReturnValue(builder);
+    mocks.from.mockReturnValue({ select: vi.fn(() => builder) });
+
+    const result = await getAccountingJournals("company-1", {
+      search: "rent,ref)", status: "draft", fromDate: "2026-01-01", toDate: "2026-01-31", page: 2, pageSize: 25,
+    });
+    expect(result.count).toBe(60);
+    expect(builder.eq).toHaveBeenCalledWith("company_id", "company-1");
+    expect(builder.eq).toHaveBeenCalledWith("status", "draft");
+    expect(builder.gte).toHaveBeenCalledWith("journal_date", "2026-01-01");
+    expect(builder.lte).toHaveBeenCalledWith("journal_date", "2026-01-31");
+    expect(builder.or).toHaveBeenCalledWith('description.ilike."%rent\\,ref\\)%",reference.ilike."%rent\\,ref\\)%"');
+    expect(builder.range).toHaveBeenCalledWith(50, 74);
+  });
+
   it("sends exact settings, fiscal-year, period, and period-status argument names", async () => {
     await updateAccountingSettings("company-1", { p_base_currency: "NGN", p_decimal_places: 2, p_require_separate_approver: true });
     await createFiscalYear("company-1", { p_name: "FY 2026", p_starts_on: "2026-01-01", p_ends_on: "2026-12-31" });
@@ -155,7 +203,7 @@ describe("Accounting RPC contracts", () => {
       { account_id: "account-1", description: "Cash", debit: 100000, credit: 0 },
       { account_id: "account-2", description: "Revenue", debit: 0, credit: 100000 },
     ];
-    expect(journalLinesPayload(draft.lines)).toEqual(expectedLines);
+    expect(journalLinesPayload(draft.lines, draft.decimal_places)).toEqual(expectedLines);
     await createJournal("company-1", draft);
     await updateDraftJournal("company-1", "journal-1", draft);
     await submitJournal("company-1", "journal-1");
@@ -185,6 +233,51 @@ describe("Journal line validation", () => {
     expect(result.creditMinor).toBe(10n);
     expect(result.balanced).toBe(true);
     expect(result.valid).toBe(true);
+    expect(result.debitTotal).toBe("0.10");
+  });
+
+  it("preserves large monetary values only when the JSON numeric round-trip is exact", () => {
+    const largeLines = [
+      { account_id: "a", description: "", debit: "90071992547409.90", credit: "0" },
+      { account_id: "b", description: "", debit: "0", credit: "90071992547409.90" },
+    ];
+    const payload = journalLinesPayload(largeLines, 2) as { debit: number; credit: number }[];
+    expect(payload[0].debit).toBe(90071992547409.9);
+    expect(calculateJournalLines(largeLines, 2).debitMinor).toBe(9007199254740990n);
+
+    const roundedLines = [
+      { account_id: "a", description: "", debit: "90071992547409.91", credit: "0" },
+      { account_id: "b", description: "", debit: "0", credit: "90071992547409.91" },
+    ];
+    expect(() => journalLinesPayload(roundedLines, 2)).toThrow(/cannot be represented exactly/);
+  });
+
+  it("rejects malformed, zero, negative, over-precision, and unbalanced drafts before RPC", async () => {
+    const invalidLines = [
+      [{ account_id: "a", description: "", debit: "0", credit: "0" }, { account_id: "b", description: "", debit: "1", credit: "0" }],
+      [{ account_id: "a", description: "", debit: "-1", credit: "0" }, { account_id: "b", description: "", debit: "0", credit: "1" }],
+      [{ account_id: "a", description: "", debit: "1.001", credit: "0" }, { account_id: "b", description: "", debit: "0", credit: "1.001" }],
+      [{ account_id: "a", description: "", debit: "1x", credit: "0" }, { account_id: "b", description: "", debit: "0", credit: "1" }],
+      [{ account_id: "a", description: "", debit: "2", credit: "0" }, { account_id: "b", description: "", debit: "0", credit: "1" }],
+    ];
+    for (const lines of invalidLines) {
+      await expect(createJournal("company-1", { ...draft, lines })).rejects.toThrow();
+    }
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it("supports high configured precision without floating-point totals", () => {
+    const lines = [
+      { account_id: "a", description: "", debit: "0.12345678", credit: "0" },
+      { account_id: "b", description: "", debit: "0", credit: "0.12345678" },
+    ];
+    const result = calculateJournalLines(lines, 8);
+    expect(result.debitMinor).toBe(12345678n);
+    expect(result.debitTotal).toBe("0.12345678");
+    expect(journalLinesPayload(lines, 8)).toEqual([
+      { account_id: "a", debit: 0.12345678, credit: 0 },
+      { account_id: "b", debit: 0, credit: 0.12345678 },
+    ]);
   });
 
   it("rejects one-sided, negative, over-precision, and unbalanced lines", () => {
@@ -200,6 +293,18 @@ describe("Journal line validation", () => {
       { account_id: "a", description: "", debit: "10", credit: "0" },
       { account_id: "b", description: "", debit: "0", credit: "9" },
     ], 2).balanced).toBe(false);
+    expect(calculateJournalLines([
+      { account_id: "a", description: "", debit: "0", credit: "0" },
+      { account_id: "b", description: "", debit: "1", credit: "0" },
+    ], 2).errors[0]).toMatch(/positive debit or credit/);
+    expect(calculateJournalLines([
+      { account_id: "a", description: "", debit: "not-money", credit: "0" },
+      { account_id: "b", description: "", debit: "0", credit: "1" },
+    ], 2).errors[0]).toMatch(/valid non-negative amount/);
+    expect(calculateJournalLines([
+      { account_id: "a", description: "", debit: "", credit: "" },
+      { account_id: "b", description: "", debit: "0", credit: "0" },
+    ], 2).valid).toBe(false);
   });
 
   it("requires company-owned manual-postable accounts and an open covering period", () => {
@@ -220,6 +325,24 @@ describe("Accounting setup and access", () => {
     fireEvent.click(screen.getByLabelText("Require separate approver"));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(mocks.updateSettings.mutateAsync).toHaveBeenCalledWith({ p_base_currency: "USD", p_decimal_places: 3, p_require_separate_approver: true }));
+  });
+
+  it("rejects unsupported currency codes before calling the settings RPC", async () => {
+    renderAt("/app/accounting/setup", <AccountingSetup />);
+    fireEvent.change(screen.getByLabelText("Base currency"), { target: { value: "ZZZ" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(screen.getByLabelText("Base currency")).toHaveValue("ZZZ");
+    expect(mocks.updateSettings.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("restores the saved settings values when the update RPC fails", async () => {
+    mocks.updateSettings.mutateAsync.mockRejectedValueOnce(new Error("Settings rejected"));
+    renderAt("/app/accounting/setup", <AccountingSetup />);
+    fireEvent.change(screen.getByLabelText("Base currency"), { target: { value: "USD" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(screen.getByLabelText("Base currency")).toHaveValue("NGN"));
+    expect(screen.getByLabelText("Decimal places")).toHaveValue(2);
+    expect(screen.getByLabelText("Require separate approver")).not.toBeChecked();
   });
 
   it("blocks overlapping fiscal years before invoking the RPC", async () => {
@@ -339,8 +462,8 @@ describe("Accounting setup and access", () => {
     mocks.journalQuery.data = {
       journal: { ...journal, status: "draft" },
       lines: [
-        { id: "line-1", journal_id: "journal-1", line_number: 1, account_id: account.id, description: "Cash", debit: 100, credit: 0 },
-        { id: "line-2", journal_id: "journal-1", line_number: 2, account_id: revenueAccount.id, description: "Sale", debit: 0, credit: 100 },
+        { id: "line-1", journal_entry_id: "journal-1", line_number: 1, account_id: account.id, description: "Cash", debit: 100, credit: 0 },
+        { id: "line-2", journal_entry_id: "journal-1", line_number: 2, account_id: revenueAccount.id, description: "Sale", debit: 0, credit: 100 },
       ],
       audit: [],
     };
