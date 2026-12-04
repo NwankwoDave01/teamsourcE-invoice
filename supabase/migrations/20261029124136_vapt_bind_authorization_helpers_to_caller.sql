@@ -57,8 +57,6 @@ $$;
 
 -- These are trigger/event-trigger functions, not client RPCs.
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.set_nrs_taxpayer_credentials_updated_at() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.touch_updated_at() FROM PUBLIC, anon, authenticated;
 
 -- No anonymous caller should query authorization helpers.
