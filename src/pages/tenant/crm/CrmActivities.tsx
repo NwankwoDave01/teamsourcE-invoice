@@ -42,6 +42,8 @@ export default function CrmActivities() {
   const customers = customersQuery.data ?? emptyCustomers;
   const isCompanyAdmin = roles.includes("company_admin");
   const isStaffUser = roles.includes("staff_user");
+  const isFinanceOfficer = roles.includes("finance_officer");
+  const canCreateCustomerActivity = isCompanyAdmin || isFinanceOfficer;
 
   const relatedNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -99,7 +101,9 @@ export default function CrmActivities() {
             const related = activity.lead_id ? `lead:${activity.lead_id}` : `customer:${activity.customer_id}`;
             const relatedName = relatedNames.get(related) ?? (activity.lead_id ? "Lead" : "Customer");
             const isOpen = !activity.completed_at;
-            const canComplete = isCompanyAdmin || (isStaffUser && activity.lead_id !== null && leads.some((lead) => lead.id === activity.lead_id && lead.assigned_user_id === user?.id));
+            const canComplete = isCompanyAdmin
+              || (isStaffUser && activity.lead_id !== null && leads.some((lead) => lead.id === activity.lead_id && lead.assigned_user_id === user?.id))
+              || (isFinanceOfficer && activity.created_by === user?.id);
             return <Card key={activity.id}>
               <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
                 <div className="flex min-w-0 gap-3">
@@ -127,7 +131,7 @@ export default function CrmActivities() {
         onOpenChange={setDialogOpen}
         leads={leads}
         customers={customers}
-        allowCustomerActivities={isCompanyAdmin}
+        allowCustomerActivities={canCreateCustomerActivity}
         initialLeadId={initialLeadId}
         isPending={createActivity.isPending}
         onSave={saveActivity}

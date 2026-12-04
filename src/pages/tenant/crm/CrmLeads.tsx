@@ -54,8 +54,10 @@ export default function CrmLeads() {
   const customers = customersQuery.data ?? emptyCustomers;
   const members = teamQuery.data?.members ?? emptyMembers;
   const canAssign = roles.includes("company_admin");
+  const isFinanceOfficer = roles.includes("finance_officer");
+  const canCreateLead = canAssign || roles.includes("staff_user");
   const canEditLead = (lead: CrmLead) => canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id);
-  const canConvertLead = (lead: CrmLead) => canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id);
+  const canConvertLead = (lead: CrmLead) => !isFinanceOfficer && (canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
 
   const filtered = useMemo(() => {
@@ -94,7 +96,7 @@ export default function CrmLeads() {
   return (
     <div>
       <PageHeader title="Leads" description="Capture prospects, assign ownership and move qualified opportunities forward." actions={
-        <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add lead</Button>
+        canCreateLead ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add lead</Button> : undefined
       } />
       <CrmNavigation />
       <main className="flex flex-col gap-4 p-6">
@@ -116,7 +118,7 @@ export default function CrmLeads() {
             <div className="flex flex-col items-center gap-3 p-12 text-center">
               <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><UsersRound aria-hidden="true" className="h-5 w-5" /></span>
               <div><h2 className="font-medium">{leads.length ? "No leads match these filters" : "No leads yet"}</h2><p className="mt-1 max-w-md text-sm text-muted-foreground">{leads.length ? "Adjust the search or status filter." : "Add a prospect to begin tracking conversations and follow-ups."}</p></div>
-              {!leads.length && <Button onClick={openCreate} size="sm"><Plus data-icon="inline-start" />Add your first lead</Button>}
+              {!leads.length && canCreateLead && <Button onClick={openCreate} size="sm"><Plus data-icon="inline-start" />Add your first lead</Button>}
             </div>
           ) : (
             <>

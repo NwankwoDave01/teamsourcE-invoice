@@ -50,7 +50,10 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
     return <Navigate to={companyId ? "/app/dashboard" : "/auth/login"} replace />;
   }
 
-  if (requireCrmAccess && !roles.includes("company_admin") && !roles.includes("staff_user")) {
+  if (requireCrmAccess
+    && !roles.includes("company_admin")
+    && !roles.includes("staff_user")
+    && !roles.includes("finance_officer")) {
     return <Navigate to={companyId ? "/app/dashboard" : isSuperAdmin ? "/admin/overview" : "/auth/login"} replace />;
   }
 

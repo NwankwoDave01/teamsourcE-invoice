@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 const readProjectFile = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 const foundation = readProjectFile("supabase/migrations/20261204140000_crm_foundation.sql");
 const authorization = readProjectFile("supabase/migrations/20261204160000_crm_role_authorization.sql");
+const financeAuthorization = readProjectFile("supabase/migrations/20261204170000_crm_finance_officer_access.sql");
 
 describe("CRM role authorization contract", () => {
   it("creates company-owned CRM records and enables RLS", () => {
@@ -21,28 +22,34 @@ describe("CRM role authorization contract", () => {
     expect(authorization).toMatch(/REVOKE ALL ON FUNCTION public\.crm_can_access_lead\(UUID, UUID\) FROM PUBLIC, anon/i);
     expect(authorization).not.toMatch(/can_manage_invoices/);
     expect(authorization).not.toMatch(/public\.is_super_admin/);
+    expect(financeAuthorization).toMatch(/FUNCTION public\.crm_is_finance_officer\(_company_id UUID\)[\s\S]*?membership\.status = 'Active'[\s\S]*?assigned_role\.role = 'finance_officer'/i);
+    expect(financeAuthorization).toMatch(/FUNCTION public\.crm_can_read_lead[\s\S]*?public\.crm_is_finance_officer\(_company_id\)/i);
+    expect(financeAuthorization).toMatch(/FUNCTION public\.crm_can_manage_lead[\s\S]*?public\.crm_is_company_admin\(_company_id\)[\s\S]*?_assigned_user_id = auth\.uid\(\)/i);
+    expect(financeAuthorization).toMatch(/FUNCTION public\.crm_can_convert_lead[\s\S]*?public\.crm_can_manage_lead\(_company_id, _assigned_user_id\)/i);
   });
 
-  it("limits leads to company admins or staff assigned to the lead", () => {
-    expect(authorization).toMatch(/crm_leads_select_role_scoped[\s\S]*?USING \(public\.crm_can_access_lead\(company_id, assigned_user_id\)\)/i);
-    expect(authorization).toMatch(/crm_leads_insert_role_scoped[\s\S]*?WITH CHECK \([\s\S]*?public\.crm_can_access_lead\(company_id, assigned_user_id\)[\s\S]*?created_by = auth\.uid\(\)[\s\S]*?status <> 'Converted'/i);
-    expect(authorization).toMatch(/crm_leads_update_role_scoped[\s\S]*?USING \(public\.crm_can_access_lead\(company_id, assigned_user_id\)\)[\s\S]*?WITH CHECK \([\s\S]*?public\.crm_can_access_lead\(company_id, assigned_user_id\)[\s\S]*?assigned_user_id = auth\.uid\(\)/i);
+  it("gives finance company-wide read access while limiting lead writes", () => {
+    expect(financeAuthorization).toMatch(/crm_leads_select_role_scoped[\s\S]*?USING \(public\.crm_can_read_lead\(company_id, assigned_user_id\)\)/i);
+    expect(financeAuthorization).toMatch(/crm_leads_insert_role_scoped[\s\S]*?public\.crm_is_company_admin\(company_id\)[\s\S]*?public\.crm_is_staff_user\(company_id\)[\s\S]*?assigned_user_id = auth\.uid\(\)/i);
+    expect(financeAuthorization).toMatch(/crm_leads_update_role_scoped[\s\S]*?USING \(public\.crm_can_manage_lead\(company_id, assigned_user_id\)\)[\s\S]*?WITH CHECK \([\s\S]*?public\.crm_can_manage_lead\(company_id, assigned_user_id\)/i);
+    expect(financeAuthorization).not.toMatch(/crm_leads_.*FOR (INSERT|UPDATE)[\s\S]*?crm_is_finance_officer/i);
+    expect(financeAuthorization).not.toMatch(/CREATE POLICY[^;]+FOR DELETE ON public\.crm_leads/i);
     expect(foundation).not.toMatch(/GRANT\s+(?:INSERT|UPDATE)\s*\([^)]*(?:converted_customer_id|converted_at|created_by)/i);
   });
 
-  it("limits staff activities to assigned leads and company admins to their tenant", () => {
-    expect(authorization).toMatch(/crm_activities_select_role_scoped[\s\S]*?public\.crm_is_company_admin\(company_id\)[\s\S]*?lead_id IS NOT NULL[\s\S]*?public\.crm_can_access_lead/i);
-    expect(authorization).toMatch(/crm_activities_insert_role_scoped[\s\S]*?created_by = auth\.uid\(\)[\s\S]*?public\.crm_can_access_lead\(lead\.company_id, lead\.assigned_user_id\)[\s\S]*?public\.crm_is_company_admin\(company_id\)/i);
-    expect(authorization).toMatch(/crm_activities_update_role_scoped[\s\S]*?public\.crm_is_company_admin\(company_id\)[\s\S]*?public\.crm_can_access_lead\(lead\.company_id, lead\.assigned_user_id\)/i);
+  it("limits staff activities while allowing finance lead and customer activities", () => {
+    expect(financeAuthorization).toMatch(/crm_activities_select_role_scoped[\s\S]*?public\.crm_is_finance_officer\(company_id\)[\s\S]*?lead\.assigned_user_id = auth\.uid\(\)/i);
+    expect(financeAuthorization).toMatch(/crm_activities_insert_role_scoped[\s\S]*?created_by = auth\.uid\(\)[\s\S]*?public\.crm_is_finance_officer\(crm_activities\.company_id\)[\s\S]*?customer_id IS NOT NULL[\s\S]*?public\.crm_is_finance_officer\(company_id\)/i);
+    expect(financeAuthorization).toMatch(/crm_activities_update_role_scoped[\s\S]*?public\.crm_is_finance_officer\(company_id\)[\s\S]*?created_by = auth\.uid\(\)/i);
     expect(foundation).toMatch(/crm_activities_one_subject CHECK[\s\S]*?lead_id IS NOT NULL AND customer_id IS NULL[\s\S]*?lead_id IS NULL AND customer_id IS NOT NULL/i);
     expect(foundation).toMatch(/GRANT UPDATE \(activity_type, subject, details, due_at, completed_at\)\s+ON public\.crm_activities/i);
-    expect(authorization).not.toMatch(/CREATE POLICY[^;]+FOR DELETE ON public\.crm_(?:leads|activities)/i);
+    expect(financeAuthorization).not.toMatch(/CREATE POLICY[^;]+FOR DELETE ON public\.crm_(?:leads|activities)/i);
   });
 
   it("authorizes conversion with CRM role checks inside the non-bypassable RPC", () => {
     expect(authorization).toMatch(/^BEGIN;[\s\S]*COMMIT;\s*$/i);
     expect(authorization).toMatch(/FUNCTION public\.crm_convert_lead[\s\S]*?SECURITY DEFINER\s+SET search_path = ''/i);
-    expect(authorization).toMatch(/public\.crm_can_access_lead\(v_lead\.company_id, v_lead\.assigned_user_id\)/i);
+    expect(financeAuthorization).toMatch(/public\.crm_can_convert_lead\(v_lead\.company_id, v_lead\.assigned_user_id\)/i);
     expect(authorization).not.toMatch(/can_manage_invoices/);
     expect(authorization).toMatch(/Unqualified leads cannot be converted/i);
     expect(authorization).toMatch(/matching customer already exists; select that customer before conversion/i);
@@ -61,13 +68,14 @@ describe("CRM role authorization contract", () => {
     const activityForm = readProjectFile("src/components/crm/CrmActivityFormDialog.tsx");
 
     expect(app).toMatch(/<Route element=\{<ProtectedRoute requireCrmAccess \/>\}>[\s\S]*?path="crm\/activities"/);
-    expect(protectedRoute).toMatch(/requireCrmAccess && !roles\.includes\("company_admin"\) && !roles\.includes\("staff_user"\)/);
-    expect(sidebar).toMatch(/roles\.includes\("company_admin"\) \|\| roles\.includes\("staff_user"\)/);
-    expect(crmNavigation).toMatch(/roles\.includes\("company_admin"\)[\s\S]*?tabs\.filter\(\(tab\) => tab\.to !== "\/app\/customers"\)/);
+    expect(protectedRoute).toMatch(/requireCrmAccess[\s\S]*?roles\.includes\("finance_officer"\)/);
+    expect(sidebar).toMatch(/roles\.includes\("company_admin"\)[\s\S]*?roles\.includes\("staff_user"\)[\s\S]*?roles\.includes\("finance_officer"\)/);
+    expect(crmNavigation).toMatch(/roles\.includes\("company_admin"\).*roles\.includes\("finance_officer"\)/s);
     expect(leadsPage).toMatch(/roles\.includes\("company_admin"\)/);
     expect(leadsPage).toMatch(/roles\.includes\("staff_user"\) && lead\.assigned_user_id === user\?\.id/);
-    expect(leadsPage).not.toMatch(/roles\.includes\("finance_officer"\)|isSuperAdmin/);
-    expect(activitiesPage).toMatch(/activity\.lead_id !== null && leads\.some\([\s\S]*?lead\.assigned_user_id === user\?\.id/);
+    expect(leadsPage).toMatch(/isFinanceOfficer/);
+    expect(leadsPage).not.toMatch(/isSuperAdmin/);
+    expect(activitiesPage).toMatch(/isFinanceOfficer[\s\S]*?activity\.created_by === user\?\.id/);
     expect(activityForm).toMatch(/allowCustomerActivities && <SelectItem value="customer">Customer<\/SelectItem>/);
   });
 });

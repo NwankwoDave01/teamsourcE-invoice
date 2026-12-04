@@ -151,6 +151,8 @@ try {
   const staffA = await createUser("staff-a");
   const staffA2 = await createUser("staff-a2");
   const staffB = await createUser("staff-b");
+  const superA = await createUser("super-a");
+  const inactiveA = await createUser("inactive-a");
 
   await addMembership(companyA, [adminA, financeA, staffA, staffA2], {
     [adminA.id]: ["company_admin"],
@@ -159,6 +161,15 @@ try {
     [staffA2.id]: ["staff_user"],
   });
   await addMembership(companyB, [staffB], { [staffB.id]: ["staff_user"] });
+  await addMembership(companyA, [inactiveA], { [inactiveA.id]: ["staff_user"] });
+  await admin.from("company_members").update({ status: "Disabled" })
+    .eq("company_id", companyA).eq("user_id", inactiveA.id);
+  const superRole = await admin.from("user_roles").insert({
+    company_id: null,
+    user_id: superA.id,
+    role: "super_admin",
+  });
+  assert(!superRole.error, "Could not create isolated super-admin fixture.");
 
   const ownedLead = await createLead(companyA, staffA.id);
   const colleagueLead = await createLead(companyA, staffA2.id);
@@ -173,15 +184,29 @@ try {
     assert(!managerError && managerData?.length === 1, "A company admin could not read a company lead.");
   });
 
-  await test("finance officers receive no implicit CRM access", async () => {
+  await test("finance officers receive company-wide CRM lead and activity read access", async () => {
     const { data, error } = await financeA.client.from("crm_leads").select("id").eq("company_id", companyA);
-    assert(!error && data?.length === 0, "A finance officer read CRM leads without a CRM role.");
+    assert(!error && data?.length >= 2, "A finance officer could not read company-wide CRM leads.");
+    const { data: foreignData, error: foreignError } = await financeA.client.from("crm_leads").select("id").eq("id", foreignLead);
+    assert(!foreignError && foreignData?.length === 0, "A finance officer read a lead from another company.");
     const { error: insertError } = await financeA.client.from("crm_leads").insert({
       company_id: companyA,
       full_name: "Finance CRM access test",
       assigned_user_id: financeA.id,
     });
-    assert(insertError, "A finance officer created a CRM lead without a CRM role.");
+    assert(insertError, "A finance officer created a CRM lead.");
+    const leadName = await readField("crm_leads", ownedLead, "full_name");
+    await financeA.client.from("crm_leads").update({ full_name: "Finance unauthorized edit" }).eq("id", ownedLead);
+    await expectNoChange("crm_leads", ownedLead, "full_name", leadName);
+    const leadDelete = await financeA.client.from("crm_leads").delete().eq("id", ownedLead);
+    assert(leadDelete.error, "A finance officer deleted a CRM lead.");
+  });
+
+  await test("inactive memberships and super admins receive no implicit tenant CRM access", async () => {
+    const inactiveData = await inactiveA.client.from("crm_leads").select("id").eq("company_id", companyA);
+    assert(!inactiveData.error && inactiveData.data?.length === 0, "An inactive member read CRM leads.");
+    const superData = await superA.client.from("crm_leads").select("id").eq("company_id", companyA);
+    assert(!superData.error && superData.data?.length === 0, "A super admin received implicit tenant CRM access.");
   });
 
   await test("staff cannot create a lead assigned to a coworker", async () => {
@@ -207,6 +232,8 @@ try {
 
   await test("staff cannot reassign a lead; company admins can", async () => {
     await staffA.client.from("crm_leads").update({ assigned_user_id: staffA2.id }).eq("id", ownedLead);
+    await expectNoChange("crm_leads", ownedLead, "assigned_user_id", staffA.id);
+    await financeA.client.from("crm_leads").update({ assigned_user_id: staffA2.id }).eq("id", ownedLead);
     await expectNoChange("crm_leads", ownedLead, "assigned_user_id", staffA.id);
     const { error } = await adminA.client.from("crm_leads").update({ assigned_user_id: staffA2.id }).eq("id", ownedLead);
     assert(!error, "A company admin could not reassign a lead.");
@@ -292,6 +319,58 @@ try {
     assert(!audit.error && audit.data?.length, "The conversion did not write its audit record.");
   });
 
+  const financeCustomer = await createCustomer(companyA);
+  await test("finance can create lead and customer activities but only edit its own activities", async () => {
+    const leadSubject = `Finance lead activity ${randomUUID()}`;
+    const leadCreated = await financeA.client.from("crm_activities").insert({
+      company_id: companyA,
+      lead_id: ownedLead,
+      customer_id: null,
+      activity_type: "Note",
+      subject: leadSubject,
+    }).select("id").single();
+    assert(!leadCreated.error && leadCreated.data, "A finance officer could not create a lead activity.");
+    fixtures.activities.push(leadCreated.data.id);
+
+    const customerSubject = `Finance customer activity ${randomUUID()}`;
+    const customerCreated = await financeA.client.from("crm_activities").insert({
+      company_id: companyA,
+      lead_id: null,
+      customer_id: financeCustomer,
+      activity_type: "Note",
+      subject: customerSubject,
+    }).select("id").single();
+    assert(!customerCreated.error && customerCreated.data, "A finance officer could not create a customer activity.");
+    fixtures.activities.push(customerCreated.data.id);
+
+    const readAll = await financeA.client.from("crm_activities").select("id").eq("company_id", companyA);
+    assert(!readAll.error && readAll.data?.length >= 2, "A finance officer could not read company-wide CRM activities.");
+    const foreignActivityRead = await financeA.client.from("crm_activities").select("id").eq("company_id", companyB);
+    assert(!foreignActivityRead.error && foreignActivityRead.data?.length === 0, "A finance officer read another company's activities.");
+
+    const ownUpdate = await financeA.client.from("crm_activities")
+      .update({ details: "Finance internal note" }).eq("id", customerCreated.data.id);
+    assert(!ownUpdate.error, "A finance officer could not update its own activity.");
+    await expectNoChange("crm_activities", customerCreated.data.id, "details", "Finance internal note");
+
+    const staffActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      lead_id: ownedLead,
+      customer_id: null,
+      activity_type: "Task",
+      subject: `Staff activity ${randomUUID()}`,
+    }).select("id").single();
+    assert(!staffActivity.error && staffActivity.data, "Could not create staff activity fixture.");
+    fixtures.activities.push(staffActivity.data.id);
+
+    await financeA.client.from("crm_activities")
+      .update({ details: "Unauthorized finance edit" }).eq("id", staffActivity.data.id);
+    await expectNoChange("crm_activities", staffActivity.data.id, "details", null);
+
+    const financeDelete = await financeA.client.from("crm_activities").delete().eq("id", customerCreated.data.id);
+    assert(financeDelete.error, "A finance officer deleted a CRM activity.");
+  });
+
   let activity = "";
   await test("staff can create activities only for assigned leads", async () => {
     const subject = `CRM activity ${randomUUID()}`;
@@ -315,6 +394,15 @@ try {
       subject: `CRM coworker activity ${randomUUID()}`,
     }).select("id").single();
     assert(coworkerActivity.error, "Staff created an activity on a coworker's lead.");
+
+    const customerActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      lead_id: null,
+      customer_id: financeCustomer,
+      activity_type: "Note",
+      subject: `Staff customer activity ${randomUUID()}`,
+    }).select("id").single();
+    assert(customerActivity.error, "Staff created a customer activity.");
 
     const foreignSubject = `CRM cross-company activity ${randomUUID()}`;
     const foreignParent = await staffA.client.from("crm_activities").insert({

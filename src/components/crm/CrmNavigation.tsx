@@ -11,7 +11,8 @@ const tabs = [
 
 export function CrmNavigation() {
   const { roles } = useAuth();
-  const visibleTabs = roles.includes("company_admin")
+  const canViewCustomers = roles.includes("company_admin") || roles.includes("finance_officer");
+  const visibleTabs = canViewCustomers
     ? tabs
     : tabs.filter((tab) => tab.to !== "/app/customers");
 
