@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Package, FileText, FilePlus2,
   BarChart3, UserCog, Settings, ScrollText, ChevronsLeft,
   ChevronDown, List, UserPlus, PackagePlus,
-  BookOpen,
+  BookOpen, BriefcaseBusiness, Clock3, ContactRound,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link, useLocation } from "react-router-dom";
@@ -23,6 +23,17 @@ const main = [
 ];
 
 const groupedMain = [
+  {
+    title: "CRM",
+    url: "/app/crm",
+    icon: BriefcaseBusiness,
+    children: [
+      { title: "Overview", url: "/app/crm", icon: LayoutDashboard, end: true },
+      { title: "Leads", url: "/app/crm/leads", icon: Users, end: true },
+      { title: "Activities", url: "/app/crm/activities", icon: Clock3, end: true },
+      { title: "Contacts", url: "/app/customers", icon: ContactRound, end: true },
+    ],
+  },
   {
     title: "Customers",
     url: "/app/customers",

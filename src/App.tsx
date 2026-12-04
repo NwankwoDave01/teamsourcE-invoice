@@ -41,6 +41,9 @@ import AccountingSetup from "./pages/tenant/AccountingSetup";
 import JournalEntries from "./pages/tenant/JournalEntries";
 import JournalComposer from "./pages/tenant/JournalComposer";
 import JournalDetail from "./pages/tenant/JournalDetail";
+import CrmDashboard from "./pages/tenant/crm/CrmDashboard";
+import CrmLeads from "./pages/tenant/crm/CrmLeads";
+import CrmActivities from "./pages/tenant/crm/CrmActivities";
 
 import AdminOverview from "./pages/admin/Overview";
 import AdminCompanies from "./pages/admin/Companies";
@@ -78,6 +81,9 @@ const App = () => (
               <Route path="/app" element={<TenantLayout />}>
             <Route index element={<Navigate to="/app/dashboard" replace />} />
             <Route path="dashboard" element={<Dashboard />} />
+            <Route path="crm" element={<CrmDashboard />} />
+            <Route path="crm/leads" element={<CrmLeads />} />
+            <Route path="crm/activities" element={<CrmActivities />} />
             <Route path="customers" element={<Customers />} />
             <Route path="customers/new" element={<CreateCustomer />} />
             <Route path="customers/:id/edit" element={<EditCustomer />} />
