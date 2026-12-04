@@ -6,9 +6,8 @@ REVOKE ALL ON FUNCTION public.can_manage_company(uuid, uuid) FROM anon, authenti
 REVOKE ALL ON FUNCTION public.can_manage_invoices(uuid, uuid) FROM anon, authenticated;
 
 -- Make trigger/function search paths explicit for NRS-owned functions.
-ALTER FUNCTION public.nrs_validate_customer() SET search_path = public;
-ALTER FUNCTION public.nrs_validate_company() SET search_path = public;
-ALTER FUNCTION public.nrs_validate_invoice_line() SET search_path = public;
+-- These three validation functions are not defined in the historical migration chain.
+-- Keep the real NRS trigger-function hardening below.
 ALTER FUNCTION public.set_nrs_credentials_updated_at() SET search_path = public;
 ALTER FUNCTION public.set_nrs_taxpayer_crypto_updated_at() SET search_path = public;
 
