@@ -1,5 +1,6 @@
 import { NavLink } from "@/components/NavLink";
-import { Users, LayoutDashboard, ListChecks, Clock3, ContactRound } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { Users, LayoutDashboard, Clock3, ContactRound } from "lucide-react";
 
 const tabs = [
   { label: "Overview", to: "/app/crm", icon: LayoutDashboard, end: true },
@@ -9,9 +10,14 @@ const tabs = [
 ];
 
 export function CrmNavigation() {
+  const { roles } = useAuth();
+  const visibleTabs = roles.includes("company_admin")
+    ? tabs
+    : tabs.filter((tab) => tab.to !== "/app/customers");
+
   return (
     <nav aria-label="CRM sections" className="flex flex-wrap gap-2 border-b border-border px-6">
-      {tabs.map(({ label, to, icon: Icon, end }) => (
+      {visibleTabs.map(({ label, to, icon: Icon, end }) => (
         <NavLink
           key={to}
           to={to}

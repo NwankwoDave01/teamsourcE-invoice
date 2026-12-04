@@ -70,7 +70,7 @@ export default function CrmDashboard() {
         <section className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-4">
-              <div><CardTitle>Lead pipeline</CardTitle><CardDescription>Current progression across your company.</CardDescription></div>
+              <div><CardTitle>Lead pipeline</CardTitle><CardDescription>Current progression across records you can access.</CardDescription></div>
               <Button asChild variant="ghost" size="sm"><Link to="/app/crm/leads">View leads <ArrowRight data-icon="inline-end" /></Link></Button>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">

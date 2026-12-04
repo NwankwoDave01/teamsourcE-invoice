@@ -17,6 +17,7 @@ export function CrmActivityFormDialog({
   onOpenChange,
   leads,
   customers,
+  allowCustomerActivities,
   initialLeadId,
   isPending,
   onSave,
@@ -25,6 +26,7 @@ export function CrmActivityFormDialog({
   onOpenChange: (open: boolean) => void;
   leads: CrmLead[];
   customers: DBCustomer[];
+  allowCustomerActivities: boolean;
   initialLeadId?: string;
   isPending: boolean;
   onSave: (input: CrmActivityInput) => Promise<void>;
@@ -59,8 +61,8 @@ export function CrmActivityFormDialog({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!subject.trim() || !subjectId) {
-      setErrorMessage("Add a title and choose a lead or customer.");
+    if (!subject.trim() || !subjectId || (subjectType === "customer" && !allowCustomerActivities)) {
+      setErrorMessage("Add a title and choose a permitted lead or customer.");
       return;
     }
     setErrorMessage(null);
@@ -102,7 +104,7 @@ export function CrmActivityFormDialog({
                 <SelectTrigger aria-label="Related record type"><SelectValue /></SelectTrigger>
                 <SelectContent><SelectGroup>
                   <SelectItem value="lead">Lead</SelectItem>
-                  <SelectItem value="customer">Customer</SelectItem>
+                  {allowCustomerActivities && <SelectItem value="customer">Customer</SelectItem>}
                 </SelectGroup></SelectContent>
               </Select>
             </div>

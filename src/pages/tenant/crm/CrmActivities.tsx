@@ -27,7 +27,7 @@ function activityDate(value: string | null) {
 }
 
 export default function CrmActivities() {
-  const { user, roles, isSuperAdmin } = useAuth();
+  const { user, roles } = useAuth();
   const [searchParams] = useSearchParams();
   const initialLeadId = searchParams.get("lead") ?? undefined;
   const [dialogOpen, setDialogOpen] = useState(Boolean(initialLeadId));
@@ -40,6 +40,8 @@ export default function CrmActivities() {
   const activities = activitiesQuery.data ?? emptyActivities;
   const leads = leadsQuery.data ?? emptyLeads;
   const customers = customersQuery.data ?? emptyCustomers;
+  const isCompanyAdmin = roles.includes("company_admin");
+  const isStaffUser = roles.includes("staff_user");
 
   const relatedNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -97,7 +99,7 @@ export default function CrmActivities() {
             const related = activity.lead_id ? `lead:${activity.lead_id}` : `customer:${activity.customer_id}`;
             const relatedName = relatedNames.get(related) ?? (activity.lead_id ? "Lead" : "Customer");
             const isOpen = !activity.completed_at;
-            const canComplete = isSuperAdmin || roles.includes("company_admin") || activity.created_by === user?.id;
+            const canComplete = isCompanyAdmin || (isStaffUser && activity.lead_id !== null && leads.some((lead) => lead.id === activity.lead_id && lead.assigned_user_id === user?.id));
             return <Card key={activity.id}>
               <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
                 <div className="flex min-w-0 gap-3">
@@ -125,6 +127,7 @@ export default function CrmActivities() {
         onOpenChange={setDialogOpen}
         leads={leads}
         customers={customers}
+        allowCustomerActivities={isCompanyAdmin}
         initialLeadId={initialLeadId}
         isPending={createActivity.isPending}
         onSave={saveActivity}

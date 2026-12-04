@@ -164,9 +164,24 @@ try {
   const colleagueLead = await createLead(companyA, staffA2.id);
   const foreignLead = await createLead(companyB, staffB.id);
 
-  await test("Company A cannot read Company B leads", async () => {
-    const { data, error } = await staffA.client.from("crm_leads").select("id").eq("id", foreignLead);
-    assert(!error && data?.length === 0, "A Company A member read a Company B lead.");
+  await test("staff can read only assigned leads while company admins can read all company leads", async () => {
+    const { data: foreignData, error: foreignError } = await staffA.client.from("crm_leads").select("id").eq("id", foreignLead);
+    assert(!foreignError && foreignData?.length === 0, "A Company A staff member read a Company B lead.");
+    const { data: colleagueData, error: colleagueError } = await staffA.client.from("crm_leads").select("id").eq("id", colleagueLead);
+    assert(!colleagueError && colleagueData?.length === 0, "Staff read a coworker's lead.");
+    const { data: managerData, error: managerError } = await adminA.client.from("crm_leads").select("id").eq("id", colleagueLead);
+    assert(!managerError && managerData?.length === 1, "A company admin could not read a company lead.");
+  });
+
+  await test("finance officers receive no implicit CRM access", async () => {
+    const { data, error } = await financeA.client.from("crm_leads").select("id").eq("company_id", companyA);
+    assert(!error && data?.length === 0, "A finance officer read CRM leads without a CRM role.");
+    const { error: insertError } = await financeA.client.from("crm_leads").insert({
+      company_id: companyA,
+      full_name: "Finance CRM access test",
+      assigned_user_id: financeA.id,
+    });
+    assert(insertError, "A finance officer created a CRM lead without a CRM role.");
   });
 
   await test("staff cannot create a lead assigned to a coworker", async () => {
@@ -196,24 +211,31 @@ try {
     const { error } = await adminA.client.from("crm_leads").update({ assigned_user_id: staffA2.id }).eq("id", ownedLead);
     assert(!error, "A company admin could not reassign a lead.");
     await expectNoChange("crm_leads", ownedLead, "assigned_user_id", staffA2.id);
+    const restore = await adminA.client.from("crm_leads").update({ assigned_user_id: staffA.id }).eq("id", ownedLead);
+    assert(!restore.error, "A company admin could not restore the isolated lead assignment.");
   });
 
   const crossCompanyCustomer = await createCustomer(companyB);
   const crossTenantLinkLead = await createLead(companyA, staffA.id);
   const unqualifiedLead = await createLead(companyA, staffA.id, { status: "Unqualified" });
-  await test("unauthorized, unqualified, and cross-company conversions are rejected", async () => {
+  await test("conversion rejects unassigned staff, unqualified leads, finance roles, and cross-company customers", async () => {
     const unauthorized = await staffA.client.rpc("crm_convert_lead", {
-      p_lead_id: crossTenantLinkLead,
+      p_lead_id: colleagueLead,
       p_existing_customer_id: null,
     });
-    assert(unauthorized.error, "An ordinary staff user converted a lead.");
-    const unqualified = await financeA.client.rpc("crm_convert_lead", {
+    assert(unauthorized.error, "Staff converted a lead assigned to a coworker.");
+    const financeConversion = await financeA.client.rpc("crm_convert_lead", {
+      p_lead_id: ownedLead,
+      p_existing_customer_id: null,
+    });
+    assert(financeConversion.error, "A finance officer converted a lead without a CRM role.");
+    const unqualified = await adminA.client.rpc("crm_convert_lead", {
       p_lead_id: unqualifiedLead,
       p_existing_customer_id: null,
     });
     assert(unqualified.error, "An unqualified lead was converted through the direct RPC.");
     await expectNoChange("crm_leads", unqualifiedLead, "status", "Unqualified");
-    const crossTenant = await financeA.client.rpc("crm_convert_lead", {
+    const crossTenant = await adminA.client.rpc("crm_convert_lead", {
       p_lead_id: crossTenantLinkLead,
       p_existing_customer_id: crossCompanyCustomer,
     });
@@ -231,7 +253,7 @@ try {
     tin: "DIFFERENT-LEAD-TIN",
   });
   await test("normalized business-name duplicate conversion is rejected", async () => {
-    const result = await financeA.client.rpc("crm_convert_lead", {
+    const result = await adminA.client.rpc("crm_convert_lead", {
       p_lead_id: duplicateLead,
       p_existing_customer_id: null,
     });
@@ -240,9 +262,19 @@ try {
     assert(fixtures.customers.includes(duplicateCustomer), "Duplicate fixture was not created.");
   });
 
+  const staffConvertibleLead = await createLead(companyA, staffA.id);
+  await test("staff can convert a lead assigned to them through the RPC", async () => {
+    const result = await staffA.client.rpc("crm_convert_lead", {
+      p_lead_id: staffConvertibleLead,
+      p_existing_customer_id: null,
+    });
+    assert(!result.error && typeof result.data?.customer_id === "string", "Assigned staff could not convert their lead.");
+    await expectNoChange("crm_leads", staffConvertibleLead, "status", "Converted");
+  });
+
   const convertibleLead = await createLead(companyA, staffA.id);
   await test("authorized conversion atomically creates and links a same-company customer with audit", async () => {
-    const result = await financeA.client.rpc("crm_convert_lead", {
+    const result = await adminA.client.rpc("crm_convert_lead", {
       p_lead_id: convertibleLead,
       p_existing_customer_id: null,
     });
@@ -261,18 +293,28 @@ try {
   });
 
   let activity = "";
-  await test("members can create activities only for same-company records", async () => {
+  await test("staff can create activities only for assigned leads", async () => {
     const subject = `CRM activity ${randomUUID()}`;
     const created = await staffA.client.from("crm_activities").insert({
       company_id: companyA,
-      lead_id: colleagueLead,
+      lead_id: ownedLead,
       customer_id: null,
       activity_type: "Task",
       subject,
     }).select("id").single();
-    assert(!created.error && created.data, "An active member could not create a same-company activity.");
+    assert(!created.error && created.data, "Staff could not create an activity for their assigned lead.");
     activity = created.data.id;
     fixtures.activities.push(activity);
+    const coworkerRead = await staffA2.client.from("crm_activities").select("id").eq("id", activity);
+    assert(!coworkerRead.error && coworkerRead.data?.length === 0, "Staff read an activity for a lead assigned to someone else.");
+    const coworkerActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      lead_id: colleagueLead,
+      customer_id: null,
+      activity_type: "Task",
+      subject: `CRM coworker activity ${randomUUID()}`,
+    }).select("id").single();
+    assert(coworkerActivity.error, "Staff created an activity on a coworker's lead.");
 
     const foreignSubject = `CRM cross-company activity ${randomUUID()}`;
     const foreignParent = await staffA.client.from("crm_activities").insert({

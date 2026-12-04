@@ -77,6 +77,8 @@ export function TenantSidebar() {
   const { roles } = useAuth();
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
+  const canAccessCrm = roles.includes("company_admin") || roles.includes("staff_user");
+  const canManageCompanyCrm = roles.includes("company_admin");
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
@@ -166,7 +168,11 @@ export function TenantSidebar() {
           <SidebarGroupLabel className="text-sidebar-foreground/70">Workspace</SidebarGroupLabel>
           <SidebarGroupContent>
             {renderItems(main)}
-            {renderGroupedItems(groupedMain)}
+            {renderGroupedItems(canAccessCrm
+              ? groupedMain.map((item) => item.url === "/app/crm" && !canManageCompanyCrm
+                ? { ...item, children: item.children.filter((child) => child.url !== "/app/customers") }
+                : item)
+              : groupedMain.filter((item) => item.url !== "/app/crm"))}
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>

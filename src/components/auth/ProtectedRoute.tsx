@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
 
-export function ProtectedRoute({ requireSuperAdmin = false }: { requireSuperAdmin?: boolean }) {
+export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = false }: { requireSuperAdmin?: boolean; requireCrmAccess?: boolean }) {
   const {
     user,
     loading,
@@ -12,6 +12,7 @@ export function ProtectedRoute({ requireSuperAdmin = false }: { requireSuperAdmi
     refreshMembership,
     isSuperAdmin,
     companyId,
+    roles,
   } = useAuth();
   const location = useLocation();
 
@@ -47,6 +48,10 @@ export function ProtectedRoute({ requireSuperAdmin = false }: { requireSuperAdmi
 
   if (requireSuperAdmin && !isSuperAdmin) {
     return <Navigate to={companyId ? "/app/dashboard" : "/auth/login"} replace />;
+  }
+
+  if (requireCrmAccess && !roles.includes("company_admin") && !roles.includes("staff_user")) {
+    return <Navigate to={companyId ? "/app/dashboard" : isSuperAdmin ? "/admin/overview" : "/auth/login"} replace />;
   }
 
   if (!requireSuperAdmin && !companyId && !isSuperAdmin) {

@@ -81,9 +81,11 @@ const App = () => (
               <Route path="/app" element={<TenantLayout />}>
             <Route index element={<Navigate to="/app/dashboard" replace />} />
             <Route path="dashboard" element={<Dashboard />} />
-            <Route path="crm" element={<CrmDashboard />} />
-            <Route path="crm/leads" element={<CrmLeads />} />
-            <Route path="crm/activities" element={<CrmActivities />} />
+            <Route element={<ProtectedRoute requireCrmAccess />}>
+              <Route path="crm" element={<CrmDashboard />} />
+              <Route path="crm/leads" element={<CrmLeads />} />
+              <Route path="crm/activities" element={<CrmActivities />} />
+            </Route>
             <Route path="customers" element={<Customers />} />
             <Route path="customers/new" element={<CreateCustomer />} />
             <Route path="customers/:id/edit" element={<EditCustomer />} />
