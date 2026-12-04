@@ -22,25 +22,49 @@ BEGIN
   END IF;
 
   IF OLD.status IN (
-    'Submitted', 'Validated', 'Signed', 'Confirmed', 'Rejected'
-  )
-  OR NEW.status IN (
-    'Submitted', 'Validated', 'Signed', 'Confirmed'
-  ) THEN
-    RAISE EXCEPTION
-      'NRS compliance statuses can only be changed by the submission service'
+       'Submitted'::public.invoice_status,
+       'Validated'::public.invoice_status,
+       'Signed'::public.invoice_status,
+       'Confirmed'::public.invoice_status,
+       'Rejected'::public.invoice_status
+     )
+     OR NEW.status IN (
+       'Submitted'::public.invoice_status,
+       'Validated'::public.invoice_status,
+       'Signed'::public.invoice_status,
+       'Confirmed'::public.invoice_status
+     ) THEN
+    RAISE EXCEPTION 'NRS compliance statuses can only be changed by the submission service'
       USING ERRCODE = '23514';
   END IF;
 
   IF NOT (
-    (OLD.status = 'Draft' AND NEW.status IN ('In Review', 'Ready', 'Rejected'))
-    OR (OLD.status = 'In Review' AND NEW.status IN ('Approved', 'Ready', 'Draft', 'Rejected'))
-    OR (OLD.status = 'Approved' AND NEW.status IN ('Ready', 'Draft', 'Rejected'))
-    OR (OLD.status = 'Ready' AND NEW.status IN ('Draft', 'Rejected'))
+    (OLD.status = 'Draft'::public.invoice_status
+      AND NEW.status IN (
+        'In Review'::public.invoice_status,
+        'Ready'::public.invoice_status,
+        'Rejected'::public.invoice_status
+      ))
+    OR (OLD.status = 'In Review'::public.invoice_status
+      AND NEW.status IN (
+        'Approved'::public.invoice_status,
+        'Ready'::public.invoice_status,
+        'Draft'::public.invoice_status,
+        'Rejected'::public.invoice_status
+      ))
+    OR (OLD.status = 'Approved'::public.invoice_status
+      AND NEW.status IN (
+        'Ready'::public.invoice_status,
+        'Draft'::public.invoice_status,
+        'Rejected'::public.invoice_status
+      ))
+    OR (OLD.status = 'Ready'::public.invoice_status
+      AND NEW.status IN (
+        'Draft'::public.invoice_status,
+        'Rejected'::public.invoice_status
+      ))
   ) THEN
-    RAISE EXCEPTION
-      'Invalid invoice status transition from % to %',
-      OLD.status, NEW.status
+    RAISE EXCEPTION 'Invalid invoice status transition from % to %', OLD.status, NEW.status
       USING ERRCODE = '23514';
   END IF;
 
@@ -48,11 +72,8 @@ BEGIN
 END;
 $function$;
 
-DROP TRIGGER IF EXISTS trg_enforce_invoice_status_transition
-ON public.invoices;
-
+DROP TRIGGER IF EXISTS trg_enforce_invoice_status_transition ON public.invoices;
 CREATE TRIGGER trg_enforce_invoice_status_transition
-BEFORE INSERT OR UPDATE OF status
-ON public.invoices
+BEFORE INSERT OR UPDATE OF status ON public.invoices
 FOR EACH ROW
-EXECUTE FUNCTION public.enforce_invoice_status_transition();
+EXECUTE FUNCTION public.enforce_invoice_status_transition();;

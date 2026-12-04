@@ -118,16 +118,16 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.nrs_set_verification(
-  _company_id UUID,
-  _verified BOOLEAN,
-  _error TEXT
+  p_company_id UUID,
+  p_verified BOOLEAN,
+  p_error TEXT
 ) RETURNS VOID
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = public
 AS $$
   INSERT INTO public.nrs_credentials (company_id, verified, verified_at, last_verification_error)
-  VALUES (_company_id, _verified, CASE WHEN _verified THEN now() ELSE NULL END, _error)
+  VALUES (p_company_id, p_verified, CASE WHEN p_verified THEN now() ELSE NULL END, p_error)
   ON CONFLICT (company_id) DO UPDATE
     SET verified = EXCLUDED.verified,
         verified_at = EXCLUDED.verified_at,

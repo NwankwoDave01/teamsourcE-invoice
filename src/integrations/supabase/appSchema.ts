@@ -98,11 +98,47 @@ export type AccountingAuditEntry = {
   created_at?: string;
 };
 
-// Frontend-only additions from deployed contracts and checked-in migrations;
-// generated types and the existing authenticated client remain unchanged.
+export type CrmLeadStatus = "New" | "Contacted" | "Qualified" | "Unqualified" | "Converted";
+export type CrmActivityType = "Call" | "Email" | "Meeting" | "Note" | "Task";
+export type CrmLead = {
+  id: string;
+  company_id: string;
+  full_name: string;
+  business_name: string | null;
+  email: string | null;
+  phone: string | null;
+  tin: string | null;
+  source: string;
+  assigned_user_id: string | null;
+  status: CrmLeadStatus;
+  notes: string | null;
+  follow_up_at: string | null;
+  created_by: string | null;
+  converted_customer_id: string | null;
+  converted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmActivity = {
+  id: string;
+  company_id: string;
+  lead_id: string | null;
+  customer_id: string | null;
+  activity_type: CrmActivityType;
+  subject: string;
+  details: string | null;
+  due_at: string | null;
+  completed_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+// Frontend-only types for checked-in migrations and contracts; these are not
+// generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -165,8 +201,29 @@ export type AppDatabase = Omit<Database, "public"> & {
       accounting_journal_entries: { Row: AccountingJournalEntry; Insert: never; Update: never; Relationships: [] };
       accounting_journal_lines: { Row: AccountingJournalLine; Insert: never; Update: never; Relationships: [] };
       accounting_audit_log: { Row: AccountingAuditEntry; Insert: never; Update: never; Relationships: [] };
+      crm_leads: {
+        Row: CrmLead;
+        Insert: Omit<CrmLead, "id" | "created_by" | "converted_customer_id" | "converted_at" | "created_at" | "updated_at"> & {
+          id?: string; created_by?: string | null; converted_customer_id?: string | null; converted_at?: string | null;
+          created_at?: string; updated_at?: string;
+        };
+        Update: Partial<Omit<CrmLead, "id" | "company_id" | "created_by" | "converted_customer_id" | "converted_at" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_activities: {
+        Row: CrmActivity;
+        Insert: Omit<CrmActivity, "id" | "created_by" | "created_at" | "updated_at"> & {
+          id?: string; created_by?: string | null; created_at?: string; updated_at?: string;
+        };
+        Update: Partial<Omit<CrmActivity, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
     };
     Functions: Database["public"]["Functions"] & {
+      crm_convert_lead: {
+        Args: { p_lead_id: string; p_existing_customer_id?: string | null };
+        Returns: Json;
+      };
       update_invoice_atomic: {
         Args: { p_invoice_id: string; p_company_id: string; p_header: Json; p_lines: Json };
         Returns: Json;

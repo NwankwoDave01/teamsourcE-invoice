@@ -1,7 +1,7 @@
 
--- Reconcile source with the correction already applied to Supabase as version 20261021155402.
--- Staff Users may create and edit Draft invoices only within their active company.
--- Ensure callers cannot pass another user's ID to probe or obtain edit permissions.
+-- Restrict draft-only invoice permissions specifically to the staff_user role.
+-- Also prevent authenticated callers from probing another user's permissions by
+-- supplying an arbitrary _user_id to this SECURITY DEFINER helper.
 
 CREATE OR REPLACE FUNCTION public.can_edit_invoice(
   _user_id UUID,
@@ -32,15 +32,10 @@ AS $$
     );
 $$;
 
-GRANT EXECUTE ON FUNCTION public.can_edit_invoice(UUID, UUID, public.invoice_status)
-  TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.can_edit_invoice(UUID, UUID, public.invoice_status) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.can_edit_invoice(UUID, UUID, public.invoice_status) TO authenticated, service_role;
 
-REVOKE EXECUTE ON FUNCTION public.can_edit_invoice(UUID, UUID, public.invoice_status)
-  FROM anon, PUBLIC;
-
-DROP POLICY IF EXISTS "Authorized users can insert invoices"
-  ON public.invoices;
-
+DROP POLICY IF EXISTS "Authorized users can insert invoices" ON public.invoices;
 CREATE POLICY "Authorized users can insert invoices"
   ON public.invoices FOR INSERT TO authenticated
   WITH CHECK (
@@ -51,3 +46,4 @@ CREATE POLICY "Authorized users can insert invoices"
       AND status = 'Draft'::public.invoice_status
     )
   );
+;

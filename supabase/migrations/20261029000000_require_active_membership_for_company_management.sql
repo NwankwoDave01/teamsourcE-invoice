@@ -13,7 +13,6 @@ AS $$
       AND company_id IS NULL
   )
 $$;
-
 CREATE OR REPLACE FUNCTION public.can_manage_company(_user_id UUID, _company_id UUID)
 RETURNS BOOLEAN
 LANGUAGE SQL
@@ -33,7 +32,6 @@ AS $$
         AND public.has_role(_user_id, 'company_admin', _company_id)
       )
 $$;
-
 CREATE OR REPLACE FUNCTION public.can_manage_invoices(_user_id UUID, _company_id UUID)
 RETURNS BOOLEAN
 LANGUAGE SQL
@@ -56,7 +54,6 @@ AS $$
         )
       )
 $$;
-
 DROP POLICY IF EXISTS "Company admins can grant roles in their company" ON public.user_roles;
 CREATE POLICY "Company admins can grant roles in their company"
   ON public.user_roles FOR INSERT TO authenticated
@@ -71,5 +68,4 @@ CREATE POLICY "Company admins can grant roles in their company"
       AND (role <> 'super_admin'::public.app_role OR company_id IS NULL)
     )
   );
-
 REVOKE TRUNCATE ON TABLE public.user_roles FROM PUBLIC, anon, authenticated;

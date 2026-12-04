@@ -406,3 +406,4 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.update_invoice_atomic(UUID, UUID, JSONB, JSONB) TO authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.update_invoice_atomic(UUID, UUID, JSONB, JSONB) FROM anon, public;
+;

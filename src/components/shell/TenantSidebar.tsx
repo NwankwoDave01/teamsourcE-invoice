@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Package, FileText, FilePlus2,
   BarChart3, UserCog, Settings, ScrollText, ChevronsLeft,
   ChevronDown, List, UserPlus, PackagePlus,
-  BookOpen,
+  BookOpen, BriefcaseBusiness, Clock3, ContactRound,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link, useLocation } from "react-router-dom";
@@ -23,6 +23,17 @@ const main = [
 ];
 
 const groupedMain = [
+  {
+    title: "CRM",
+    url: "/app/crm",
+    icon: BriefcaseBusiness,
+    children: [
+      { title: "Overview", url: "/app/crm", icon: LayoutDashboard, end: true },
+      { title: "Leads", url: "/app/crm/leads", icon: Users, end: true },
+      { title: "Activities", url: "/app/crm/activities", icon: Clock3, end: true },
+      { title: "Contacts", url: "/app/customers", icon: ContactRound, end: true },
+    ],
+  },
   {
     title: "Customers",
     url: "/app/customers",
@@ -66,6 +77,12 @@ export function TenantSidebar() {
   const { roles } = useAuth();
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
+  const canAccessCrm = roles.includes("company_admin")
+    || roles.includes("staff_user")
+    || roles.includes("finance_officer");
+  const canManageCompanyCrm = roles.includes("company_admin");
+  const isFinanceOfficer = roles.includes("finance_officer");
+  const isStaffUser = roles.includes("staff_user");
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
@@ -155,7 +172,18 @@ export function TenantSidebar() {
           <SidebarGroupLabel className="text-sidebar-foreground/70">Workspace</SidebarGroupLabel>
           <SidebarGroupContent>
             {renderItems(main)}
-            {renderGroupedItems(groupedMain)}
+            {renderGroupedItems(canAccessCrm
+              ? groupedMain.map((item) => item.url === "/app/crm"
+                ? {
+                    ...item,
+                    children: canManageCompanyCrm || isFinanceOfficer
+                      ? item.children
+                      : isStaffUser
+                        ? item.children.filter((child) => child.url !== "/app/customers")
+                        : item.children,
+                  }
+                : item)
+              : groupedMain.filter((item) => item.url !== "/app/crm"))}
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>

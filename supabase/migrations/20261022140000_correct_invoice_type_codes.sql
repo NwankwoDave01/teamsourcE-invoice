@@ -1,3 +1,5 @@
+BEGIN;
+
 LOCK TABLE public.invoices IN ACCESS EXCLUSIVE MODE;
 
 DO $$
@@ -82,3 +84,6 @@ WHERE resource_type = 'invoice-types'
 DELETE FROM public.nrs_master_data
 WHERE resource_type = 'invoice-types'
   AND code = '325';
+;
+
+COMMIT;
