@@ -82,3 +82,4 @@ WHERE resource_type = 'invoice-types'
 DELETE FROM public.nrs_master_data
 WHERE resource_type = 'invoice-types'
   AND code = '325';
+;

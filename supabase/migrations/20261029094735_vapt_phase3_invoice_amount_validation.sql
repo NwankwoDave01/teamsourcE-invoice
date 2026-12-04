@@ -53,3 +53,4 @@ ON public.invoices
 FOR EACH ROW EXECUTE FUNCTION public.validate_invoice_integrity_vapt();
 
 REVOKE ALL ON FUNCTION public.validate_invoice_integrity_vapt() FROM PUBLIC, anon, authenticated;
+;

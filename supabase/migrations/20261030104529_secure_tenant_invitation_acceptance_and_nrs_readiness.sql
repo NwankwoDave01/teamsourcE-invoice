@@ -1,3 +1,6 @@
+
+-- Reconcile the already-applied company-scoped invitation index and RPC
+-- into migration history, and bind NRS readiness checks to the caller's tenant.
 CREATE UNIQUE INDEX IF NOT EXISTS company_invitations_pending_company_email_uidx
 ON public.company_invitations (company_id, lower(email))
 WHERE status = 'pending';
@@ -10,7 +13,7 @@ CREATE OR REPLACE FUNCTION public.tenant_admin_accept_invitation(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO ''
+SET search_path = ''
 AS $function$
 DECLARE
   v_invitation public.company_invitations%ROWTYPE;
@@ -62,9 +65,7 @@ BEGIN
   WHERE company_id = p_company_id
     AND user_id = p_user_id
     AND status = 'Invited';
-
   GET DIAGNOSTICS v_updated_count = ROW_COUNT;
-
   IF v_updated_count <> 1 THEN
     RAISE EXCEPTION 'Membership activation failed';
   END IF;
@@ -73,36 +74,27 @@ BEGIN
   SET status = 'accepted',
       accepted_at = pg_catalog.now(),
       accepted_user_id = p_user_id
-  WHERE id = v_invitation.id
-    AND status = 'pending';
-
+  WHERE id = v_invitation.id AND status = 'pending';
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Invitation acceptance failed';
   END IF;
 
   RETURN pg_catalog.jsonb_build_object(
-    'ok', true,
-    'accepted', true,
-    'company_id', p_company_id,
-    'role', v_invitation.role
+    'ok', true, 'accepted', true,
+    'company_id', p_company_id, 'role', v_invitation.role
   );
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.tenant_admin_accept_invitation(uuid, text, uuid)
-FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.tenant_admin_accept_invitation(uuid,text,uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tenant_admin_accept_invitation(uuid,text,uuid) TO service_role;
 
-GRANT EXECUTE ON FUNCTION public.tenant_admin_accept_invitation(uuid, text, uuid)
-TO service_role;
-
-CREATE OR REPLACE FUNCTION public.nrs_si_configuration_ready(
-  _company_id uuid
-)
+CREATE OR REPLACE FUNCTION public.nrs_si_configuration_ready(_company_id uuid)
 RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path TO ''
+SET search_path = ''
 AS $function$
   SELECT
     (
@@ -120,39 +112,20 @@ AS $function$
       FROM public.companies c
       JOIN public.nrs_taxpayer_credentials tc
         ON tc.company_id = c.id
-       AND tc.environment = CASE
-         WHEN lower(coalesce(c.nrs_environment, 'sandbox')) = 'production'
-         THEN 'production'
-         ELSE 'sandbox'
-       END
+       AND tc.environment = CASE WHEN lower(coalesce(c.nrs_environment, 'sandbox')) = 'production' THEN 'production' ELSE 'sandbox' END
        AND tc.api_key_secret_id IS NOT NULL
        AND tc.api_secret_secret_id IS NOT NULL
       JOIN public.nrs_taxpayer_crypto cx
         ON cx.company_id = c.id
-       AND cx.environment = CASE
-         WHEN lower(coalesce(c.nrs_environment, 'sandbox')) = 'production'
-         THEN 'production'
-         ELSE 'sandbox'
-       END
+       AND cx.environment = CASE WHEN lower(coalesce(c.nrs_environment, 'sandbox')) = 'production' THEN 'production' ELSE 'sandbox' END
        AND cx.active = true
       WHERE c.id = _company_id
         AND NULLIF(btrim(c.nrs_business_id), '') IS NOT NULL
         AND NULLIF(btrim(c.nrs_service_id), '') IS NOT NULL
-        AND NULLIF(
-          btrim(
-            CASE
-              WHEN lower(coalesce(c.nrs_environment, 'sandbox')) = 'production'
-              THEN c.nrs_production_base_url
-              ELSE c.nrs_sandbox_base_url
-            END
-          ),
-          ''
-        ) IS NOT NULL
+        AND NULLIF(btrim(CASE WHEN lower(coalesce(c.nrs_environment, 'sandbox')) = 'production' THEN c.nrs_production_base_url ELSE c.nrs_sandbox_base_url END), '') IS NOT NULL
     );
 $function$;
 
-REVOKE ALL ON FUNCTION public.nrs_si_configuration_ready(uuid)
-FROM PUBLIC, anon;
-
-GRANT EXECUTE ON FUNCTION public.nrs_si_configuration_ready(uuid)
-TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.nrs_si_configuration_ready(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.nrs_si_configuration_ready(uuid) TO authenticated, service_role;
+;
