@@ -50,8 +50,20 @@ async function test(label, run) {
 async function createUser(label) {
   const email = `crm-${label}-${randomUUID()}@gmail.com`;
   const password = randomUUID() + "Aa1!";
-  const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-  if (error || !data.user) throw new Error(`Could not create isolated local auth fixture (${label}).`);
+  const { data, error } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: {
+      display_name: `CRM Test ${label}`,
+      tsflow_signup_intent: "business_registration",
+      business_name: `CRM Test Business ${label}`,
+      admin_full_name: `CRM Test ${label}`,
+    },
+  });
+  if (error || !data.user) {
+    throw new Error(`Could not create isolated local auth fixture (${label}): ${error?.message ?? "user was not returned"}`);
+  }
   fixtures.users.push(data.user.id);
   const client = userClient();
   const signedIn = await client.auth.signInWithPassword({ email, password });
