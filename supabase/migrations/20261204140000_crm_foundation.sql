@@ -106,14 +106,28 @@ CREATE POLICY crm_leads_insert_company_member
   WITH CHECK (
     public.is_company_member(auth.uid(), company_id)
     AND created_by = auth.uid()
+    AND (
+      public.can_manage_company(auth.uid(), company_id)
+      OR assigned_user_id = auth.uid()
+    )
     AND (assigned_user_id IS NULL OR public.is_company_member(assigned_user_id, company_id))
     AND status <> 'Converted'
   );
 CREATE POLICY crm_leads_update_company_member
   ON public.crm_leads FOR UPDATE TO authenticated
-  USING (public.is_company_member(auth.uid(), company_id))
+  USING (
+    public.is_company_member(auth.uid(), company_id)
+    AND (
+      public.can_manage_company(auth.uid(), company_id)
+      OR assigned_user_id = auth.uid()
+    )
+  )
   WITH CHECK (
     public.is_company_member(auth.uid(), company_id)
+    AND (
+      public.can_manage_company(auth.uid(), company_id)
+      OR assigned_user_id = auth.uid()
+    )
     AND (assigned_user_id IS NULL OR public.is_company_member(assigned_user_id, company_id))
   );
 
@@ -194,6 +208,10 @@ BEGIN
     RAISE EXCEPTION 'Lead has already been converted';
   END IF;
 
+  IF v_lead.status = 'Unqualified' THEN
+    RAISE EXCEPTION 'Unqualified leads cannot be converted';
+  END IF;
+
   IF p_existing_customer_id IS NOT NULL THEN
     SELECT id INTO v_customer_id
     FROM public.customers
@@ -215,8 +233,8 @@ BEGIN
           regexp_replace(upper(tin), '[^A-Z0-9]', '', 'g') =
           regexp_replace(upper(v_lead.tin), '[^A-Z0-9]', '', 'g'))
         OR (NULLIF(btrim(v_lead.business_name), '') IS NOT NULL AND
-          regexp_replace(lower(btrim(name)), '\\s+', ' ', 'g') =
-          regexp_replace(lower(btrim(v_lead.business_name)), '\\s+', ' ', 'g'))
+          lower(btrim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))) =
+          lower(btrim(regexp_replace(v_lead.business_name, '[[:space:]]+', ' ', 'g'))))
       )
     ORDER BY id
     LIMIT 1;

@@ -55,6 +55,7 @@ export default function CrmLeads() {
   const members = teamQuery.data?.members ?? emptyMembers;
   const canAssign = isSuperAdmin || roles.includes("company_admin");
   const canConvert = isSuperAdmin || roles.includes("company_admin") || roles.includes("finance_officer");
+  const canEditLead = (lead: CrmLead) => canAssign || lead.assigned_user_id === user?.id;
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
 
   const filtered = useMemo(() => {
@@ -138,7 +139,7 @@ export default function CrmLeads() {
                         <td className="px-5 py-3"><Badge variant={statusVariant(lead.status)}>{lead.status}</Badge></td>
                         <td className="px-5 py-3">
                           <div className="flex justify-end gap-2">
-                            {lead.status !== "Converted" && <Button variant="ghost" size="sm" onClick={() => openEdit(lead)} aria-label={`Edit ${lead.business_name || lead.full_name}`}><Pencil data-icon="inline-start" />Edit</Button>}
+                            {lead.status !== "Converted" && canEditLead(lead) && <Button variant="ghost" size="sm" onClick={() => openEdit(lead)} aria-label={`Edit ${lead.business_name || lead.full_name}`}><Pencil data-icon="inline-start" />Edit</Button>}
                             {canConvert && lead.status !== "Converted" && lead.status !== "Unqualified" && <Button variant="outline" size="sm" onClick={() => setConvertingLead(lead)}>Convert <ArrowRight data-icon="inline-end" /></Button>}
                             <Button asChild variant="ghost" size="sm"><Link to={`/app/crm/activities?lead=${encodeURIComponent(lead.id)}`}>Activity</Link></Button>
                           </div>
