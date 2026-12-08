@@ -67,6 +67,36 @@ describe("PDF Export Utilities", () => {
     expect(verifiedDoc).toBeDefined();
   });
 
+  it("embeds the saved QR image when qr_code_data contains encrypted payload", () => {
+    const qrImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAF0lEQVR4nGNgYGD4//8/FhK7KAQMPh0AXXNfodQ6cUAAAAAASUVORK5CYII=";
+
+    const signedInvoice: PdfInvoice = {
+      ...sampleInvoice,
+      status: "Signed",
+      irn: "IRN-VALID-123456-ABCDEF",
+      qr_code: qrImage,
+      qr_code_data: "encrypted-qr-payload",
+    };
+
+    const doc = generateInvoicePdf(signedInvoice, sampleCompany);
+
+    expect(doc.output()).toContain("/Subtype /Image");
+  });
+
+  it("does not embed encrypted QR payload as an image", () => {
+    const signedInvoice: PdfInvoice = {
+      ...sampleInvoice,
+      status: "Signed",
+      irn: "INV202600057-A66F5328-20261023",
+      qr_code_data: "Q0N4V1ZlcnlMb25nRW5jcnlwdGVkU2lnbmVkUXJQYXlsb2Fk",
+      qr_code: null,
+    };
+
+    const doc = generateInvoicePdf(signedInvoice, sampleCompany);
+
+    expect(doc.output()).not.toContain("/Subtype /Image");
+  });
+
   it("safely sanitizes filename during downloadInvoicePdf invocation", () => {
     const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementation(() => {});
 
