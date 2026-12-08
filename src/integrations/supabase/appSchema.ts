@@ -134,10 +134,21 @@ export type CrmActivity = {
   updated_at: string;
 };
 
+// Reporting views verified on the connected accounting backend (read-only).
+type Num = number | string;
+export type AccountingTrialBalanceRow = { company_id: string; account_id: string; account_code: string; account_name: string; account_type: string; normal_balance: string; total_debits: Num; total_credits: Num; net_balance: Num };
+export type AccountingProfitAndLossRow = { company_id: string; account_id: string; account_code: string; account_name: string; account_type: string; account_subtype: string | null; total_debits: Num; total_credits: Num; period_amount: Num };
+export type AccountingBalanceSheetRow = { company_id: string; account_id: string; account_code: string; account_name: string; account_type: string; account_subtype: string | null; total_debits: Num; total_credits: Num; balance: Num };
+export type AccountingGeneralLedgerRow = { journal_line_id: string; company_id: string; journal_entry_id: string; journal_number: string | null; journal_date: string; journal_description: string | null; reference: string | null; currency: string | null; status: string; account_id: string; account_code: string; account_name: string; line_number: number; line_description: string | null; debit: Num; credit: Num; running_balance: Num };
+export type AccountingReceivablesAgingRow = { company_id: string; invoice_id: string; invoice_number: string; customer_id: string | null; customer_name: string | null; issue_date: string; due_date: string; currency: string; total: Num; amount_paid: Num; balance_due: Num; aging_bucket: string };
+export type AccountingPayablesAgingRow = { company_id: string; bill_id: string; bill_number: string; vendor_id: string | null; vendor_name: string | null; bill_date: string; due_date: string; currency: string; total: Num; amount_paid: Num; balance_due: Num; aging_bucket: string };
+export type AccountingInventoryOnHandRow = { company_id: string; product_id: string; sku: string | null; product_name: string; location_id: string; location_name: string | null; quantity_on_hand: Num; weighted_average_cost: Num | null };
+type ViewDef<R> = { Row: R; Relationships: [] };
+
 // Frontend-only types for checked-in migrations and contracts; these are not
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
-  public: Omit<Database["public"], "Functions" | "Tables"> & {
+  public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
     Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
@@ -218,6 +229,15 @@ export type AppDatabase = Omit<Database, "public"> & {
         Update: Partial<Omit<CrmActivity, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
         Relationships: [];
       };
+    };
+    Views: Database["public"]["Views"] & {
+      accounting_trial_balance: ViewDef<AccountingTrialBalanceRow>;
+      accounting_profit_and_loss: ViewDef<AccountingProfitAndLossRow>;
+      accounting_balance_sheet: ViewDef<AccountingBalanceSheetRow>;
+      accounting_general_ledger: ViewDef<AccountingGeneralLedgerRow>;
+      accounting_receivables_aging: ViewDef<AccountingReceivablesAgingRow>;
+      accounting_payables_aging: ViewDef<AccountingPayablesAgingRow>;
+      accounting_inventory_on_hand: ViewDef<AccountingInventoryOnHandRow>;
     };
     Functions: Database["public"]["Functions"] & {
       crm_convert_lead: {

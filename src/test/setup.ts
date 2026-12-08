@@ -3,6 +3,7 @@ import "@testing-library/jest-dom";
 global.IntersectionObserver = class IntersectionObserver {
   root = null;
   rootMargin = "";
+  scrollMargin = "";
   thresholds: number[] = [];
 
   constructor(_callback: IntersectionObserverCallback) {}

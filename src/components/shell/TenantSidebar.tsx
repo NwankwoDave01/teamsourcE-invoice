@@ -70,6 +70,7 @@ const accounting = [
   { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen },
   { title: "Accounting setup", url: "/app/accounting/setup", icon: Settings },
   { title: "Journal entries", url: "/app/accounting/journals", icon: FileText },
+  { title: "Financial reports", url: "/app/accounting/reports", icon: BarChart3 },
 ];
 
 export function TenantSidebar() {

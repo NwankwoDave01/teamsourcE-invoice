@@ -4,10 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useInvoices } from "@/hooks/useCompanyData";
 import { formatNGN } from "@/lib/format";
+import { Link } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
+import { canAccessAccounting } from "@/hooks/useAccountingReports";
 import { downloadCsv, generateCsv } from "@/lib/csvExport";
 
 export default function Reports() {
   const { data: invoices = [], isLoading } = useInvoices();
+  const { roles } = useAuth();
 
   // Last 6 months revenue trend (Confirmed/Signed only)
   const now = new Date();
@@ -76,10 +80,8 @@ export default function Reports() {
         "%",
       ]),
       ...top.map(([name, amount]) => ["Top customers", name, "All invoices", amount, "NGN"]),
-      ["Tax summary", "Taxable sales", monthPeriods[5], taxableSales, "NGN"],
-      ["Tax summary", "VAT (7.5%)", monthPeriods[5], vat, "NGN"],
-      ["Tax summary", "Withholding tax", monthPeriods[5], 0, "NGN"],
-      ["Tax summary", "Net remit", monthPeriods[5], vat, "NGN"],
+      ["Invoice tax (as invoiced)", "Invoice subtotals", monthPeriods[5], taxableSales, "NGN"],
+      ["Invoice tax (as invoiced)", "VAT on invoices", monthPeriods[5], vat, "NGN"],
     ];
     const csv = generateCsv(
       ["Report section", "Item", "Period", "Value", "Unit"],
@@ -92,8 +94,8 @@ export default function Reports() {
   return (
     <div>
       <PageHeader
-        title="Reports"
-        description="Business performance and compliance analytics."
+        title="Invoice reports"
+        description="Invoice and compliance analytics based on invoice records, not posted accounting entries."
         actions={
           <>
             <Button variant="outline" size="sm" className="gap-1.5"><Filter className="h-4 w-4" />Last 6 months</Button>
@@ -115,6 +117,13 @@ export default function Reports() {
           <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading reports…
         </div>
       ) : (
+      <>
+      {canAccessAccounting(roles) && (
+        <p className="mx-6 mt-6 rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+          Signed or confirmed invoices are not the same as posted accounting entries. For statements and ledgers, open{" "}
+          <Link to="/app/accounting/reports" className="font-medium text-primary hover:underline">Financial reports</Link>.
+        </p>
+      )}
       <div className="grid gap-6 p-6 lg:grid-cols-3">
         <Card className="lg:col-span-2 p-5 shadow-elegant-sm">
           <h3 className="text-base font-semibold">Revenue trend</h3>
@@ -166,19 +175,18 @@ export default function Reports() {
         </Card>
 
         <Card className="p-5 shadow-elegant-sm">
-          <h3 className="text-base font-semibold">Tax summary</h3>
+          <h3 className="text-base font-semibold">Invoice tax summary</h3>
           <p className="mb-4 text-xs text-muted-foreground">
             VAT collected ({now.toLocaleString("en-GB", { month: "short" })})
           </p>
           <div className="space-y-3 text-sm">
-            <Row label="Taxable sales" value={formatNGN(taxableSales)} />
-            <Row label="VAT (7.5%)" value={formatNGN(vat)} bold />
-            <Row label="Withholding tax" value={formatNGN(0)} />
-            <div className="my-2 border-t border-border" />
-            <Row label="Net remit" value={formatNGN(vat)} bold />
+            <Row label="Invoice subtotals" value={formatNGN(taxableSales)} />
+            <Row label="VAT on invoices" value={formatNGN(vat)} bold />
+            <p className="pt-2 text-xs text-muted-foreground">Totals as recorded on invoices this month. Not a tax return or remittance figure.</p>
           </div>
         </Card>
       </div>
+      </>
       )}
     </div>
   );

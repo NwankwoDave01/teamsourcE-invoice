@@ -21,6 +21,9 @@ import { StatCard } from "@/components/shared/StatCard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AccountingSnapshot } from "@/components/accounting/AccountingSnapshot";
+import { useAuth } from "@/contexts/AuthContext";
+import { canAccessAccounting } from "@/hooks/useAccountingReports";
 import { useInvoices, INVOICE_STATUSES, type DBInvoiceStatus } from "@/hooks/useCompanyData";
 import { formatNGN } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -42,6 +45,7 @@ const dueStatuses: DBInvoiceStatus[] = ["Submitted", "Validated", "Approved", "R
 
 export default function Dashboard() {
   const { data: invoices = [], isLoading } = useInvoices();
+  const { roles } = useAuth();
   const today = new Date();
   const countBy = (status: DBInvoiceStatus) => invoices.filter((invoice) => invoice.status === status).length;
   const total = invoices.length;
@@ -80,7 +84,7 @@ export default function Dashboard() {
 
       <div className="space-y-6 p-6">
         <section aria-labelledby="financial-overview" className="space-y-3">
-          <SectionHeading id="financial-overview" title="Financial overview" />
+          <SectionHeading id="financial-overview" title="Invoice overview" />
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Confirmed invoice value" value={formatNGN(confirmedValue)} icon={Banknote} hint="Invoices with Confirmed status" />
             <StatCard label="Value in active workflow" value={formatNGN(activeValue)} icon={Clock3} hint="Approved through submitted stages" />
@@ -88,6 +92,8 @@ export default function Dashboard() {
             <StatCard label="Rejected invoices" value={String(rejected)} icon={ShieldAlert} hint="Requires review" />
           </div>
         </section>
+
+        {canAccessAccounting(roles) && <AccountingSnapshot />}
 
         <section className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.9fr)]">
           <Card className="min-w-0 p-5 shadow-elegant-sm sm:p-6">

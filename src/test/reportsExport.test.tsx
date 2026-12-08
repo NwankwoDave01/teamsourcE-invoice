@@ -49,6 +49,6 @@ describe("Reports export", () => {
     expect(csvContent).toContain('"\'=2+2, Acme"');
     expect(csvContent).toContain("Revenue trend,Confirmed/Signed revenue,Oct 2026,120,NGN");
     expect(csvContent).toContain("Status mix,Confirmed,All invoices,50,%");
-    expect(csvContent).toContain("Tax summary,Taxable sales,Oct 2026,180,NGN");
+    expect(csvContent).toContain("Invoice tax (as invoiced),Invoice subtotals,Oct 2026,180,NGN");
   });
 });
