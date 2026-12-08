@@ -1,6 +1,7 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { formatCurrency } from "@/lib/format";
+import { resolveQrImageSource } from "@/lib/nrs/qrDisplay";
 
 export interface PdfCompany {
   name: string;
@@ -202,12 +203,18 @@ export function generateInvoicePdf(invoice: PdfInvoice, company?: PdfCompany | n
       compY += 4;
     }
 
-    const qrData = invoice.qr_code_data || invoice.qr_code;
-    if (qrData && qrData.startsWith("data:image")) {
+    // qr_code stores the actual QR image. qr_code_data stores the
+    // encrypted NRS payload and must not be selected as an image.
+    const qrImageSource = resolveQrImageSource(
+      invoice.qr_code,
+      invoice.qr_code_data,
+    );
+
+    if (qrImageSource) {
       try {
-        doc.addImage(qrData, "PNG", 14, compY + 2, 25, 25);
+        doc.addImage(qrImageSource, "PNG", 14, compY + 2, 25, 25);
       } catch {
-        // Safe fallback if image is not direct PNG
+        // Keep PDF export available if a legacy QR image is malformed.
       }
     }
   }
