@@ -24,6 +24,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { PaymentStatusBadge } from "@/components/shared/PaymentStatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -735,6 +736,7 @@ export default function Invoices() {
                         <td className="px-3 py-4">
                           <div className="flex flex-wrap gap-1.5">
                             <StatusBadge status={inv.status} />
+                            <PaymentStatusBadge status={(inv as { payment_status?: string | null }).payment_status} />
                             <SubmissionBadge
                               status={(inv as { submission_status?: string | null }).submission_status}
                               showUnknown
