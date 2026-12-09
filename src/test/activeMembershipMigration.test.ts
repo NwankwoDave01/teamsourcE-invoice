@@ -7,7 +7,11 @@ const migration = readFileSync(
   "utf8",
 );
 const inviteMigration = readFileSync(
-  resolve(process.cwd(), "supabase/migrations/20261028152628_enforce_invitation_only_auth_user_creation.sql"),
+  resolve(process.cwd(), "supabase/migrations/20261110104552_self_service_business_registration.sql"),
+  "utf8",
+);
+const companyPolicyMigration = readFileSync(
+  resolve(process.cwd(), "supabase/migrations/20260425200257_77893d59-9b77-49c9-b0ae-4674118e9dd3.sql"),
   "utf8",
 );
 
@@ -18,6 +22,12 @@ function functionBody(name: string) {
 }
 
 describe("active-membership authorization migration", () => {
+  it("restricts direct company configuration updates to company managers through RLS", () => {
+    expect(companyPolicyMigration).toMatch(/CREATE POLICY "Company admins can update their company"\s+ON public\.companies FOR UPDATE TO authenticated\s+USING \(public\.can_manage_company\(auth\.uid\(\), id\)\)/);
+    expect(functionBody("can_manage_company")).toMatch(/public\.has_role\(_user_id, 'company_admin', _company_id\)/);
+    expect(functionBody("can_manage_company")).not.toMatch(/public\.has_role\(_user_id, 'finance_officer'/);
+  });
+
   it("denies company and invoice permissions to pending invitees with seeded roles", () => {
     const companyPermission = functionBody("can_manage_company");
     const invoicePermission = functionBody("can_manage_invoices");

@@ -11,6 +11,13 @@ interface AuthResponse {
   error?: string;
 }
 
+export class AuthSessionRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "AuthSessionRequestError";
+  }
+}
+
 async function readResponse(response: Response, endpoint: string): Promise<AuthResponse> {
   const rawBody = await response.text();
   let body: unknown;
@@ -19,14 +26,16 @@ async function readResponse(response: Response, endpoint: string): Promise<AuthR
   } catch {
     const contentType = response.headers.get("content-type");
     const responseType = contentType ? `, ${contentType}` : "";
-    throw new Error(
+    throw new AuthSessionRequestError(
       `Authentication endpoint ${endpoint} returned a non-JSON response (HTTP ${response.status} ${response.statusText}${responseType}). Check Vercel API routing.`,
+      response.status,
     );
   }
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     const responseType = rawBody ? "invalid JSON response" : "an empty response";
-    throw new Error(
+    throw new AuthSessionRequestError(
       `Authentication endpoint ${endpoint} returned ${responseType} (HTTP ${response.status} ${response.statusText}). Check Vercel API routing.`,
+      response.status,
     );
   }
   return body as AuthResponse;
@@ -48,7 +57,7 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   const response = await fetch("/api/auth/session", { credentials: "same-origin" });
   if (response.status === 401) return null;
   const result = await readResponse(response, "/api/auth/session");
-  if (!response.ok) throw new Error(result.error || "Session validation failed.");
+  if (!response.ok) throw new AuthSessionRequestError(result.error || "Session validation failed.", response.status);
   return result.user ?? null;
 }
 

@@ -2,6 +2,12 @@ export const DEFAULT_NRS_SANDBOX_BASE_URL = "https://sandbox.einvoice.nrs.gov.ng
 export const LEGACY_NRS_SANDBOX_BASE_URL = "https://eivc-k6z6d.ondigitalocean.app";
 export const DEFAULT_NRS_PRODUCTION_BASE_URL = "https://einvoice.nrs.gov.ng";
 
+/** Exact, environment-scoped origins evidenced by the existing NRS integration. */
+const APPROVED_NRS_HOSTS: Readonly<Record<"sandbox" | "production", ReadonlySet<string>>> = {
+  sandbox: new Set(["sandbox.einvoice.nrs.gov.ng", "eivc-k6z6d.ondigitalocean.app"]),
+  production: new Set(["einvoice.nrs.gov.ng"]),
+};
+
 const PRIVATE_OR_LOCAL_HOST_PATTERNS = [
   /^localhost$/i,
   /\.localhost$/i,
@@ -25,47 +31,14 @@ function isIpLiteral(hostname: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(bare) || bare.includes(":");
 }
 
-function getExtraApprovedHosts(): Set<string> {
-  try {
-    const raw = (globalThis as { Deno?: { env?: { get?: (k: string) => string | undefined } } })
-      .Deno?.env?.get?.("NRS_APPROVED_HOSTS");
-    if (!raw) return new Set();
-    return new Set(
-      raw
-        .split(",")
-        .map((h) => h.trim().toLowerCase())
-        .filter(Boolean)
-    );
-  } catch {
-    return new Set();
-  }
-}
-
 export function isApprovedNrsHost(hostname: string, environment: string): boolean {
   const host = hostname.toLowerCase();
   if (!host || isIpLiteral(host)) return false;
   if (PRIVATE_OR_LOCAL_HOST_PATTERNS.some((pattern) => pattern.test(host))) {
     return false;
   }
-
-  const extraHosts = getExtraApprovedHosts();
-  if (extraHosts.has(host)) return true;
-
-  const isNrsGovDomain = host.endsWith(".nrs.gov.ng") || host.endsWith(".firs.gov.ng");
-
-  if (environment === "sandbox") {
-    if (host === "sandbox.einvoice.nrs.gov.ng" || host === "eivc-k6z6d.ondigitalocean.app") {
-      return true;
-    }
-    return isNrsGovDomain && host.startsWith("sandbox.");
-  }
-
-  if (environment === "production") {
-    if (host === "einvoice.nrs.gov.ng") return true;
-    return isNrsGovDomain && !host.startsWith("sandbox.");
-  }
-
-  return false;
+  if (environment !== "sandbox" && environment !== "production") return false;
+  return APPROVED_NRS_HOSTS[environment].has(host);
 }
 
 export function validateNrsBaseUrl(

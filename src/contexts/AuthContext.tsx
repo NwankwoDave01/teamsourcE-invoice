@@ -10,6 +10,8 @@ interface AuthCtx {
   loading: boolean;
   authError: string | null;
   membershipError: string | null;
+  refreshNotice: string | null;
+  refreshNoticeKind: "session" | "membership" | null;
   companyId: string | null;
   roles: Role[];
   isSuperAdmin: boolean;
@@ -22,11 +24,24 @@ interface AuthCtx {
 
 const Ctx = createContext<AuthCtx | undefined>(undefined);
 
+function isTransientFailure(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) return true;
+  if (!error || typeof error !== "object") return false;
+  const status = "status" in error ? error.status : undefined;
+  return typeof status === "number" && (status === 408 || status === 425 || status === 429 || status >= 500);
+}
+
+const SESSION_REFRESH_NOTICE = "Connection to authentication services failed temporarily. Your current session is still available; retry when connectivity returns.";
+const MEMBERSHIP_REFRESH_NOTICE = "Company access could not be refreshed because of a temporary connection problem. Your current company access is still available; retry when connectivity returns.";
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [membershipError, setMembershipError] = useState<string | null>(null);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
+  const [refreshNoticeKind, setRefreshNoticeKind] = useState<"session" | "membership" | null>(null);
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const currentUid = useRef<string | null>(null);
@@ -35,40 +50,59 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loadedUid = useRef<string | null>(null);
   const signingOut = useRef(false);
   const logoutRequest = useRef<Promise<void> | null>(null);
+  const silentRefreshRequest = useRef<Promise<SessionUser | null> | null>(null);
   const [signOutReason, setSignOutReason] = useState<"signed_out" | "session_expired" | null>(null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
 
-  const loadMembership = useCallback(async (uid: string) => {
+  const loadMembership = useCallback(async (uid: string, preserveOnTransient = false) => {
     const request = ++membershipRequest.current;
-    setMembershipError(null);
     const [membershipResult, rolesResult] = await Promise.allSettled([
       loadActiveMembership(uid),
       loadUserRoles(uid),
     ]);
     if (currentUid.current !== uid || request !== membershipRequest.current) return;
 
-    const activeCompanyId = membershipResult.status === "fulfilled"
-      ? membershipResult.value.companyId
-      : null;
+    const failures = [membershipResult, rolesResult]
+      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+      .map((result) => result.reason as unknown);
+    if (failures.length && preserveOnTransient && failures.every(isTransientFailure)) {
+      setRefreshNotice(MEMBERSHIP_REFRESH_NOTICE);
+      setRefreshNoticeKind("membership");
+      return;
+    }
+
+    if (membershipResult.status === "rejected") {
+      // A failed membership check cannot continue to authorize using stale tenant access.
+      setCompanyId(null);
+      setRoles([]);
+      setMembershipError("Company membership could not be loaded. Retry to check company access.");
+      return;
+    }
+
+    const activeCompanyId = membershipResult.value.companyId;
     setCompanyId(activeCompanyId);
 
+    if (rolesResult.status === "rejected") {
+      // The company relationship was retrieved successfully, but roles are unknown.
+      // Retain that confirmed company ID while clearing any stale role grants.
+      setRoles([]);
+      setMembershipError("User roles could not be loaded. Retry to check company access.");
+      return;
+    }
+
     const validRoles = new Set<Role>(["super_admin", "company_admin", "finance_officer", "staff_user"]);
-    const loadedRoles = rolesResult.status === "fulfilled"
-      ? rolesResult.value
-        .filter((role) => validRoles.has(role.role as Role)
-          && (role.role === "super_admin" || (activeCompanyId && role.companyId === activeCompanyId)))
-        .map((role) => role.role as Role)
-      : [];
+    const loadedRoles = rolesResult.value
+      .filter((role) => validRoles.has(role.role as Role)
+        && (role.role === "super_admin" || (activeCompanyId && role.companyId === activeCompanyId)))
+      .map((role) => role.role as Role);
     setRoles(loadedRoles);
 
-    const errors = [
-      membershipResult.status === "rejected" ? "Company membership could not be loaded." : null,
-      rolesResult.status === "rejected" ? "User roles could not be loaded." : null,
-    ].filter(Boolean);
-    setMembershipError(errors.length ? `${errors.join(" ")} Retry to check company access.` : null);
+    setMembershipError(null);
+    setRefreshNotice(null);
+    setRefreshNoticeKind(null);
   }, []);
 
-  const refreshSession = useCallback(async (forceReload = false, silent = false): Promise<SessionUser | null> => {
+  const runSessionRefresh = useCallback(async (forceReload: boolean, silent: boolean): Promise<SessionUser | null> => {
     if (signingOut.current && !forceReload) return null;
     if (forceReload && logoutRequest.current) await logoutRequest.current;
     if (forceReload) signingOut.current = false;
@@ -85,10 +119,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (uid) { setSignOutReason(null); setLogoutError(null); }
       currentUid.current = uid;
       setUser(currentUser);
+      setAuthError(null);
+      setRefreshNotice((notice) => notice === SESSION_REFRESH_NOTICE ? null : notice);
+      setRefreshNoticeKind((kind) => kind === "session" ? null : kind);
       if (!uid) {
         loadedUid.current = null;
         ++membershipRequest.current;
         setMembershipError(null);
+        setRefreshNotice(null);
+        setRefreshNoticeKind(null);
         setCompanyId(null);
         setRoles([]);
         setLoading(false);
@@ -115,12 +154,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return currentUser;
     } catch (error) {
       if (request === sessionRequest.current) {
-        setAuthError(error instanceof Error ? error.message : "Session validation failed.");
+        if (isSilentBackground && currentUid.current && isTransientFailure(error)) {
+          setRefreshNotice(SESSION_REFRESH_NOTICE);
+          setRefreshNoticeKind("session");
+        } else {
+          setAuthError(error instanceof Error ? error.message : "Session validation failed.");
+        }
         setLoading(false);
       }
       throw error;
     }
   }, [loadMembership]);
+
+  const refreshSession = useCallback((forceReload = false, silent = false): Promise<SessionUser | null> => {
+    const shouldDeduplicate = silent && !forceReload && currentUid.current !== null;
+    if (shouldDeduplicate && silentRefreshRequest.current) return silentRefreshRequest.current;
+    const request = runSessionRefresh(forceReload, silent);
+    if (shouldDeduplicate) {
+      silentRefreshRequest.current = request;
+      void request.then(
+        () => { if (silentRefreshRequest.current === request) silentRefreshRequest.current = null; },
+        () => { if (silentRefreshRequest.current === request) silentRefreshRequest.current = null; },
+      );
+    }
+    return request;
+  }, [runSessionRefresh]);
 
   useEffect(() => {
     let disposed = false;
@@ -156,6 +214,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setRoles([]);
     setAuthError(null);
     setMembershipError(null);
+    setRefreshNotice(null);
+    setRefreshNoticeKind(null);
     setLoading(false);
     const request = signOutFromSession().catch((error: unknown) => {
       setLogoutError("You are signed out of this page, but server sign-out could not be confirmed. Retry sign out.");
@@ -182,7 +242,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshMembership = async () => {
     const uid = currentUid.current;
-    if (uid) await loadMembership(uid);
+    if (uid) await loadMembership(uid, true);
   };
 
   return (
@@ -192,6 +252,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         authError,
         membershipError,
+        refreshNotice,
+        refreshNoticeKind,
         companyId,
         roles,
         isSuperAdmin: roles.includes("super_admin"),
