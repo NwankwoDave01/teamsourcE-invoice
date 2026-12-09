@@ -1,10 +1,6 @@
-export const DEFAULT_NRS_SANDBOX_BASE_URL = "https://sandbox.einvoice.nrs.gov.ng";
-export const LEGACY_NRS_SANDBOX_BASE_URL = "https://eivc-k6z6d.ondigitalocean.app";
-export const DEFAULT_NRS_PRODUCTION_BASE_URL = "https://einvoice.nrs.gov.ng";
-
-/** Exact, environment-scoped origins evidenced by the existing NRS integration. */
+/** Exact, environment-scoped origins evidenced by the verified NRS integration. */
 const APPROVED_NRS_HOSTS: Readonly<Record<"sandbox" | "production", ReadonlySet<string>>> = {
-  sandbox: new Set(["sandbox.einvoice.nrs.gov.ng", "eivc-k6z6d.ondigitalocean.app"]),
+  sandbox: new Set(["sandbox.einvoice.nrs.gov.ng"]),
   production: new Set(["einvoice.nrs.gov.ng"]),
 };
 
@@ -84,4 +80,37 @@ export function validateNrsBaseUrl(
 export function resolveNrsBaseUrl(value: unknown, environment: string): string | null {
   const result = validateNrsBaseUrl(value, environment);
   return result.ok ? result.origin : null;
+}
+
+export type NrsEnvironment = "sandbox" | "production";
+
+export function resolveNrsEnvironment(value: unknown): NrsEnvironment | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "sandbox" || normalized === "production" ? normalized : null;
+}
+
+export function taxpayerSecretScope(companyId: string, environment: NrsEnvironment) {
+  return { _company_id: companyId, _environment: environment } as const;
+}
+
+export function sanitizeNrsResponse<T>(value: T, secretValues: readonly string[]): T {
+  const secrets = secretValues.filter((secret) => secret.length > 0);
+  const visit = (item: unknown): unknown => {
+    if (typeof item === "string") {
+      return secrets.reduce((safe, secret) => safe.split(secret).join("[REDACTED]"), item);
+    }
+    if (Array.isArray(item)) return item.map(visit);
+    if (item && typeof item === "object") {
+      const safe: Record<string, unknown> = {};
+      for (const [key, child] of Object.entries(item)) {
+        safe[key] = /(api[_-]?(key|secret)|secret|certificate|private[_-]?key|authorization|token)/i.test(key)
+          ? "[REDACTED]"
+          : visit(child);
+      }
+      return safe;
+    }
+    return item;
+  };
+  return visit(value) as T;
 }

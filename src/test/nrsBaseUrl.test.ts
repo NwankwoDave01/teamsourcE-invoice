@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolveNrsBaseUrl, validateNrsBaseUrl } from "../../supabase/functions/_shared/nrsBaseUrl";
+import {
+  resolveNrsBaseUrl,
+  resolveNrsEnvironment,
+  sanitizeNrsResponse,
+  taxpayerSecretScope,
+  validateNrsBaseUrl,
+} from "../../supabase/functions/_shared/nrsBaseUrl";
 
 describe("NRS outbound base URL validation", () => {
   it.each([
     ["sandbox", "https://sandbox.einvoice.nrs.gov.ng", "https://sandbox.einvoice.nrs.gov.ng"],
-    ["sandbox", "https://eivc-k6z6d.ondigitalocean.app", "https://eivc-k6z6d.ondigitalocean.app"],
     ["production", "https://einvoice.nrs.gov.ng", "https://einvoice.nrs.gov.ng"],
   ])("accepts the exact approved %s origin %s", (environment, value, expected) => {
     expect(resolveNrsBaseUrl(value, environment)).toBe(expected);
@@ -57,6 +62,95 @@ describe("NRS outbound base URL validation", () => {
       if (original === undefined) delete root.Deno;
       else Object.defineProperty(root, "Deno", { configurable: true, value: original });
     }
+  });
+
+  it("keeps tenant endpoints and secret scopes separate by company and environment", () => {
+    const tenants = [
+      {
+        companyId: "synthetic-team-source",
+        environment: "sandbox",
+        configuredUrl: "https://sandbox.einvoice.nrs.gov.ng",
+        tin: "TEAM-SANDBOX-TIN",
+        businessId: "TEAM-BUSINESS",
+        serviceId: "TEAM0001",
+      },
+      {
+        companyId: "synthetic-customer-b",
+        environment: "production",
+        configuredUrl: "https://einvoice.nrs.gov.ng",
+        tin: "CUSTOMER-B-TIN",
+        businessId: "CUSTOMER-B-BUSINESS",
+        serviceId: "CUST0002",
+      },
+    ];
+
+    const resolved = tenants.map((tenant) => {
+      const environment = resolveNrsEnvironment(tenant.environment);
+      expect(environment).toBe(tenant.environment);
+      return {
+        ...tenant,
+        environment,
+        baseUrl: resolveNrsBaseUrl(tenant.configuredUrl, environment!),
+        secretScope: taxpayerSecretScope(tenant.companyId, environment!),
+      };
+    });
+
+    expect(resolved[0].baseUrl).toBe("https://sandbox.einvoice.nrs.gov.ng");
+    expect(resolved[1].baseUrl).toBe("https://einvoice.nrs.gov.ng");
+    expect(resolved[0].secretScope).toEqual({ _company_id: "synthetic-team-source", _environment: "sandbox" });
+    expect(resolved[1].secretScope).toEqual({ _company_id: "synthetic-customer-b", _environment: "production" });
+    expect(resolved[0].tin).not.toBe(resolved[1].tin);
+    expect(resolved[0].businessId).not.toBe(resolved[1].businessId);
+    expect(resolved[0].serviceId).not.toBe(resolved[1].serviceId);
+  });
+
+  it("fails closed for missing endpoints or invalid environments without a fallback", () => {
+    expect(resolveNrsEnvironment("unknown")).toBeNull();
+    expect(resolveNrsBaseUrl(null, "sandbox")).toBeNull();
+    expect(resolveNrsBaseUrl("https://eivc-k6z6d.ondigitalocean.app", "sandbox")).toBeNull();
+  });
+
+  it("redacts secret fields and echoed credential values from NRS response data", () => {
+    expect(sanitizeNrsResponse({
+      message: "NRS echoed test-api-key-123456",
+      api_secret: "leaked",
+      certificate: "test-certificate",
+      private_key: "test-private-key",
+      nested: [{ note: "test-api-secret-123456" }],
+    }, ["test-api-key-123456", "test-api-secret-123456", "test-certificate", "test-private-key"])).toEqual({
+      message: "NRS echoed [REDACTED]",
+      api_secret: "[REDACTED]",
+      certificate: "[REDACTED]",
+      private_key: "[REDACTED]",
+      nested: [{ note: "[REDACTED]" }],
+    });
+    expect(sanitizeNrsResponse("short key was echoed: k1", ["k1"])).toBe("short key was echoed: [REDACTED]");
+  });
+
+  it("binds submission, resource sync, and credential access to the authorized tenant", () => {
+    const submit = readFileSync(resolve(process.cwd(), "supabase/functions/nrs-submit/index.ts"), "utf8");
+    const sync = readFileSync(resolve(process.cwd(), "supabase/functions/nrs-sync/index.ts"), "utf8");
+    const credentials = readFileSync(resolve(process.cwd(), "supabase/functions/nrs-credentials/index.ts"), "utf8");
+
+    expect(submit).toMatch(/\.eq\(\s*"id",\s*invoice\.company_id,\s*\)/);
+    expect(submit).toContain("taxpayerSecretScope(invoice.company_id, environment)");
+    expect(sync).toContain("taxpayerSecretScope(companyId, environment)");
+    expect(sync).toMatch(/\.eq\(\s*"id",\s*companyId\s*\)/);
+    expect(credentials).toContain("getCompanyId(admin, user.id)");
+    expect(credentials).toContain("taxpayerSecretScope(companyId, environment)");
+    expect(credentials).toContain('can_manage_company');
+  });
+
+  it("validates the company endpoint before a submission attempt can start", () => {
+    const submit = readFileSync(resolve(process.cwd(), "supabase/functions/nrs-submit/index.ts"), "utf8");
+    expect(submit.indexOf("resolveNrsBaseUrl(")).toBeLessThan(submit.indexOf('rpc("nrs_claim_submission_attempt"'));
+    expect(submit.indexOf("resolveNrsBaseUrl(")).toBeLessThan(submit.indexOf('"persist_pending"'));
+  });
+
+  it("does not present a default endpoint in tenant settings", () => {
+    const settings = readFileSync(resolve(process.cwd(), "src/pages/tenant/Settings.tsx"), "utf8");
+    expect(settings).not.toMatch(/DEFAULT_NRS_(SANDBOX|PRODUCTION)_BASE_URL/);
+    expect(settings).not.toMatch(/nrs_(sandbox|production)_base_url\.trim\(\)\s*\|\|/);
   });
 
   it.each(["nrs-submit", "nrs-sync", "nrs-credentials"])("validates and rejects redirects in %s outbound requests", (name) => {

@@ -15,8 +15,6 @@ import { toast } from "sonner";
 import { useSearchParams } from "react-router-dom";
 import { TaxpayerCredentials } from "@/components/nrs/TaxpayerCredentials";
 import {
-  DEFAULT_NRS_PRODUCTION_BASE_URL,
-  DEFAULT_NRS_SANDBOX_BASE_URL,
   validateNrsBaseUrl,
 } from "../../../supabase/functions/_shared/nrsBaseUrl";
 
@@ -136,8 +134,8 @@ export default function Settings() {
       toast.error("Only Company Admins can update NRS integration settings");
       return;
     }
-    const sandboxCandidate = nrs.nrs_sandbox_base_url.trim() || DEFAULT_NRS_SANDBOX_BASE_URL;
-    const productionCandidate = nrs.nrs_production_base_url.trim() || DEFAULT_NRS_PRODUCTION_BASE_URL;
+    const sandboxCandidate = nrs.nrs_sandbox_base_url.trim();
+    const productionCandidate = nrs.nrs_production_base_url.trim();
     const sandboxCheck = validateNrsBaseUrl(sandboxCandidate, "sandbox");
     if (sandboxCheck.ok === false) {
       toast.error("Invalid Sandbox Base URL", { description: sandboxCheck.error });
@@ -434,7 +432,7 @@ export default function Settings() {
                             <Input
                               value={nrs.nrs_sandbox_base_url}
                               onChange={(e) => setN("nrs_sandbox_base_url")(e.target.value)}
-                              placeholder={DEFAULT_NRS_SANDBOX_BASE_URL}
+                              placeholder="Enter your approved NRS sandbox origin"
                               className="font-mono text-xs"
                               disabled={!isCompanyAdmin}
                             />
@@ -444,7 +442,7 @@ export default function Settings() {
                             <Input
                               value={nrs.nrs_production_base_url}
                               onChange={(e) => setN("nrs_production_base_url")(e.target.value)}
-                              placeholder={DEFAULT_NRS_PRODUCTION_BASE_URL}
+                              placeholder="Enter your approved NRS production origin"
                               className="font-mono text-xs"
                               disabled={!isCompanyAdmin}
                             />

@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import forge from "npm:node-forge@1.3.1";
 import QRCode from "npm:qrcode@1.5.4";
-import { resolveNrsBaseUrl } from "../_shared/nrsBaseUrl.ts";
+import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
 import {
   createNrsMonetaryTotals,
   validateNrsInvoiceAmounts,
@@ -979,11 +979,23 @@ Deno.serve(async (request) => {
             }),
       ]);
 
-    const environment = String(company?.nrs_environment ?? "").trim().toLowerCase();
+    const environment = resolveNrsEnvironment(company?.nrs_environment);
 
     // Never silently treat a real tenant as a mock invoice flow.
-    if (environment !== "sandbox" && environment !== "production") {
+    if (!environment) {
       return json({ ok: false, stage: "resolve_environment", error: "Company NRS environment must be explicitly set to sandbox or production. Mock signing is disabled in this endpoint." }, 422);
+    }
+
+    const configuredBaseUrl = environment === "production"
+      ? company?.nrs_production_base_url
+      : company?.nrs_sandbox_base_url;
+    const baseUrl = resolveNrsBaseUrl(configuredBaseUrl, environment);
+    if (!baseUrl) {
+      return json({
+        ok: false,
+        stage: "resolve_base_url",
+        error: `NRS ${environment} base URL must use the approved HTTPS origin`,
+      }, 422);
     }
 
     const normalizedInvoiceType = normalizeInvoiceTypeCode(invoice.invoice_type);
@@ -1023,15 +1035,12 @@ Deno.serve(async (request) => {
               "",
           ),
         );
-    } catch (error) {
+    } catch {
       return json(
         {
           ok: false,
           stage,
-          error:
-            error instanceof Error
-              ? error.message
-              : "Unable to generate NRS IRN",
+          error: "Unable to generate NRS IRN from company configuration",
         },
         422,
       );
@@ -1238,22 +1247,6 @@ Deno.serve(async (request) => {
     stage =
       "resolve_base_url";
 
-    const configuredBaseUrl = environment === "production"
-      ? company?.nrs_production_base_url
-      : company?.nrs_sandbox_base_url;
-    const baseUrl = resolveNrsBaseUrl(configuredBaseUrl, environment);
-
-    if (!baseUrl) {
-      return json(
-        {
-          ok: false,
-          stage,
-          error: `NRS ${environment} base URL must use the approved HTTPS origin`,
-        },
-        422,
-      );
-    }
-
     console.log(
       "NRS_STAGE",
       {
@@ -1281,13 +1274,7 @@ Deno.serve(async (request) => {
     } =
       await db.rpc(
         "nrs_read_taxpayer_secrets",
-        {
-          _company_id:
-            invoice.company_id,
-
-          _environment:
-            environment,
-        },
+        taxpayerSecretScope(invoice.company_id, environment),
       );
 
     if (
@@ -1436,17 +1423,13 @@ Deno.serve(async (request) => {
             signal: AbortSignal.timeout(20000),
           },
         );
-    } catch (error) {
+    } catch {
       console.error(
         "NRS_VALIDATE_NETWORK_ERROR",
         {
           stage,
           invoice_id:
             invoiceId,
-          message:
-            error instanceof Error
-              ? error.message
-              : String(error),
         },
       );
 
@@ -1455,16 +1438,22 @@ Deno.serve(async (request) => {
         _error_code: "NRS_VALIDATE_NETWORK_ERROR",
         _error_message: "Network failure before signing; review before retrying",
       });
-      return json({ ok: false, stage, error: "Unable to reach NRS validate endpoint", details: error instanceof Error ? error.message : String(error) }, 502);
+      return json({ ok: false, stage, error: "Unable to reach NRS validate endpoint" }, 502);
     }
 
     stage =
       "nrs_validate_response";
 
-    const validateData =
+    const rawValidateData =
       await readBody(
         validateResponse,
       );
+    const validateData = sanitizeNrsResponse(rawValidateData, [
+      apiKey,
+      apiSecret,
+      String(taxpayerCrypto?.public_key ?? ""),
+      String(taxpayerCrypto?.certificate ?? ""),
+    ]);
 
     console.log(
       "NRS_VALIDATE_RESPONSE",
@@ -1595,17 +1584,13 @@ Deno.serve(async (request) => {
             signal: AbortSignal.timeout(20000),
           },
         );
-    } catch (error) {
+    } catch {
       console.error(
         "NRS_SIGN_NETWORK_ERROR",
         {
           stage,
           invoice_id:
             invoiceId,
-          message:
-            error instanceof Error
-              ? error.message
-              : String(error),
         },
       );
 
@@ -1618,16 +1603,22 @@ Deno.serve(async (request) => {
         submission_status: "timeout",
         submission_response: { stage, outcome: "unknown", message: "Signing outcome unknown; reconcile before retrying" },
       }).eq("id", invoiceId);
-      return json({ ok: false, stage, error: "Signing outcome unknown; reconcile before retrying", details: error instanceof Error ? error.message : String(error) }, 502);
+      return json({ ok: false, stage, error: "Signing outcome unknown; reconcile before retrying" }, 502);
     }
 
     stage =
       "nrs_sign_response";
 
-    const signData =
+    const rawSignData =
       await readBody(
         signResponse,
       );
+    const signData = sanitizeNrsResponse(rawSignData, [
+      apiKey,
+      apiSecret,
+      String(taxpayerCrypto?.public_key ?? ""),
+      String(taxpayerCrypto?.certificate ?? ""),
+    ]);
 
     console.log(
       "NRS_SIGN_RESPONSE",
@@ -1834,7 +1825,7 @@ Deno.serve(async (request) => {
       message:
         "Invoice validated and signed by NRS. APP transmission/clearance is not performed by the SI flow.",
     });
-  } catch (error) {
+  } catch {
     if (adminDb && attemptId) {
       try {
         await adminDb.rpc("nrs_finish_submission_attempt", {
@@ -1843,8 +1834,8 @@ Deno.serve(async (request) => {
           _error_code: signingStarted ? "SIGNING_OUTCOME_UNKNOWN" : "SUBMISSION_FAILED",
           _error_message: signingStarted ? "Error after signing started; reconcile before retrying" : "Submission failed before signing",
         });
-      } catch (finalizeError) {
-        console.error("NRS_ATTEMPT_FINALIZE_FAILED", { stage, message: finalizeError instanceof Error ? finalizeError.message : String(finalizeError) });
+      } catch {
+        console.error("NRS_ATTEMPT_FINALIZE_FAILED", { stage });
       }
       if (signingStarted && activeInvoiceId) {
         try {
@@ -1856,11 +1847,8 @@ Deno.serve(async (request) => {
               message: "An error occurred after signing started; reconcile with NRS before retrying",
             },
           }).eq("id", activeInvoiceId);
-        } catch (invoiceStateError) {
-          console.error("NRS_INVOICE_RECONCILIATION_STATE_FAILED", {
-            stage,
-            message: invoiceStateError instanceof Error ? invoiceStateError.message : String(invoiceStateError),
-          });
+        } catch {
+          console.error("NRS_INVOICE_RECONCILIATION_STATE_FAILED", { stage });
         }
       }
     }
@@ -1868,11 +1856,6 @@ Deno.serve(async (request) => {
       "NRS_SUBMIT_UNHANDLED",
       {
         stage,
-
-        message:
-          error instanceof Error
-            ? error.message
-            : String(error),
       },
     );
 
@@ -1882,10 +1865,7 @@ Deno.serve(async (request) => {
 
         stage,
 
-        error:
-          error instanceof Error
-            ? error.message
-            : "Internal server error",
+        error: "NRS submission failed unexpectedly",
       },
       500,
     );

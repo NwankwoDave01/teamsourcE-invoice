@@ -1,6 +1,6 @@
 // supabase/functions/nrs-sync/index.ts
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { resolveNrsBaseUrl } from "../_shared/nrsBaseUrl.ts";
+import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://e-invoicing.teamsource.net",
@@ -71,8 +71,8 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (companyError || !company) return json({ error: "Unable to load company NRS configuration" }, 500);
 
-    const environment = String(company.nrs_environment ?? "").trim().toLowerCase();
-    if (environment !== "sandbox" && environment !== "production") {
+    const environment = resolveNrsEnvironment(company.nrs_environment);
+    if (!environment) {
       return json({ error: "Company NRS environment must be sandbox or production" }, 400);
     }
     const configuredBaseUrl = environment === "production"
@@ -93,8 +93,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: secrets, error: secretsError } = await admin.rpc("nrs_read_taxpayer_secrets", {
-      _company_id: companyId,
-      _environment: environment,
+      ...taxpayerSecretScope(companyId, environment),
     });
     if (secretsError || !secrets?.length ||
         typeof secrets[0].api_key !== "string" || !secrets[0].api_key ||
@@ -168,7 +167,7 @@ Deno.serve(async (req: Request) => {
           missingCodeCount++;
           continue;
         }
-        const row = item as Record<string, unknown>;
+        const row = sanitizeNrsResponse(item as Record<string, unknown>, [secrets[0].api_key, secrets[0].api_secret]);
         const code = row.hscode ?? row.id ?? row.code ?? row.hsn_code ?? row.service_code;
         const label = row.description ?? row.name ?? row.product_category ?? code;
         if (code === undefined || code === null || String(code).trim() === "") {
@@ -221,8 +220,8 @@ Deno.serve(async (req: Request) => {
       results,
       failed_resources: failed,
     }, failed ? 207 : 200);
-  } catch (error) {
-    console.error("[NRS-SYNC] Unexpected error", error instanceof Error ? error.message : "unknown error");
+  } catch {
+    console.error("[NRS-SYNC] Unexpected error");
     return json({ error: "NRS synchronization failed unexpectedly" }, 500);
   }
 });

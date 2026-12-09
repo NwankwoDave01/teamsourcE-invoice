@@ -63,4 +63,20 @@ describe("tenant credential contract", () => {
   it("requires active membership even for a super admin", () => {
     expect(canAdministerCredentials(["super_admin"], null)).toBe(false);
   });
+  it("scopes secret reads, saves and deletion to the active company and saved environment", () => {
+    expect(credentialFunction).toContain("taxpayerSecretScope(companyId, environment)");
+    expect(credentialFunction).toMatch(/_company_id:\s*companyId,\s*_environment:\s*environment/);
+    expect(credentialFunction).toMatch(/rpc\("nrs_delete_taxpayer_credentials",\s*\{[\s\S]*taxpayerSecretScope\(companyId, environment\)/);
+    expect(credentialFunction).not.toContain('rpc("nrs_delete_credentials"');
+    const migration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261209155112_nrs_taxpayer_credentials_environment_scoped_delete.sql"), "utf8");
+    expect(migration).toContain("nrs_delete_taxpayer_credentials(uuid, text)");
+    expect(migration).toContain("AND environment = _environment");
+    expect(migration).toContain("DELETE FROM public.nrs_taxpayer_crypto");
+    expect(migration).toContain("REVOKE ALL ON FUNCTION public.nrs_delete_taxpayer_credentials(uuid)");
+    expect(migration).toContain("legacy.taxpayer_password_secret_id = s.id");
+    expect(credentialFunction).not.toMatch(/\.from\("nrs_taxpayer_crypto"\)\.delete\(\)/);
+  });
+  it("re-reads Vault values before reporting a credential as verified", () => {
+    expect(credentialFunction).toMatch(/nrs_read_taxpayer_secrets[\s\S]*secretsAvailable[\s\S]*credentialsVerified = !!creds\?\.verified && apiKeyConfigured && apiSecretConfigured/);
+  });
 });
