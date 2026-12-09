@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { PaymentStatusBadge } from "@/components/shared/PaymentStatusBadge";
+import { computeInvoicePaymentSummary, validatePaymentAllocation } from "@/lib/invoicePaymentStatus";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -258,7 +260,11 @@ export default function InvoiceDetails() {
               <div>
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Invoice</p>
                 <h2 className="text-xl font-semibold">{invoice.number}</h2>
-                <div className="mt-2 flex flex-wrap gap-2"><StatusBadge status={invoice.status} /><SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown /></div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <StatusBadge status={invoice.status} />
+                  <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
+                  <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
+                </div>
               </div>
               <div className="text-right text-sm">
                 <p className="text-muted-foreground">IRN</p>
@@ -281,6 +287,21 @@ export default function InvoiceDetails() {
               <div>
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Issued</p>
                 <p className="mt-1">{formatDate(invoice.issue_date)}</p>
+              </div>
+              <div>
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Payment summary</p>
+                {(() => {
+                  const summary = computeInvoicePaymentSummary(
+                    Number(invoice.total ?? 0),
+                    Number((invoice as { amount_paid?: number | null }).amount_paid ?? 0)
+                  );
+                  return (
+                    <p className="mt-1 text-sm">
+                      Paid: <span className="font-medium">{formatNGN(summary.amountPaid)}</span> · Outstanding:{" "}
+                      <span className="font-medium">{formatNGN(summary.outstandingBalance)}</span>
+                    </p>
+                  );
+                })()}
               </div>
               <div>
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Due</p>

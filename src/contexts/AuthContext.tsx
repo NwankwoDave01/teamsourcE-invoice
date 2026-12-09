@@ -16,7 +16,7 @@ interface AuthCtx {
   signOut: (reason?: "signed_out" | "session_expired") => Promise<void>;
   signOutReason: "signed_out" | "session_expired" | null;
   logoutError: string | null;
-  refreshSession: (forceReload?: boolean) => Promise<SessionUser | null>;
+  refreshSession: (forceReload?: boolean, silent?: boolean) => Promise<SessionUser | null>;
   refreshMembership: () => Promise<void>;
 }
 
@@ -68,13 +68,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMembershipError(errors.length ? `${errors.join(" ")} Retry to check company access.` : null);
   }, []);
 
-  const refreshSession = useCallback(async (forceReload = false): Promise<SessionUser | null> => {
+  const refreshSession = useCallback(async (forceReload = false, silent = false): Promise<SessionUser | null> => {
     if (signingOut.current && !forceReload) return null;
     if (forceReload && logoutRequest.current) await logoutRequest.current;
     if (forceReload) signingOut.current = false;
     const request = ++sessionRequest.current;
-    setAuthError(null);
-    setLoading(true);
+    const isSilentBackground = silent && !forceReload && currentUid.current !== null;
+    if (!isSilentBackground) {
+      setAuthError(null);
+      setLoading(true);
+    }
     try {
       const currentUser = await getCurrentUser();
       if (request !== sessionRequest.current) return null;
@@ -124,7 +127,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const activeSessionRequest = sessionRequest;
     const activeMembershipRequest = membershipRequest;
     const loadOnFocus = () => {
-      if (!disposed) void refreshSession().catch(() => undefined);
+      if (!disposed) void refreshSession(false, true).catch(() => undefined);
     };
     void refreshSession().catch(() => undefined);
     window.addEventListener("focus", loadOnFocus);

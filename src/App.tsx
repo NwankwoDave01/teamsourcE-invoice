@@ -54,7 +54,13 @@ import AdminIntegrationHealth from "./pages/admin/IntegrationHealth";
 import AdminSystemLogs from "./pages/admin/SystemLogs";
 import AdminSettings from "./pages/admin/Settings";
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
