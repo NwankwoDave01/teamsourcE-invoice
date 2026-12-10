@@ -144,6 +144,15 @@ async function cleanup() {
     await remove("company audit rows", admin.from("audit_logs").delete().eq("company_id", companyId));
     await remove("company memberships", admin.from("company_members").delete().eq("company_id", companyId));
     await remove("company roles", admin.from("user_roles").delete().eq("company_id", companyId));
+    // New companies receive an accounting setup through a database trigger. Those
+    // rows deliberately use RESTRICT foreign keys, so remove only this test
+    // company's seeded accounting setup in dependency order before deleting it.
+    await remove("seeded inventory locations", admin.from("accounting_inventory_locations").delete().eq("company_id", companyId));
+    await remove("seeded accounting periods", admin.from("accounting_periods").delete().eq("company_id", companyId));
+    await remove("seeded fiscal years", admin.from("accounting_fiscal_years").delete().eq("company_id", companyId));
+    await remove("seeded control accounts", admin.from("accounting_control_accounts").delete().eq("company_id", companyId));
+    await remove("seeded chart of accounts", admin.from("accounting_chart_of_accounts").delete().eq("company_id", companyId));
+    await remove("seeded accounting settings", admin.from("accounting_settings").delete().eq("company_id", companyId));
     await remove("company", admin.from("companies").delete().eq("id", companyId));
   }
   for (const userId of fixtures.users) {
