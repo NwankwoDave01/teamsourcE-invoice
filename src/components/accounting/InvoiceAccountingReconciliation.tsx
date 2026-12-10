@@ -1,0 +1,88 @@
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Loader2, RotateCw } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
+import type { AccountingReconciliationStatus, NrsInvoicePaymentStatus } from "@/integrations/supabase/appSchema";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+
+export function InvoiceAccountingReconciliation({
+  invoiceId,
+  nrsPaymentStatus,
+  reconciliationStatus,
+  invoiceStatus,
+}: {
+  invoiceId: string;
+  nrsPaymentStatus: NrsInvoicePaymentStatus;
+  reconciliationStatus: AccountingReconciliationStatus;
+  invoiceStatus: string;
+}) {
+  const { companyId, roles } = useAuth();
+  const queryClient = useQueryClient();
+  const canRetry = Boolean(companyId && (roles.includes("company_admin") || roles.includes("finance_officer")));
+  const postingQuery = useQuery({
+    queryKey: ["accounting", "invoice-posting", companyId, invoiceId],
+    enabled: Boolean(companyId && canRetry),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("accounting_invoice_posting_queue")
+        .select("status, attempts")
+        .eq("company_id", companyId as string)
+        .eq("invoice_id", invoiceId)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+  const retryMutation = useMutation({
+    mutationFn: async () => {
+      if (!companyId || !canRetry) throw new Error("You do not have permission to retry accounting posting.");
+      const { data, error } = await supabase.rpc("accounting_retry_invoice_posting", {
+        p_company_id: companyId,
+        p_invoice_id: invoiceId,
+      });
+      if (error) throw error;
+      if (!data || typeof data !== "object" || Array.isArray(data) || !("ok" in data) || data.ok !== true) {
+        throw new Error("Accounting posting retry did not complete.");
+      }
+    },
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["accounting", "invoice-posting", companyId, invoiceId] }),
+        queryClient.invalidateQueries({ queryKey: ["accounting-journals", companyId] }),
+        queryClient.invalidateQueries({ queryKey: ["accounting-report"] }),
+      ]);
+    },
+  });
+
+  const posting = postingQuery.data;
+  const signed = invoiceStatus === "Signed" || invoiceStatus === "Confirmed";
+  if (!signed && nrsPaymentStatus !== "PAID") return null;
+
+  return (
+    <Card className="p-4 shadow-elegant-sm" aria-live="polite">
+      <h2 className="text-base font-semibold">NRS and accounting status</h2>
+      <p className="mt-1 text-sm text-muted-foreground">NRS payment status: <strong className="text-foreground">{nrsPaymentStatus}</strong>. Accounting payments and journals are tracked separately.</p>
+      {nrsPaymentStatus === "PAID" && reconciliationStatus !== "reconciled" && (
+        <p className="mt-3 flex items-start gap-2 rounded-md border border-amber-300/60 bg-amber-50/50 p-3 text-sm dark:bg-amber-950/20">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>NRS marks this invoice PAID, but confirmed accounting payment allocations with posted journals do not yet cover the invoice total. Reconciliation is required; no accounting payment was created from the NRS status.</span>
+        </p>
+      )}
+      {postingQuery.isLoading && canRetry && <p className="mt-3 flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Checking accounting posting…</p>}
+      {postingQuery.isError && <p role="alert" className="mt-3 text-sm text-destructive">Accounting posting status is unavailable. Refresh to check whether the invoice journal was created.</p>}
+      {posting?.status === "failed" && (
+        <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+          <p role="alert" className="font-medium">Accounting posting needs attention. NRS status and signature are unchanged.</p>
+          <p className="mt-1 text-muted-foreground">Attempt {posting.attempts}. Correct the accounting setup or period, then retry posting. Error details are available to authorized accounting staff in the accounting queue.</p>
+          {canRetry && <Button type="button" size="sm" className="mt-3" variant="outline" disabled={retryMutation.isPending} onClick={() => retryMutation.mutate()}>
+            {retryMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCw className="mr-2 h-4 w-4" />}Retry accounting posting
+          </Button>}
+          {retryMutation.isError && <p role="alert" className="mt-2 text-sm text-destructive">Accounting retry failed. The NRS signature remains intact; resolve the accounting issue and try again.</p>}
+        </div>
+      )}
+      {retryMutation.isSuccess && <p role="status" className="mt-3 text-sm text-emerald-700">Accounting posting completed. NRS payment status remains unchanged.</p>}
+      {posting?.status === "posted" && <p className="mt-3 text-sm text-muted-foreground">Invoice posting journal is recorded. Customer payment reconciliation remains a separate accounting process.</p>}
+    </Card>
+  );
+}

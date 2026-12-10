@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { PaymentStatusBadge } from "@/components/shared/PaymentStatusBadge";
 import { InvoicePayments } from "@/components/accounting/InvoicePayments";
+import { InvoiceAccountingReconciliation } from "@/components/accounting/InvoiceAccountingReconciliation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -263,6 +264,7 @@ export default function InvoiceDetails() {
                 <div className="mt-2 flex flex-wrap gap-2">
                   <StatusBadge status={invoice.status} />
                   <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
+                  <span className="rounded-full border px-2.5 py-0.5 text-xs">NRS payment: {(invoice as { nrs_payment_status?: string }).nrs_payment_status ?? "PENDING"}</span>
                   <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
                 </div>
               </div>
@@ -412,6 +414,12 @@ export default function InvoiceDetails() {
             invoiceStatus={invoice.status}
             invoiceTotal={invoice.total_text}
             currency={invoice.currency ?? "NGN"}
+          />
+          <InvoiceAccountingReconciliation
+            invoiceId={invoice.id}
+            invoiceStatus={invoice.status}
+            nrsPaymentStatus={(invoice as { nrs_payment_status?: "PENDING" | "PAID" | "REJECTED" }).nrs_payment_status ?? "PENDING"}
+            reconciliationStatus={(invoice as { accounting_reconciliation_status?: "not_required" | "required" | "reconciled" }).accounting_reconciliation_status ?? "not_required"}
           />
         </div>
 

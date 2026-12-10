@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import forge from "npm:node-forge@1.3.1";
 import QRCode from "npm:qrcode@1.5.4";
 import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
+import { toNrsPaymentStatus } from "../_shared/nrsPaymentStatus.ts";
 import {
   createNrsMonetaryTotals,
   validateNrsInvoiceAmounts,
@@ -510,7 +511,7 @@ function buildPayload(
       "B2B",
 
     payment_status:
-      "PENDING",
+      toNrsPaymentStatus(invoice.nrs_payment_status),
 
     note:
       invoice.notes,
