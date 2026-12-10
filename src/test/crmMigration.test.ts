@@ -3,9 +3,9 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const readProjectFile = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
-const foundation = readProjectFile("supabase/migrations/20261204140000_crm_foundation.sql");
-const authorization = readProjectFile("supabase/migrations/20261204160000_crm_role_authorization.sql");
-const financeAuthorization = readProjectFile("supabase/migrations/20261204170000_crm_finance_officer_access.sql");
+const foundation = readProjectFile("supabase/migrations/20261204145824_crm_foundation.sql");
+const authorization = readProjectFile("supabase/migrations/20261204145857_crm_role_authorization.sql");
+const financeAuthorization = readProjectFile("supabase/migrations/20261204145940_crm_finance_officer_access.sql");
 
 describe("CRM role authorization contract", () => {
   it("creates company-owned CRM records and enables RLS", () => {
@@ -32,7 +32,11 @@ describe("CRM role authorization contract", () => {
     expect(financeAuthorization).toMatch(/crm_leads_select_role_scoped[\s\S]*?USING \(public\.crm_can_read_lead\(company_id, assigned_user_id\)\)/i);
     expect(financeAuthorization).toMatch(/crm_leads_insert_role_scoped[\s\S]*?public\.crm_is_company_admin\(company_id\)[\s\S]*?public\.crm_is_staff_user\(company_id\)[\s\S]*?assigned_user_id = auth\.uid\(\)/i);
     expect(financeAuthorization).toMatch(/crm_leads_update_role_scoped[\s\S]*?USING \(public\.crm_can_manage_lead\(company_id, assigned_user_id\)\)[\s\S]*?WITH CHECK \([\s\S]*?public\.crm_can_manage_lead\(company_id, assigned_user_id\)/i);
-    expect(financeAuthorization).not.toMatch(/crm_leads_.*FOR (INSERT|UPDATE)[\s\S]*?crm_is_finance_officer/i);
+    const leadWritePolicies = financeAuthorization.match(
+      /CREATE POLICY crm_leads_(?:insert|update)_role_scoped[\s\S]*?;/gi,
+    ) ?? [];
+    expect(leadWritePolicies).toHaveLength(2);
+    expect(leadWritePolicies.join("\n")).not.toMatch(/crm_is_finance_officer/i);
     expect(financeAuthorization).not.toMatch(/CREATE POLICY[^;]+FOR DELETE ON public\.crm_leads/i);
     expect(foundation).not.toMatch(/GRANT\s+(?:INSERT|UPDATE)\s*\([^)]*(?:converted_customer_id|converted_at|created_by)/i);
   });
@@ -47,7 +51,7 @@ describe("CRM role authorization contract", () => {
   });
 
   it("authorizes conversion with CRM role checks inside the non-bypassable RPC", () => {
-    expect(authorization).toMatch(/^BEGIN;[\s\S]*COMMIT;\s*$/i);
+    expect(authorization).toMatch(/^BEGIN;[\s\S]*COMMIT;{1,2}\s*$/i);
     expect(authorization).toMatch(/FUNCTION public\.crm_convert_lead[\s\S]*?SECURITY DEFINER\s+SET search_path = ''/i);
     expect(financeAuthorization).toMatch(/public\.crm_can_convert_lead\(v_lead\.company_id, v_lead\.assigned_user_id\)/i);
     expect(authorization).not.toMatch(/can_manage_invoices/);

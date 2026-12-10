@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const migration = readFileSync(
-  resolve(process.cwd(), "supabase/migrations/20261028152628_enforce_invitation_only_auth_user_creation.sql"),
+  resolve(process.cwd(), "supabase/migrations/20261110104552_self_service_business_registration.sql"),
   "utf8",
 );
 const triggerFunction = migration.match(
@@ -18,7 +18,8 @@ describe("invitation-only signup migration", () => {
 
     expect(missingInvitationGuard).toBeGreaterThanOrEqual(0);
     expect(profileWrite).toBeGreaterThan(missingInvitationGuard);
-    expect(triggerFunction).toMatch(/RAISE EXCEPTION 'Workspace access is invitation-only/);
+    expect(triggerFunction).toMatch(/RAISE EXCEPTION 'Account creation requires a valid pending company invitation\./);
+    expect(triggerFunction).toMatch(/INSERT INTO public\.pending_business_registrations/i);
     expect(triggerFunction).not.toMatch(/INSERT INTO public\.companies/i);
     expect(triggerFunction).not.toMatch(/VALUES\s*\([^;]*'Active'/is);
   });
