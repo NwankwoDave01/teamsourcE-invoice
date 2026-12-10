@@ -163,7 +163,7 @@ DECLARE
   v_allocation record;
 BEGIN
   IF TG_OP = 'UPDATE' AND NEW.status IS NOT DISTINCT FROM OLD.status
-     AND NEW.reversal_of_id IS NOT DISTINCT FROM OLD.reversal_of_id THEN
+     AND NEW.reversal_of_journal_id IS NOT DISTINCT FROM OLD.reversal_of_journal_id THEN
     RETURN NEW;
   END IF;
 
@@ -198,7 +198,7 @@ FOR EACH ROW EXECUTE FUNCTION private.sync_invoice_accounting_reconciliation_fro
 
 DROP TRIGGER IF EXISTS trg_invoice_accounting_reconciliation_from_journal ON public.accounting_journal_entries;
 CREATE TRIGGER trg_invoice_accounting_reconciliation_from_journal
-AFTER UPDATE OF status, reversal_of_id ON public.accounting_journal_entries
+AFTER UPDATE OF status, reversal_of_journal_id ON public.accounting_journal_entries
 FOR EACH ROW EXECUTE FUNCTION private.sync_invoice_accounting_reconciliation_from_journal();
 
 CREATE OR REPLACE FUNCTION public.update_invoice_atomic(
@@ -470,84 +470,93 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.accounting_process_pending_invoice_postings(p_company_id uuid, p_limit integer DEFAULT 25)
-RETURNS TABLE(invoice_id uuid, status text, journal_id uuid, error text)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
-AS $$
-DECLARE
-  v_row record;
-  v_journal uuid;
-  v_error text;
-BEGIN
-  IF NOT (auth.uid() IS NULL AND COALESCE(auth.jwt() ->> 'role', '') = 'service_role') THEN
-    PERFORM private.accounting_assert_access(p_company_id, false);
-  END IF;
-  IF p_limit < 1 OR p_limit > 100 THEN RAISE EXCEPTION 'Batch size must be between 1 and 100'; END IF;
-
-  FOR v_row IN
-    SELECT q.invoice_id
-      FROM public.accounting_invoice_posting_queue q
-     WHERE q.company_id = p_company_id AND q.status IN ('queued', 'failed')
-     ORDER BY q.queued_at
-     LIMIT p_limit
-     FOR UPDATE SKIP LOCKED
-  LOOP
-    BEGIN
-      v_journal := public.accounting_process_invoice(p_company_id, v_row.invoice_id);
-      invoice_id := v_row.invoice_id;
-      status := 'posted';
-      journal_id := v_journal;
-      error := NULL;
-      RETURN NEXT;
-    EXCEPTION WHEN OTHERS THEN
-      v_error := SQLERRM;
-      UPDATE public.accounting_invoice_posting_queue q
-         SET status = 'failed', attempts = q.attempts + 1,
-             last_error = left(v_error, 1000), updated_at = now()
-       WHERE q.company_id = p_company_id AND q.invoice_id = v_row.invoice_id;
-      invoice_id := v_row.invoice_id;
-      status := 'failed';
-      journal_id := NULL;
-      error := v_error;
-      RETURN NEXT;
-    END;
-  END LOOP;
-END;
-$$;
-REVOKE ALL ON FUNCTION public.accounting_process_pending_invoice_postings(uuid, integer) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.accounting_process_pending_invoice_postings(uuid, integer) TO authenticated, service_role;
-
-CREATE OR REPLACE FUNCTION public.accounting_retry_invoice_posting(p_company_id uuid, p_invoice_id uuid)
+-- Replace the old void-returning requeue function. Its result type must be
+-- changed by dropping/recreating it; no database dependents were found.
+DROP FUNCTION IF EXISTS public.accounting_retry_invoice_posting(uuid, uuid);
+CREATE FUNCTION public.accounting_retry_invoice_posting(p_company_id uuid, p_invoice_id uuid)
 RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
 AS $$
 DECLARE
+  v_uid uuid;
+  v_queue public.accounting_invoice_posting_queue%ROWTYPE;
   v_journal uuid;
-  v_error text;
+  v_next_max_attempts integer;
 BEGIN
-  PERFORM private.accounting_assert_access(p_company_id, false);
-  IF NOT EXISTS (
-    SELECT 1 FROM public.accounting_invoice_posting_queue q
-     WHERE q.company_id = p_company_id AND q.invoice_id = p_invoice_id
-       AND q.status IN ('queued', 'failed')
-  ) THEN
-    RAISE EXCEPTION 'Invoice posting is not eligible for retry';
+  v_uid := private.accounting_assert_access(p_company_id, false);
+
+  SELECT q.* INTO v_queue
+    FROM public.accounting_invoice_posting_queue q
+   WHERE q.company_id = p_company_id AND q.invoice_id = p_invoice_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'status', 'not_found', 'message', 'Invoice posting job was not found for this company.');
   END IF;
 
-  BEGIN
-    v_journal := public.accounting_process_invoice(p_company_id, p_invoice_id);
-    RETURN jsonb_build_object('ok', true, 'journal_id', v_journal);
-  EXCEPTION WHEN OTHERS THEN
-    v_error := SQLERRM;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.invoices i
+     WHERE i.company_id = p_company_id AND i.id = p_invoice_id
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'status', 'not_found', 'message', 'Invoice posting job was not found for this company.');
+  END IF;
+
+  -- An existing invoice journal is reconciled instead of creating another.
+  -- The worker also locks the invoice and checks this source key before post;
+  -- the queue lock here serializes manual requeues with the pending worker.
+  SELECT j.id INTO v_journal
+    FROM public.accounting_journal_entries j
+   WHERE j.company_id = p_company_id
+     AND j.source_module = 'invoice'
+     AND j.source_record_id = p_invoice_id;
+  IF v_journal IS NOT NULL THEN
     UPDATE public.accounting_invoice_posting_queue q
-       SET status = 'failed', attempts = q.attempts + 1,
-           last_error = left(v_error, 1000), updated_at = now()
+       SET status = 'posted', journal_id = v_journal,
+           processed_at = COALESCE(q.processed_at, now()), updated_at = now()
      WHERE q.company_id = p_company_id AND q.invoice_id = p_invoice_id;
-    RETURN jsonb_build_object('ok', false);
-  END;
+    PERFORM private.accounting_audit(
+      p_company_id, v_uid, 'invoice_posting.retry_reconciled_existing_journal',
+      'invoice', p_invoice_id,
+      jsonb_build_object('journal_id', v_journal, 'previous_status', v_queue.status, 'attempts', v_queue.attempts)
+    );
+    RETURN jsonb_build_object('ok', true, 'status', 'posted', 'journal_id', v_journal,
+      'message', 'An invoice posting journal already exists; the queue has been reconciled.');
+  END IF;
+
+  IF v_queue.status NOT IN ('failed', 'dead_letter') THEN
+    RETURN jsonb_build_object('ok', false, 'status', v_queue.status,
+      'message', 'Only failed or dead-lettered invoice postings can be manually retried.');
+  END IF;
+
+  -- Preserve cumulative attempts and max-attempt history. A dead-lettered job
+  -- receives one additional manual attempt; the existing worker records that
+  -- attempt exactly once if posting fails again.
+  v_next_max_attempts := GREATEST(v_queue.max_attempts, v_queue.attempts + 1);
+  UPDATE public.accounting_invoice_posting_queue q
+     SET status = 'queued',
+         max_attempts = v_next_max_attempts,
+         next_attempt_at = NULL,
+         updated_at = now()
+   WHERE q.company_id = p_company_id AND q.invoice_id = p_invoice_id;
+
+  PERFORM private.accounting_audit(
+    p_company_id, v_uid, 'invoice_posting.manually_requeued', 'invoice', p_invoice_id,
+    jsonb_build_object(
+      'previous_status', v_queue.status,
+      'attempts', v_queue.attempts,
+      'previous_max_attempts', v_queue.max_attempts,
+      'new_max_attempts', v_next_max_attempts,
+      'previous_next_attempt_at', v_queue.next_attempt_at,
+      'previous_last_error', v_queue.last_error
+    )
+  );
+
+  RETURN jsonb_build_object('ok', true, 'status', 'queued', 'attempts', v_queue.attempts,
+    'max_attempts', v_next_max_attempts, 'message', 'Invoice posting retry was queued.');
 END;
 $$;
-REVOKE ALL ON FUNCTION public.accounting_retry_invoice_posting(uuid, uuid) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.accounting_retry_invoice_posting(uuid, uuid) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.accounting_retry_invoice_posting(uuid, uuid) TO authenticated;
 
 COMMIT;

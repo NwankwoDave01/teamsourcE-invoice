@@ -11,7 +11,7 @@ export type AccountingInvoicePostingQueueRow = {
   id: string;
   company_id: string;
   invoice_id: string;
-  status: "queued" | "processing" | "posted" | "failed";
+  status: "queued" | "processing" | "posted" | "failed" | "dead_letter";
   attempts: number;
   journal_id: string | null;
   last_error: string | null;
@@ -85,8 +85,7 @@ export type AccountingJournalEntry = {
   rejection_reason?: string | null;
   posted_at?: string | null;
   posted_by?: string | null;
-  reversed_by_id?: string | null;
-  reversal_of_id?: string | null;
+  reversal_of_journal_id?: string | null;
   entry_number?: string | null;
 };
 

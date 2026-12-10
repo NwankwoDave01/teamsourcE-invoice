@@ -34,7 +34,7 @@ export function InvoiceAccountingReconciliation({
       return data;
     },
   });
-  const retryMutation = useMutation({
+  const retryMutation = useMutation<"posted" | "queued", Error>({
     mutationFn: async () => {
       if (!companyId || !canRetry) throw new Error("You do not have permission to retry accounting posting.");
       const { data, error } = await supabase.rpc("accounting_retry_invoice_posting", {
@@ -45,6 +45,10 @@ export function InvoiceAccountingReconciliation({
       if (!data || typeof data !== "object" || Array.isArray(data) || !("ok" in data) || data.ok !== true) {
         throw new Error("Accounting posting retry did not complete.");
       }
+      if (!("status" in data) || (data.status !== "queued" && data.status !== "posted")) {
+        throw new Error("Accounting posting retry did not return a valid status.");
+      }
+      return data.status;
     },
     onSettled: async () => {
       await Promise.all([
@@ -71,17 +75,18 @@ export function InvoiceAccountingReconciliation({
       )}
       {postingQuery.isLoading && canRetry && <p className="mt-3 flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Checking accounting posting…</p>}
       {postingQuery.isError && <p role="alert" className="mt-3 text-sm text-destructive">Accounting posting status is unavailable. Refresh to check whether the invoice journal was created.</p>}
-      {posting?.status === "failed" && (
+      {posting?.status === "queued" && <p className="mt-3 text-sm text-muted-foreground">Accounting posting is queued for the worker.</p>}
+      {(posting?.status === "failed" || posting?.status === "dead_letter") && (
         <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
           <p role="alert" className="font-medium">Accounting posting needs attention. NRS status and signature are unchanged.</p>
-          <p className="mt-1 text-muted-foreground">Attempt {posting.attempts}. Correct the accounting setup or period, then retry posting. Error details are available to authorized accounting staff in the accounting queue.</p>
+          <p className="mt-1 text-muted-foreground">{posting.status === "dead_letter" ? "Automatic retries are exhausted." : `Attempt ${posting.attempts}.`} Correct the accounting setup or period, then queue a manual retry. Error details are available to authorized accounting staff in the accounting queue.</p>
           {canRetry && <Button type="button" size="sm" className="mt-3" variant="outline" disabled={retryMutation.isPending} onClick={() => retryMutation.mutate()}>
             {retryMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCw className="mr-2 h-4 w-4" />}Retry accounting posting
           </Button>}
           {retryMutation.isError && <p role="alert" className="mt-2 text-sm text-destructive">Accounting retry failed. The NRS signature remains intact; resolve the accounting issue and try again.</p>}
         </div>
       )}
-      {retryMutation.isSuccess && <p role="status" className="mt-3 text-sm text-emerald-700">Accounting posting completed. NRS payment status remains unchanged.</p>}
+      {retryMutation.isSuccess && <p role="status" className="mt-3 text-sm text-emerald-700">{retryMutation.data === "posted" ? "The accounting journal was already posted; the queue is reconciled." : "Accounting posting retry queued. The worker will process it."} NRS payment status remains unchanged.</p>}
       {posting?.status === "posted" && <p className="mt-3 text-sm text-muted-foreground">Invoice posting journal is recorded. Customer payment reconciliation remains a separate accounting process.</p>}
     </Card>
   );
