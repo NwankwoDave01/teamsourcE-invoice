@@ -132,27 +132,29 @@ async function createCustomer(companyId, values = {}) {
 
 async function cleanup() {
   const failures = [];
-  const remove = async (query) => {
+  const remove = async (label, query) => {
     const { error } = await query;
-    if (error) failures.push(true);
+    if (error) failures.push(`${label} (${error.code ?? "unknown error"})`);
   };
 
   for (const companyId of fixtures.companies) {
-    await remove(admin.from("crm_activities").delete().eq("company_id", companyId));
-    await remove(admin.from("crm_leads").delete().eq("company_id", companyId));
-    await remove(admin.from("customers").delete().eq("company_id", companyId));
-    await remove(admin.from("audit_logs").delete().eq("company_id", companyId));
-    await remove(admin.from("company_members").delete().eq("company_id", companyId));
-    await remove(admin.from("user_roles").delete().eq("company_id", companyId));
-    await remove(admin.from("companies").delete().eq("id", companyId));
+    await remove("CRM activities", admin.from("crm_activities").delete().eq("company_id", companyId));
+    await remove("CRM leads", admin.from("crm_leads").delete().eq("company_id", companyId));
+    await remove("customers", admin.from("customers").delete().eq("company_id", companyId));
+    await remove("company audit rows", admin.from("audit_logs").delete().eq("company_id", companyId));
+    await remove("company memberships", admin.from("company_members").delete().eq("company_id", companyId));
+    await remove("company roles", admin.from("user_roles").delete().eq("company_id", companyId));
+    await remove("company", admin.from("companies").delete().eq("id", companyId));
   }
   for (const userId of fixtures.users) {
-    await remove(admin.from("user_roles").delete().eq("user_id", userId));
+    await remove("user roles", admin.from("user_roles").delete().eq("user_id", userId));
     const { error } = await admin.auth.admin.deleteUser(userId);
-    if (error) failures.push(true);
+    if (error) failures.push(`auth user (${error.status ?? "unknown error"})`);
   }
 
-  if (failures.length) throw new Error("Local CRM authorization fixtures could not be fully removed.");
+  if (failures.length) {
+    throw new Error(`Local CRM fixture cleanup failed at: ${[...new Set(failures)].join(", ")}.`);
+  }
 }
 
 try {
