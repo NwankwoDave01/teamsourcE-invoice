@@ -1,12 +1,14 @@
 import type { ApiHandler, ApiRequest } from "../_lib/vercel.js";
 import {
   createAuthClient,
+  clearAuthSessionCookies,
   getAuthenticatedSession,
   hasSameOrigin,
   methodNotAllowed,
   respondJson,
 } from "../_lib/session.js";
 import { PASSWORD_POLICY_SUMMARY, passwordPolicyError } from "../_lib/passwordPolicy.js";
+import { getMfaAccessState, requireMfaAal2, mfaErrorResponse } from "../_lib/mfa.js";
 
 function requestBody(req: ApiRequest): Record<string, unknown> {
   return req.body && typeof req.body === "object" && !Array.isArray(req.body)
@@ -138,10 +140,12 @@ const handler: ApiHandler = async (req, res) => {
 
     try {
       const client = createAuthClient(req, res);
-      const session = await getAuthenticatedSession(client);
+      const session = await getAuthenticatedSession(client, req, res);
       // A failed confirmation must never become a usable pending-registration
       // session on reload. GET only checks access; it never provisions a tenant.
-      if (session?.user.user_metadata?.tsflow_signup_intent === "business_registration") {
+      const mfa = session ? await getMfaAccessState(client) : null;
+      if (session?.user.user_metadata?.tsflow_signup_intent === "business_registration"
+        && !(mfa?.requires_mfa && !mfa.aal2)) {
         const { data, error } = await client.from("company_members").select("company_id")
           .eq("user_id", session.user.id).eq("status", "Active").limit(1);
         if (error || !data?.length) {
@@ -151,7 +155,7 @@ const handler: ApiHandler = async (req, res) => {
           return;
         }
       }
-      respondJson(res, 200, { user: session ? publicUser(session.user) : null });
+      respondJson(res, 200, { user: session ? publicUser(session.user) : null, mfa });
     } catch (error) {
       diagnose("session", "session_validation_failed", error);
       respondJson(res, 503, { error: "Session validation is temporarily unavailable" });
@@ -159,7 +163,8 @@ const handler: ApiHandler = async (req, res) => {
     return;
   }
 
-  if (!["login", "logout", "verify-invite", "update-password", "register", "resend-signup", "confirm-signup"].includes(action)) {
+  const mfaActions = ["mfa-enroll", "mfa-list", "mfa-challenge", "mfa-verify", "mfa-unenroll"];
+  if (!["login", "logout", "verify-invite", "update-password", "register", "resend-signup", "confirm-signup", ...mfaActions].includes(action)) {
     respondJson(res, 404, { error: "Not found" });
     return;
   }
@@ -202,15 +207,20 @@ const handler: ApiHandler = async (req, res) => {
         respondJson(res, 401, { error: error?.message ?? "Sign-in failed" });
         return;
       }
+      const mfa = await getMfaAccessState(client);
       // Finish a confirmed self-service registration (no-op for everyone else).
       try {
+        if (mfa.requires_mfa && !mfa.aal2) {
+          respondJson(res, 200, { user: publicUser(data.user), mfa });
+          return;
+        }
         await completeRegistration(client, data.user);
       } catch (error) {
         await client.auth.signOut();
         respondJson(res, 409, { error: error instanceof Error ? error.message : "Workspace setup failed. Please sign in to retry." });
         return;
       }
-      respondJson(res, 200, { user: publicUser(data.user) });
+      respondJson(res, 200, { user: publicUser(data.user), mfa });
       return;
     }
 
@@ -287,7 +297,12 @@ const handler: ApiHandler = async (req, res) => {
         respondJson(res, error && error.status && error.status >= 500 ? 503 : 400, { error: "This confirmation link could not be verified. Request a new link or try again later." });
         return;
       }
+      const mfa = await getMfaAccessState(client);
       try {
+        if (mfa.requires_mfa && !mfa.aal2) {
+          respondJson(res, 200, { user: publicUser(data.user), mfa });
+          return;
+        }
         const provisioned = await completeRegistration(client, data.user);
         if (!provisioned) throw new Error("Your email is confirmed, but the workspace could not be set up. Sign in to retry.");
       } catch (error) {
@@ -295,13 +310,89 @@ const handler: ApiHandler = async (req, res) => {
         respondJson(res, 409, { error: error instanceof Error ? error.message : "Workspace setup failed. Sign in to retry." });
         return;
       }
-      respondJson(res, 200, { user: publicUser(data.user) });
+      respondJson(res, 200, { user: publicUser(data.user), mfa });
+      return;
+    }
+
+    if (action === "mfa-list" || action === "mfa-enroll" || action === "mfa-challenge" || action === "mfa-verify" || action === "mfa-unenroll") {
+      const session = await getAuthenticatedSession(client, req, res);
+      if (!session) { respondJson(res, 401, { error: "Authentication required" }); return; }
+      const mfa = await getMfaAccessState(client);
+      const list = await client.auth.mfa.listFactors();
+      if (list.error) throw list.error;
+      const factors = (list.data?.all ?? []).filter((factor) => factor.factor_type === "totp");
+      if (action === "mfa-list") {
+        respondJson(res, 200, { factors: factors.map(({ id, friendly_name, status, created_at, updated_at }) => ({ id, friendly_name, status, created_at, updated_at })), mfa });
+        return;
+      }
+      if (action === "mfa-enroll") {
+        if (mfa.requires_mfa && !mfa.aal2 && factors.some((factor) => factor.status === "verified")) {
+          respondJson(res, 403, { error: "Verify an existing authenticator before adding another factor", code: "mfa_required" });
+          return;
+        }
+        for (const pendingFactor of factors.filter((factor) => factor.status === "unverified")) {
+          const { error } = await client.auth.mfa.unenroll({ factorId: pendingFactor.id });
+          if (error) throw error;
+        }
+        if (factors.filter((factor) => factor.status === "verified").length >= 5) {
+          respondJson(res, 409, { error: "You can have up to five verified authenticator factors" });
+          return;
+        }
+        const friendlyName = cleanText(body.friendlyName).slice(0, 60);
+        const { data, error } = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: friendlyName || "Authenticator" });
+        if (error || !data?.id || !data.totp?.qr_code || !data.totp?.secret) throw error ?? new Error("Authenticator enrollment could not be started");
+        const challenge = await client.auth.mfa.challenge({ factorId: data.id });
+        if (challenge.error || !challenge.data?.id) throw challenge.error ?? new Error("Authenticator challenge could not be created");
+        respondJson(res, 200, { factor: { id: data.id, friendly_name: data.friendly_name }, qr_code: data.totp.qr_code, secret: data.totp.secret, uri: data.totp.uri, challengeId: challenge.data.id });
+        return;
+      }
+      const factorId = typeof body.factorId === "string" ? body.factorId : "";
+      const factor = factors.find((item) => item.id === factorId);
+      if (!factor) { respondJson(res, 404, { error: "Authenticator factor not found" }); return; }
+      if (action === "mfa-challenge") {
+        if (factor.status !== "verified") { respondJson(res, 409, { error: "This authenticator has not been verified" }); return; }
+        const { data, error } = await client.auth.mfa.challenge({ factorId });
+        if (error || !data?.id) throw error ?? new Error("Authenticator challenge could not be created");
+        respondJson(res, 200, { challengeId: data.id });
+        return;
+      }
+      if (action === "mfa-verify") {
+        const challengeId = typeof body.challengeId === "string" ? body.challengeId : "";
+        const code = typeof body.code === "string" ? body.code.trim() : "";
+        if (!challengeId || !/^\d{6}$/.test(code)) { respondJson(res, 400, { error: "Enter the six-digit authenticator code" }); return; }
+        const { error } = await client.auth.mfa.verify({ factorId, challengeId, code });
+        if (error) { respondJson(res, 401, { error: "Authenticator code was not accepted" }); return; }
+        const nextState = await getMfaAccessState(client);
+        if (nextState.requires_mfa && !nextState.aal2) { respondJson(res, 401, { error: "Authenticator verification could not be confirmed" }); return; }
+        if (session.user.user_metadata?.tsflow_signup_intent === "business_registration") await completeRegistration(client, session.user);
+        respondJson(res, 200, { mfa: nextState });
+        return;
+      }
+      if (factor.status === "unverified") {
+        const { error } = await client.auth.mfa.unenroll({ factorId });
+        if (error) throw error;
+        respondJson(res, 200, { ok: true, mfa: await getMfaAccessState(client) });
+        return;
+      }
+      await requireMfaAal2(client);
+      if (mfa.enforcement_required && factors.filter((item) => item.status === "verified").length <= 1) {
+        respondJson(res, 409, { error: "Required MFA cannot be removed. Add and verify a backup authenticator first." });
+        return;
+      }
+      const { error } = await client.auth.mfa.unenroll({ factorId });
+      if (error) throw error;
+      respondJson(res, 200, { ok: true, mfa: await getMfaAccessState(client) });
       return;
     }
 
     if (action === "logout") {
       const { error } = await client.auth.signOut();
       if (error) {
+        clearAuthSessionCookies(req, res);
+        if (error.status === 400 || error.status === 401) {
+          respondJson(res, 200, { ok: true });
+          return;
+        }
         console.error("[auth/logout] Supabase sign-out failed", error);
         respondJson(res, 502, { error: "The session could not be revoked" });
         return;
@@ -333,7 +424,7 @@ const handler: ApiHandler = async (req, res) => {
       respondJson(res, 400, { error: "Password must be at least 12 characters long" });
       return;
     }
-    const session = await getAuthenticatedSession(client);
+    const session = await getAuthenticatedSession(client, req, res);
     if (!session) {
       respondJson(res, 401, { error: "An active invitation session is required" });
       return;
@@ -345,6 +436,11 @@ const handler: ApiHandler = async (req, res) => {
     }
     respondJson(res, 200, { user: publicUser(data.user) });
   } catch (error) {
+    const mfaFailure = mfaErrorResponse(error);
+    if (mfaFailure) {
+      respondJson(res, mfaFailure.status, mfaFailure.body);
+      return;
+    }
     diagnose(action, "operation_failed", error);
     respondJson(res, 503, { error: "The authentication service is temporarily unavailable" });
   }

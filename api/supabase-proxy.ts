@@ -6,6 +6,7 @@ import {
   methodNotAllowed,
   respondJson,
 } from "./_lib/session.js";
+import { getMfaAccessState } from "./_lib/mfa.js";
 
 const allowedMethods = new Set(["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"]);
 
@@ -127,11 +128,21 @@ const handler: ApiHandler = async (req, res) => {
 
   try {
     const client = createAuthClient(req, res);
-    const session = await getAuthenticatedSession(client);
+    const session = await getAuthenticatedSession(client, req, res);
 
     if (!session) {
       respondJson(res, 401, { error: "Authentication required" });
       return;
+    }
+
+    // RLS remains the database boundary, but SECURITY DEFINER RPCs can bypass
+    // table policies. Enforce the same step-up at the authenticated REST proxy.
+    if (!isEdgeFunction) {
+      const mfa = await getMfaAccessState(client);
+      if (mfa.requires_mfa && !mfa.aal2) {
+        respondJson(res, 403, { error: "Authenticator verification is required", code: "mfa_required" });
+        return;
+      }
     }
 
     const headers = new Headers();

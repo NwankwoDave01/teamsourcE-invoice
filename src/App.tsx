@@ -21,6 +21,7 @@ import Login from "./pages/auth/Login";
 import ConfirmSignup from "./pages/auth/ConfirmSignup";
 import Signup from "./pages/auth/Signup";
 import AcceptInvitation from "./pages/auth/AcceptInvitation";
+import Mfa from "./pages/auth/Mfa";
 
 import Dashboard from "./pages/tenant/Dashboard";
 import Customers from "./pages/tenant/Customers";
@@ -53,6 +54,7 @@ import AdminInvoiceTraffic from "./pages/admin/InvoiceTraffic";
 import AdminIntegrationHealth from "./pages/admin/IntegrationHealth";
 import AdminSystemLogs from "./pages/admin/SystemLogs";
 import AdminSettings from "./pages/admin/Settings";
+import MfaRecovery from "./pages/admin/MfaRecovery";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -78,6 +80,7 @@ const App = () => (
             <Route path="/auth/signup" element={<Signup />} />
             <Route path="/auth/accept-invite" element={<AcceptInvitation />} />
             <Route path="/auth/confirm" element={<ConfirmSignup />} />
+            <Route path="/auth/mfa" element={<Mfa />} />
             <Route path="/api-docs" element={<ApiDocs />} />
             <Route path="/sla" element={<SLA />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
@@ -129,6 +132,7 @@ const App = () => (
             <Route path="integration-health" element={<AdminIntegrationHealth />} />
             <Route path="system-logs" element={<AdminSystemLogs />} />
             <Route path="settings" element={<AdminSettings />} />
+            <Route path="mfa-recovery" element={<MfaRecovery />} />
               </Route>
             </Route>
 

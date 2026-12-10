@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { checkMfaAal2, mfaResponse } from "../_shared/mfa.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://e-invoicing.teamsource.net",
@@ -44,6 +45,14 @@ Deno.serve(async (req: Request) => {
     const companyId = typeof body.company_id === "string" ? body.company_id : "";
     const targetUserId = typeof body.user_id === "string" ? body.user_id : "";
     const isAcceptance = action === "accept_invitation";
+
+    // The invitation status preflight reveals no access grant and must work before
+    // an invited user enrolls. All mutations and tenant data require AAL2 when due.
+    if (action !== "invitation_status") {
+      const mfa = await checkMfaAal2(userClient);
+      if (mfa.unavailable) return mfaResponse(true);
+      if (!mfa.allowed) return mfaResponse(false);
+    }
 
     async function requireCompanyAdmin(id: string) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("A valid company is required");

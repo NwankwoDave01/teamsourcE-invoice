@@ -19,7 +19,9 @@ export default function Login() {
   const { user, signOut, refreshSession, logoutError } = useAuth();
   const sessionExpired = (location.state as { reason?: string } | null)?.reason === "session_expired";
   const noMembership = (location.state as { reason?: string } | null)?.reason === "no_active_membership";
-  const from = (location.state as { from?: string } | null)?.from ?? "/app/dashboard";
+  const requestedFrom = (location.state as { from?: string } | null)?.from;
+  const from = typeof requestedFrom === "string" && requestedFrom.startsWith("/") && !requestedFrom.startsWith("//")
+    ? requestedFrom : "/app/dashboard";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -39,8 +41,14 @@ export default function Login() {
     setLoading(true);
     let verifyingSession = false;
     try {
-      const signedInUser = await signInWithPassword(email, password, captchaToken);
+      const signedIn = await signInWithPassword(email, password, captchaToken);
+      const signedInUser = signedIn.user;
       if (!signedInUser) throw new Error("Sign-in did not establish a session.");
+      if (signedIn.mfa?.requires_mfa && !signedIn.mfa.aal2) {
+        await refreshSession(true);
+        navigate("/auth/mfa", { replace: true, state: { from } });
+        return;
+      }
       verifyingSession = true;
       const verifiedSession = await refreshSession(true);
       if (!verifiedSession) throw new Error("The new session could not be verified.");

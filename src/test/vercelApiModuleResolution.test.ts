@@ -21,9 +21,11 @@ describe("Vercel API Node ESM module resolution", () => {
         "--outDir", outputDirectory,
         "api/auth/[action].ts",
         "api/supabase-proxy.ts",
+        "api/admin/mfa-recovery.ts",
       ], { cwd: projectRoot, stdio: "pipe" });
 
       expect(existsSync(join(outputDirectory, "_lib/session.js"))).toBe(true);
+      expect(existsSync(join(outputDirectory, "admin/mfa-recovery.js"))).toBe(true);
 
       const authEntrypoint = pathToFileURL(join(outputDirectory, "auth/[action].js")).href;
       const supabaseEntrypoint = pathToFileURL(join(outputDirectory, "supabase-proxy.js")).href;

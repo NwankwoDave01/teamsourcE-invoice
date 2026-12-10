@@ -812,6 +812,10 @@ Deno.serve(async (request) => {
       );
     }
 
+    const { data: mfaState, error: mfaError } = await userClient.rpc("current_mfa_access_state");
+    if (mfaError || !mfaState || typeof mfaState !== "object") return json({ ok: false, stage: "authorization", error: "MFA authorization could not be confirmed", code: "mfa_state_unavailable" }, 503);
+    if (mfaState.requires_mfa === true && mfaState.aal2 !== true) return json({ ok: false, stage: "authorization", error: "Authenticator verification is required", code: "mfa_required" }, 403);
+
     /* -----------------------------------------------
        2. Server-side service role
     ------------------------------------------------ */

@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Link } from "react-router-dom";
 import { BRAND } from "@/lib/brand";
 
 export default function AdminSettings() {
@@ -37,11 +38,14 @@ export default function AdminSettings() {
           </TabsContent>
 
           <TabsContent value="security">
-            <Card className="p-6 shadow-elegant-sm space-y-3">
-              <Toggle label="Enforce MFA for all super admins" defaultChecked />
+            <Card className="p-6 shadow-elegant-sm space-y-4">
+              <div><h3 className="font-medium">Authenticator MFA rollout</h3><p className="mt-1 text-sm text-muted-foreground">MFA enforcement is controlled by the server-owned phased rollout. The development rollout starts off and no production users are enforced by this branch.</p></div>
+              <Button asChild variant="outline"><Link to="/admin/mfa-recovery">Open MFA account recovery</Link></Button>
+              <div className="space-y-3 border-t pt-4">
               <Toggle label="Block sign-ins from outside Nigeria" />
               <Toggle label="Auto-rotate API keys every 90 days" defaultChecked />
               <Toggle label="Lock accounts after 5 failed attempts" defaultChecked />
+              </div>
             </Card>
           </TabsContent>
 

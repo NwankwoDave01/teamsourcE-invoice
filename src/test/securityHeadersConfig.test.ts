@@ -44,6 +44,7 @@ describe("Vercel browser security headers", () => {
       "/api/auth/logout",
       "/api/auth/verify-invite",
       "/api/auth/update-password",
+      "/api/admin/mfa-recovery",
       "/api/supabase/rest/v1/invoices",
       "/api/supabase/functions/v1/tenant-admin",
     ]) {

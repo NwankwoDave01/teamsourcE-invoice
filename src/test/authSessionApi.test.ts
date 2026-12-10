@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
     updateUser: vi.fn(),
     signUp: vi.fn(),
     resend: vi.fn(),
+    mfa: {
+      listFactors: vi.fn(), enroll: vi.fn(), challenge: vi.fn(), verify: vi.fn(), unenroll: vi.fn(),
+    },
   },
 }));
 
@@ -34,6 +37,7 @@ const activeSession = {
   refresh_token: "user-refresh-token",
   expires_at: Math.floor(Date.now() / 1000) + 3600,
 };
+const noMfa = { enforcement_required: false, requires_mfa: false, has_verified_totp: false, aal: "aal1", aal2: false };
 
 function makeRequest(
   method: string,
@@ -117,8 +121,15 @@ beforeEach(() => {
   mocks.auth.updateUser.mockReset().mockResolvedValue({ data: { user }, error: null });
   mocks.auth.signUp.mockReset().mockResolvedValue({ data: { user: null, session: null }, error: null });
   mocks.auth.resend.mockReset().mockResolvedValue({ data: {}, error: null });
+  mocks.auth.mfa.listFactors.mockReset().mockResolvedValue({ data: { all: [], totp: [], phone: [] }, error: null });
+  mocks.auth.mfa.enroll.mockReset().mockResolvedValue({ data: { id: "factor-1", friendly_name: "Authenticator", totp: { qr_code: "<svg></svg>", secret: "setup-secret", uri: "otpauth://totp/example" } }, error: null });
+  mocks.auth.mfa.challenge.mockReset().mockResolvedValue({ data: { id: "challenge-1" }, error: null });
+  mocks.auth.mfa.verify.mockReset().mockResolvedValue({ data: {}, error: null });
+  mocks.auth.mfa.unenroll.mockReset().mockResolvedValue({ data: {}, error: null });
   mocks.from.mockReset().mockReturnValue({ select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue({ data: [], error: null }) });
-  mocks.rpc.mockReset().mockResolvedValue({ data: { ok: true, provisioned: false }, error: null });
+  mocks.rpc.mockReset().mockImplementation((name: string) => Promise.resolve(name === "current_mfa_access_state"
+    ? { data: noMfa, error: null }
+    : { data: { ok: true, provisioned: false }, error: null }));
   mocks.createServerClient.mockReset().mockReturnValue({ auth: mocks.auth, rpc: mocks.rpc, from: mocks.from });
 });
 
@@ -285,7 +296,9 @@ describe("Vercel-managed Supabase sessions", () => {
 
   it("clears the confirmation session if provisioning fails", async () => {
     mocks.auth.verifyOtp.mockResolvedValueOnce({ data: { user: { ...user, email_confirmed_at: "2026-11-10T07:06:00Z" } }, error: null });
-    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "P0001", message: "private db error" } });
+    mocks.rpc.mockImplementation((name: string) => Promise.resolve(name === "current_mfa_access_state"
+      ? { data: noMfa, error: null }
+      : { data: null, error: { code: "P0001", message: "private db error" } }));
     const { response, result } = makeResponse();
     await authHandler(makeRequest("POST", "/api/auth/confirm-signup", { token_hash: "signup-token" }), response);
     expect(result.statusCode).toBe(409);
@@ -300,7 +313,8 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(result.statusCode).toBe(409);
     expect(result.body).not.toHaveProperty("user");
     expect(mocks.auth.signOut).toHaveBeenCalledOnce();
-    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledWith("current_mfa_access_state");
+    expect(mocks.rpc).not.toHaveBeenCalledWith("complete_business_registration");
   });
 
   it("rejects unconfigured or insecure canonical origins and header-injected redirects", async () => {
@@ -338,7 +352,9 @@ describe("Vercel-managed Supabase sessions", () => {
       setCookie(mocks.createServerClient.mock.calls[0][2]);
       return { data: { user: { ...user, email_confirmed_at: "2026-11-10T07:06:00Z" } }, error: null };
     });
-    mocks.rpc.mockResolvedValueOnce({ data: { ok: true, provisioned: true }, error: null });
+    mocks.rpc.mockImplementation((name: string) => Promise.resolve(name === "current_mfa_access_state"
+      ? { data: noMfa, error: null }
+      : { data: { ok: true, provisioned: true }, error: null }));
     const { response, headers, result } = makeResponse();
     await authHandler(makeRequest("POST", "/api/auth/confirm-signup", { token_hash: "signup-token", company_id: "other", role: "super_admin" }), response);
     expect(result.statusCode).toBe(200);
@@ -350,7 +366,9 @@ describe("Vercel-managed Supabase sessions", () => {
   });
 
   it("blocks login when registration completion fails instead of silently granting access", async () => {
-    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "P0001", message: "provisioning failed" } });
+    mocks.rpc.mockImplementation((name: string) => Promise.resolve(name === "current_mfa_access_state"
+      ? { data: noMfa, error: null }
+      : { data: null, error: { code: "P0001", message: "provisioning failed" } }));
     const { response, result } = makeResponse();
     await authHandler(makeRequest("POST", "/api/auth/login", { email: user.email, password: "Example-Pass1", captchaToken: "captcha-token" }), response);
     expect(result.statusCode).toBe(409);
@@ -359,7 +377,9 @@ describe("Vercel-managed Supabase sessions", () => {
   });
 
   it("tolerates only a missing pre-migration RPC for normal/invited accounts", async () => {
-    mocks.rpc.mockResolvedValue({ data: null, error: { code: "PGRST202" } });
+    mocks.rpc.mockImplementation((name: string) => Promise.resolve(name === "current_mfa_access_state"
+      ? { data: noMfa, error: null }
+      : { data: null, error: { code: "PGRST202" } }));
     const normal = makeResponse();
     await authHandler(makeRequest("POST", "/api/auth/login", { email: user.email, password: "Example-Pass1", captchaToken: "captcha-token" }), normal.response);
     expect(normal.result.statusCode).toBe(200);
@@ -384,7 +404,7 @@ describe("Vercel-managed Supabase sessions", () => {
     await authHandler(req, response);
 
     expect(result.statusCode).toBe(200);
-    expect(result.body).toEqual({ user: { id: user.id, email: user.email, display_name: "Example User" } });
+    expect(result.body).toEqual({ user: { id: user.id, email: user.email, display_name: "Example User" }, mfa: noMfa });
     expect(JSON.stringify(result.body)).not.toContain("access_token");
     expect(JSON.stringify(result.body)).not.toContain("refresh_token");
     const cookies = headers.get("set-cookie");
@@ -400,6 +420,28 @@ describe("Vercel-managed Supabase sessions", () => {
       password: "Example-Pass1",
       options: { captchaToken: "captcha-token" },
     });
+  });
+
+  it("returns the cookie session to the MFA gate without provisioning an unstepped-up registration", async () => {
+    const requiredMfa = { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false };
+    mocks.auth.signInWithPassword.mockResolvedValueOnce({ data: { user: { ...user, user_metadata: { tsflow_signup_intent: "business_registration" } } }, error: null });
+    mocks.rpc.mockImplementation((name: string) => Promise.resolve(name === "current_mfa_access_state"
+      ? { data: requiredMfa, error: null }
+      : { data: { ok: true, provisioned: true }, error: null }));
+    const { response, result } = makeResponse();
+    await authHandler(makeRequest("POST", "/api/auth/login", { email: user.email, password: "Example-Pass1", captchaToken: "captcha-token" }), response);
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toMatchObject({ user: { id: user.id }, mfa: requiredMfa });
+    expect(mocks.rpc).not.toHaveBeenCalledWith("complete_business_registration");
+  });
+
+  it("creates a TOTP enrollment challenge and returns the QR setup only to the authenticated session", async () => {
+    const { response, result } = makeResponse();
+    await authHandler(makeRequest("POST", "/api/auth/mfa-enroll", { friendlyName: "Work phone" }), response);
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toMatchObject({ factor: { id: "factor-1" }, qr_code: "<svg></svg>", secret: "setup-secret", challengeId: "challenge-1" });
+    expect(mocks.auth.mfa.enroll).toHaveBeenCalledWith({ factorType: "totp", friendlyName: "Work phone" });
+    expect(mocks.auth.mfa.challenge).toHaveBeenCalledWith({ factorId: "factor-1" });
   });
 
   it("rejects cross-origin state changes before creating an auth client", async () => {
@@ -429,7 +471,7 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(mocks.auth.refreshSession).toHaveBeenCalledOnce();
     expect(mocks.auth.getUser).toHaveBeenCalledWith("refreshed-access-token");
     expect(result.statusCode).toBe(200);
-    expect(result.body).toEqual({ user: { id: user.id, email: user.email, display_name: "Example User" } });
+    expect(result.body).toEqual({ user: { id: user.id, email: user.email, display_name: "Example User" }, mfa: noMfa });
     expect(JSON.stringify(result.body)).not.toContain("refreshed-access-token");
     expect(headers.get("set-cookie")).toEqual(expect.arrayContaining([expect.stringContaining("HttpOnly")]));
   });
@@ -443,13 +485,36 @@ describe("Vercel-managed Supabase sessions", () => {
       data: { session: null },
       error: { status: 400, message: "Refresh token expired" },
     });
-    const { response, result } = makeResponse();
+    const { response, headers, result } = makeResponse();
 
-    await authHandler(makeRequest("GET", "/api/auth/session"), response);
+    await authHandler(makeRequest("GET", "/api/auth/session", {}, {
+      cookie: "__Host-tsflow-auth-token.0=stale0; __Host-tsflow-auth-token.1=stale1",
+    }), response);
 
     expect(result.statusCode).toBe(200);
-    expect(result.body).toEqual({ user: null });
+    expect(result.body).toEqual({ user: null, mfa: null });
     expect(mocks.auth.getUser).not.toHaveBeenCalled();
+    const cleared = headers.get("set-cookie") as string[];
+    expect(cleared).toEqual(expect.arrayContaining([
+      expect.stringContaining("__Host-tsflow-auth-token.0="),
+      expect.stringContaining("__Host-tsflow-auth-token.1="),
+      expect.stringContaining("Max-Age=0"),
+    ]));
+  });
+
+  it("clears every cookie chunk when Supabase rejects a revoked access token", async () => {
+    mocks.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { status: 401, message: "Session revoked" } });
+    const { response, headers, result } = makeResponse();
+    await authHandler(makeRequest("GET", "/api/auth/session", {}, {
+      cookie: "__Host-tsflow-auth-token.0=stale0; __Host-tsflow-auth-token.1=stale1",
+    }), response);
+    expect(result.body).toEqual({ user: null, mfa: null });
+    const cleared = headers.get("set-cookie") as string[];
+    expect(cleared).toEqual(expect.arrayContaining([
+      expect.stringContaining("__Host-tsflow-auth-token.0="),
+      expect.stringContaining("__Host-tsflow-auth-token.1="),
+      expect.stringContaining("Max-Age=0"),
+    ]));
   });
 
   it("revokes the Supabase session on logout and clears its cookie", async () => {
@@ -468,6 +533,22 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(result.body).toEqual({ ok: true });
     expect(headers.get("set-cookie")).toEqual(expect.arrayContaining([
       expect.stringContaining("HttpOnly"),
+      expect.stringContaining("Max-Age=0"),
+    ]));
+  });
+
+  it("treats already-revoked sessions as signed out and still clears their cookies", async () => {
+    mocks.auth.signOut.mockResolvedValueOnce({ error: { status: 401, message: "Session already revoked" } });
+    const { response, headers, result } = makeResponse();
+    await authHandler(makeRequest("POST", "/api/auth/logout", {}, {
+      cookie: "__Host-tsflow-auth-token.0=stale0; __Host-tsflow-auth-token.1=stale1",
+    }), response);
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toEqual({ ok: true });
+    const cleared = headers.get("set-cookie") as string[];
+    expect(cleared).toEqual(expect.arrayContaining([
+      expect.stringContaining("__Host-tsflow-auth-token.0="),
+      expect.stringContaining("__Host-tsflow-auth-token.1="),
       expect.stringContaining("Max-Age=0"),
     ]));
   });
@@ -942,5 +1023,16 @@ describe("Vercel-managed Supabase sessions", () => {
       expiredResponse.response,
     );
     expect(expiredResponse.result.statusCode).toBe(401);
+  });
+
+  it("blocks all REST calls before forwarding when the session is still AAL1 and MFA is required", async () => {
+    mocks.rpc.mockResolvedValue({ data: { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false }, error: null });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { response, result } = makeResponse();
+    await supabaseHandler(makeRequest("POST", "/api/supabase/rest/v1/rpc/atomic_update_invoice", { p_invoice_id: "invoice" }), response);
+    expect(result.statusCode).toBe(403);
+    expect(result.body).toMatchObject({ code: "mfa_required" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
