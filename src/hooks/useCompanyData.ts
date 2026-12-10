@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppDatabase } from "@/integrations/supabase/appSchema";
 import type { Json } from "@/integrations/supabase/types";
 import { recordAuditEvent } from "@/lib/auditLog";
+import type { NrsInvoicePaymentStatus } from "@/lib/nrs/paymentStatus";
 
 export type DBInvoiceStatus = Database["public"]["Enums"]["invoice_status"];
 
@@ -260,6 +261,7 @@ export function useCreateInvoice() {
       supply_date?: string | null;
       payment_terms?: string | null;
       payment_means_code?: string | null;
+      nrs_payment_status?: NrsInvoicePaymentStatus;
       exchange_rate?: number | null;
       currency?: string;
       lines: Array<{
@@ -312,6 +314,7 @@ export function useCreateInvoice() {
           ...(input.supply_date ? { supply_date: input.supply_date } : {}),
           ...(input.payment_terms ? { payment_terms: input.payment_terms } : {}),
           ...(input.payment_means_code ? { payment_means_code: input.payment_means_code } : {}),
+          nrs_payment_status: input.nrs_payment_status ?? "PENDING",
           ...(input.exchange_rate != null ? { exchange_rate: input.exchange_rate } : {}),
           ...(input.currency ? { currency: input.currency } : {}),
         })
@@ -371,6 +374,7 @@ export function useUpdateInvoice() {
       supply_date?: string | null;
       payment_terms?: string | null;
       payment_means_code?: string | null;
+      nrs_payment_status?: NrsInvoicePaymentStatus;
       exchange_rate?: number | null;
       currency?: string;
       lines: Array<{
@@ -474,6 +478,7 @@ export function useUpdateInvoice() {
         supply_date: input.supply_date ?? null,
         payment_terms: input.payment_terms ?? null,
         payment_means_code: input.payment_means_code ?? null,
+        ...(input.nrs_payment_status ? { nrs_payment_status: input.nrs_payment_status } : {}),
         exchange_rate: input.exchange_rate ?? null,
         currency: input.currency ?? null,
       };

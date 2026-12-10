@@ -5,6 +5,20 @@ export type AccountingNormalBalance = "debit" | "credit";
 export type AccountingPeriodStatus = "open" | "closed" | "locked";
 export type AccountingFiscalYearStatus = "open" | "closed";
 export type AccountingJournalStatus = "draft" | "submitted" | "approved" | "rejected" | "posted" | "reversed";
+export type NrsInvoicePaymentStatus = "PENDING" | "PAID" | "REJECTED";
+export type AccountingReconciliationStatus = "not_required" | "required" | "reconciled";
+export type AccountingInvoicePostingQueueRow = {
+  id: string;
+  company_id: string;
+  invoice_id: string;
+  status: "queued" | "processing" | "posted" | "failed" | "dead_letter";
+  attempts: number;
+  journal_id: string | null;
+  last_error: string | null;
+  queued_at: string;
+  processed_at: string | null;
+  updated_at: string;
+};
 
 export type AccountingChartAccount = {
   id: string;
@@ -71,8 +85,7 @@ export type AccountingJournalEntry = {
   rejection_reason?: string | null;
   posted_at?: string | null;
   posted_by?: string | null;
-  reversed_by_id?: string | null;
-  reversal_of_id?: string | null;
+  reversal_of_journal_id?: string | null;
   entry_number?: string | null;
 };
 
@@ -177,16 +190,28 @@ export type AppDatabase = Omit<Database, "public"> & {
           discount_total: number;
           document_uuid: string | null;
           original_invoice_id: string | null;
+          nrs_payment_status: NrsInvoicePaymentStatus;
+          accounting_reconciliation_status: AccountingReconciliationStatus;
+          payment_status: string;
+          amount_paid: number;
         };
         Insert: Database["public"]["Tables"]["invoices"]["Insert"] & {
           discount_total?: number;
           document_uuid?: string | null;
           original_invoice_id?: string | null;
+          nrs_payment_status?: NrsInvoicePaymentStatus;
+          accounting_reconciliation_status?: AccountingReconciliationStatus;
+          payment_status?: string;
+          amount_paid?: number;
         };
         Update: Database["public"]["Tables"]["invoices"]["Update"] & {
           discount_total?: number;
           document_uuid?: string | null;
           original_invoice_id?: string | null;
+          nrs_payment_status?: NrsInvoicePaymentStatus;
+          accounting_reconciliation_status?: AccountingReconciliationStatus;
+          payment_status?: string;
+          amount_paid?: number;
         };
       };
       invoice_lines: Database["public"]["Tables"]["invoice_lines"] & {
@@ -207,6 +232,12 @@ export type AppDatabase = Omit<Database, "public"> & {
         Relationships: [];
       };
       accounting_settings: { Row: AccountingSettings; Insert: never; Update: never; Relationships: [] };
+      accounting_invoice_posting_queue: {
+        Row: AccountingInvoicePostingQueueRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       accounting_fiscal_years: { Row: AccountingFiscalYear; Insert: never; Update: never; Relationships: [] };
       accounting_periods: { Row: AccountingPeriod; Insert: never; Update: never; Relationships: [] };
       accounting_journal_entries: { Row: AccountingJournalEntry; Insert: never; Update: never; Relationships: [] };
@@ -246,6 +277,14 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       update_invoice_atomic: {
         Args: { p_invoice_id: string; p_company_id: string; p_header: Json; p_lines: Json };
+        Returns: Json;
+      };
+      accounting_process_invoice: {
+        Args: { p_company_id: string; p_invoice_id: string };
+        Returns: string;
+      };
+      accounting_retry_invoice_posting: {
+        Args: { p_company_id: string; p_invoice_id: string };
         Returns: Json;
       };
       accounting_create_account: {

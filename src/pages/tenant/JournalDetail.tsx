@@ -199,7 +199,7 @@ export default function JournalDetail() {
               <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Rejected by</dt><dd className="max-w-[65%] truncate text-right">{getActorLabel(journal.rejected_by)}</dd></div>
               <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Posted by</dt><dd className="max-w-[65%] truncate text-right">{getActorLabel(journal.posted_by)}</dd></div>
               <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Posted at</dt><dd className="text-right">{dateLabel(journal.posted_at)}</dd></div>
-              {(journal.reversal_of_id || journal.reversed_by_id) && <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Reversal link</dt><dd className="max-w-[65%] truncate text-right">{journal.reversal_of_id ?? journal.reversed_by_id}</dd></div>}
+              {journal.reversal_of_journal_id && <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Reversal of</dt><dd className="max-w-[65%] truncate text-right">{journal.reversal_of_journal_id}</dd></div>}
             </dl>
           </Card>
         </div>

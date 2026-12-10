@@ -59,6 +59,7 @@ import {
   invoiceTypeDisplayLabel,
   paymentMeansDisplayLabel,
 } from "@/lib/nrs/displayLabels";
+import type { NrsInvoicePaymentStatus } from "@/lib/nrs/paymentStatus";
 import { formatCurrency, formatNGN } from "@/lib/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
@@ -148,6 +149,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
   const [transactionType, setTransactionType] = useState<string>("B2B");
   const [supplyDate, setSupplyDate] = useState<string>("");
   const [paymentMeansCode, setPaymentMeansCode] = useState<string>("");
+  const [nrsPaymentStatus, setNrsPaymentStatus] = useState<NrsInvoicePaymentStatus>("PENDING");
   const [currency, setCurrency] = useState<string>("NGN");
   const [initialized, setInitialized] = useState(false);
 
@@ -176,6 +178,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
       setTransactionType(sourceInvoice.transaction_type ?? "B2B");
       setSupplyDate(sourceInvoice.supply_date ?? "");
       setPaymentMeansCode(sourceInvoice.payment_means_code ?? "");
+      setNrsPaymentStatus(sourceInvoice.nrs_payment_status ?? "PENDING");
       setCurrency(sourceInvoice.currency ?? "NGN");
 
       if (sourceInvoice.lines && sourceInvoice.lines.length > 0) {
@@ -284,6 +287,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
           transaction_type: transactionType,
           supply_date: supplyDate || null,
           payment_means_code: paymentMeansCode,
+          nrs_payment_status: nrsPaymentStatus,
           currency,
           lines: lines.map((l) => ({
             product_id: l.product_id,
@@ -314,6 +318,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
           transaction_type: transactionType,
           supply_date: supplyDate || null,
           payment_means_code: paymentMeansCode,
+          nrs_payment_status: nrsPaymentStatus,
           currency,
           lines: lines.map((l) => ({
             product_id: l.product_id,
@@ -594,7 +599,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                   </SelectContent>
                 </Select>
               </Field>
-              {!isEditing && <InitialPaymentStatus />}
+              <InitialPaymentStatus value={nrsPaymentStatus} onChange={setNrsPaymentStatus} />
             </div>
           </SectionCard>
 

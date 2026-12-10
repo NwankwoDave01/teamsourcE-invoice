@@ -8,6 +8,7 @@
  * internal-only preview structure.
  */
 import { TAX_CATEGORY_ID, normalizeTaxCategory, type TaxCategoryShort } from "./taxCategory.ts";
+import { toNrsPaymentStatus } from "./nrsPaymentStatus.ts";
 
 export const INVOICE_TYPE_CODE: Record<string, string> = {
   commercial: "396",
@@ -186,7 +187,7 @@ export function mapNrsInvoicePayload({ invoice, lines, company, customer, irn }:
     issue_time: issueTime,
     invoice_type_code: INVOICE_TYPE_CODE[invoiceType] ?? "396",
     invoice_kind: deriveInvoiceKind(invoice, lines ?? []),
-    payment_status: invoice?.payment_status ?? "PENDING",
+    payment_status: toNrsPaymentStatus(invoice?.nrs_payment_status),
     note: invoice?.notes ?? null,
     tax_point_date: invoice?.supply_date ?? invoice?.issue_date ?? null,
     document_currency_code: currency,
