@@ -76,6 +76,9 @@ describe("AuthContext tab focus behavior", () => {
     vi.mocked(authSession.getCurrentUser).mockResolvedValueOnce(null);
     fireEvent.focus(window);
     await waitFor(() => expect(screen.getByText("Login Page")).toBeInTheDocument());
+    expect(screen.queryByText("Protected Dashboard Content")).not.toBeInTheDocument();
+    expect(screen.queryByText("Company: comp-1")).not.toBeInTheDocument();
+    expect(screen.queryByText("Roles: company_admin")).not.toBeInTheDocument();
   });
 
   it("preserves authenticated content after a transient silent refresh failure", async () => {

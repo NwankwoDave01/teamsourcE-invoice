@@ -68,6 +68,47 @@ export function createAuthClient(req: ApiRequest, res: ApiResponse) {
   });
 }
 
+/**
+ * Clear the host-only auth cookie and every SSR cookie chunk. This is needed
+ * when Supabase has already revoked a session: remote sign-out can then fail,
+ * but the browser must not keep presenting a known-invalid HttpOnly cookie.
+ */
+export function clearAuthSessionCookies(req: ApiRequest, res: ApiResponse) {
+  const cookieName = isProduction() ? "__Host-tsflow-auth-token" : "tsflow-auth-token";
+  const escapedName = cookieName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const chunkPattern = new RegExp(`^${escapedName}(?:\\.\\d+)?$`);
+  const requestCookies = {
+    ...parse(req.headers.cookie ?? ""),
+    ...(req.cookies ?? {}),
+  };
+  const names = new Set(
+    Object.keys(requestCookies).filter((name) => chunkPattern.test(name)),
+  );
+  // Also expire the unchunked form in case the request was truncated or the
+  // stale cookie was not decoded by the framework.
+  names.add(cookieName);
+
+  const existing = res.getHeader("Set-Cookie");
+  const setCookies = Array.isArray(existing)
+    ? existing.map(String)
+    : existing
+      ? [String(existing)]
+      : [];
+  for (const name of names) {
+    setCookies.push(serialize(name, "", {
+      httpOnly: true,
+      secure: isProduction(),
+      sameSite: "lax",
+      path: "/",
+      domain: undefined,
+      maxAge: 0,
+      expires: new Date(0),
+    }));
+  }
+  res.setHeader("Set-Cookie", setCookies);
+  setPrivateResponseHeaders(res);
+}
+
 export function hasSameOrigin(req: ApiRequest): boolean {
   const originHeader = readSingleHeader(req.headers.origin);
   const hostHeader = readSingleHeader(req.headers.host);
@@ -273,16 +314,36 @@ function isTrustedRequestAuthority(req: ApiRequest, host: string, origin: URL): 
   return knownDeploymentHosts.includes(normalizedHost.toLowerCase());
 }
 
-export async function getAuthenticatedSession(client: ReturnType<typeof createAuthClient>) {
+export async function getAuthenticatedSession(
+  client: ReturnType<typeof createAuthClient>,
+  req: ApiRequest,
+  res: ApiResponse,
+) {
   const { data: sessionData, error: sessionError } = await client.auth.getSession();
-  if (sessionError) throw sessionError;
+  if (sessionError) {
+    if (sessionError.status === 400 || sessionError.status === 401) {
+      clearAuthSessionCookies(req, res);
+      return null;
+    }
+    throw sessionError;
+  }
   let session = sessionData.session;
-  if (!session) return null;
+  if (!session) {
+    const requestCookies = {
+      ...parse(req.headers.cookie ?? ""),
+      ...(req.cookies ?? {}),
+    };
+    if (Object.keys(requestCookies).some((name) => /^(?:__Host-tsflow-auth-token|tsflow-auth-token)(?:\.\d+)?$/.test(name))) {
+      clearAuthSessionCookies(req, res);
+    }
+    return null;
+  }
 
   if (session.expires_at && session.expires_at <= Math.floor(Date.now() / 1000) + 60) {
     const { data: refreshed, error: refreshError } = await client.auth.refreshSession();
     if (refreshError || !refreshed.session) {
       if (refreshError && refreshError.status !== 400 && refreshError.status !== 401) throw refreshError;
+      clearAuthSessionCookies(req, res);
       return null;
     }
     session = refreshed.session;
@@ -291,6 +352,7 @@ export async function getAuthenticatedSession(client: ReturnType<typeof createAu
   const { data: userData, error: userError } = await client.auth.getUser(session.access_token);
   if (userError || !userData.user) {
     if (userError && userError.status !== 401) throw userError;
+    clearAuthSessionCookies(req, res);
     return null;
   }
 

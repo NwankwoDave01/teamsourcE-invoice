@@ -12,7 +12,7 @@ import { useCurrentCompany, useUpdateCompany } from "@/hooks/useCompanyData";
 import type { NrsCompanyExtra } from "@/integrations/supabase/nrsTypes";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { TaxpayerCredentials } from "@/components/nrs/TaxpayerCredentials";
 import {
   validateNrsBaseUrl,
@@ -182,6 +182,10 @@ export default function Settings() {
     <div>
       <PageHeader title="Settings" description="Configure your company workspace." />
       <div className="p-6">
+        <Card className="mb-4 flex flex-col gap-3 p-5 shadow-elegant-sm sm:flex-row sm:items-center sm:justify-between">
+          <div><h3 className="font-semibold">Account security</h3><p className="text-sm text-muted-foreground">Manage authenticator devices for {user?.email}. Once enabled, MFA is required at sign-in until you remove it.</p></div>
+          <Button asChild variant="outline"><Link to="/auth/mfa">Authenticator settings</Link></Button>
+        </Card>
         <Tabs defaultValue={searchParams.get("tab") === "nrs" ? "nrs" : "company"} className="space-y-4">
           <TabsList>
             <TabsTrigger value="company">Company</TabsTrigger>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { ArrowRight, CheckCircle2, KeyRound, Loader2, MailCheck, ShieldAlert } from "lucide-react";
-import { getCurrentUser, updateAccountPassword, verifyInvitation } from "@/lib/authSession";
+import { getCurrentUser, mfaChallenge, mfaEnroll, mfaListFactors, mfaVerify, updateAccountPassword, verifyInvitation } from "@/lib/authSession";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   fetchInvitationStatus,
@@ -33,6 +33,13 @@ export default function AcceptInvitation() {
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [invitationMfaRequired, setInvitationMfaRequired] = useState(false);
+  const [mfaFactorId, setMfaFactorId] = useState("");
+  const [mfaChallengeId, setMfaChallengeId] = useState("");
+  const [mfaQrCode, setMfaQrCode] = useState("");
+  const [mfaSecret, setMfaSecret] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaEnrolling, setMfaEnrolling] = useState(false);
 
   // Guard to ensure token_hash is never verified twice
   const hasVerifiedRef = useRef(false);
@@ -182,6 +189,28 @@ export default function AcceptInvitation() {
       // 1. Update user password
       await updateAccountPassword(password);
 
+      // MFA is completed before invitation activation grants active tenant access.
+      await refreshSession(true);
+      const current = await getCurrentUser();
+      if (current?.mfa?.requires_mfa && !current.mfa.aal2) {
+        const factors = await mfaListFactors();
+        const verifiedFactor = factors.find((factor) => factor.status === "verified");
+        if (verifiedFactor) {
+          setMfaFactorId(verifiedFactor.id);
+          setMfaChallengeId(await mfaChallenge(verifiedFactor.id));
+        } else {
+          const enrollment = await mfaEnroll("TS-Flow authenticator");
+          setMfaFactorId(enrollment.factor.id);
+          setMfaChallengeId(enrollment.challengeId);
+          setMfaQrCode(enrollment.qrCode);
+          setMfaSecret(enrollment.secret);
+          setMfaEnrolling(true);
+        }
+        setInvitationMfaRequired(true);
+        setPassword(""); setConfirmPassword("");
+        return;
+      }
+
       // 2. Call accept_invitation via tenant-admin contract
       await acceptTenantInvitation();
 
@@ -216,6 +245,27 @@ export default function AcceptInvitation() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const completeMfaAndAccept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaFactorId || !mfaChallengeId || !/^\d{6}$/.test(mfaCode)) return;
+    setSubmitting(true); setError(null);
+    try {
+      await mfaVerify(mfaFactorId, mfaChallengeId, mfaCode);
+      await refreshSession(true);
+      await acceptTenantInvitation();
+      await refreshMembership();
+      const user = await getCurrentUser();
+      if (!user) throw new Error("The invitation session could not be verified. Please sign in and retry.");
+      const membership = await loadActiveMembership(user.id);
+      if (!membership.companyId) throw new Error("Active company membership was not confirmed by the server.");
+      toast({ title: "Invitation accepted", description: `Welcome to ${invitation?.companyName ?? "your company"}.` });
+      navigate("/app/dashboard", { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Authenticator verification or invitation acceptance failed.");
+      setMfaCode("");
+    } finally { setSubmitting(false); }
   };
 
   return (
@@ -307,7 +357,20 @@ export default function AcceptInvitation() {
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-4">
+              {invitationMfaRequired ? <section className="space-y-4">
+                <div className="rounded-md border border-primary/20 bg-primary/5 p-3 text-sm">Your password is set. Complete authenticator MFA before we activate your company membership.</div>
+                {mfaEnrolling && <>
+                  <p className="text-sm">Scan this QR code with an authenticator app.</p>
+                  <img className="mx-auto h-48 w-48 rounded bg-white p-2" alt="Authenticator enrollment QR code" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(mfaQrCode)}`} />
+                  <div className="space-y-1"><Label htmlFor="invite-totp-secret">Manual setup key</Label><Input id="invite-totp-secret" readOnly value={mfaSecret} onFocus={(event) => event.currentTarget.select()} /></div>
+                </>}
+                <form onSubmit={completeMfaAndAccept} className="space-y-3">
+                  <Label htmlFor="invite-totp-code">Six-digit authenticator code</Label>
+                  <Input id="invite-totp-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={mfaCode} onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
+                  <Button type="submit" className="w-full" disabled={submitting || mfaCode.length !== 6}>{submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Verify and accept invitation</Button>
+                </form>
+                {mfaEnrolling && <p className="text-xs text-muted-foreground">Add a second authenticator from Account Security settings as a backup after joining.</p>}
+              </section> : <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="password">Set password</Label>
                   <Input
@@ -344,7 +407,7 @@ export default function AcceptInvitation() {
                   )}
                   {submitting ? "Accepting invitation…" : "Set password & accept invitation"}
                 </Button>
-              </form>
+              </form>}
 
               <div className="text-center text-xs text-muted-foreground pt-2">
                 Already have an account?{" "}

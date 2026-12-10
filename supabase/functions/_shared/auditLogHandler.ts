@@ -52,7 +52,10 @@ export function createAuditLogHandler(dependencies: AuditLogDependencies) {
     let actorId: string | null;
     try {
       actorId = await dependencies.authenticate(token);
-    } catch {
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      if (code === "mfa_required") return json({ ok: false, error: "Authenticator verification is required", code }, 403);
+      if (code === "mfa_state_unavailable") return json({ ok: false, error: "MFA authorization could not be confirmed", code }, 503);
       console.error("[AUDIT-LOG] Authentication service failed");
       return json({ ok: false, error: "Unable to verify authentication" }, 500);
     }

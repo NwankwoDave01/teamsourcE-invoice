@@ -61,6 +61,9 @@ Deno.serve(async (request: Request) => {
     });
     const { data: { user }, error: authError } = await userClient.auth.getUser(authorization.slice(7));
     if (authError || !user) return json({ ok: false, error: "Unauthorized" }, 401);
+    const { data: mfaState, error: mfaError } = await userClient.rpc("current_mfa_access_state");
+    if (mfaError || !mfaState || typeof mfaState !== "object") return json({ ok: false, error: "MFA authorization could not be confirmed", code: "mfa_state_unavailable" }, 503);
+    if (mfaState.requires_mfa === true && mfaState.aal2 !== true) return json({ ok: false, error: "Authenticator verification is required", code: "mfa_required" }, 403);
 
     const body = await request.json().catch(() => ({}));
     const invoiceId = typeof body?.invoice_id === "string" ? body.invoice_id.trim() : "";

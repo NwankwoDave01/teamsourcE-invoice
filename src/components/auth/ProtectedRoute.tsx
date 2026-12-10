@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = false, requireAccountingAccess = false }: { requireSuperAdmin?: boolean; requireCrmAccess?: boolean; requireAccountingAccess?: boolean }) {
   const {
     user,
+    mfaRequired,
     loading,
     authError,
     membershipError,
@@ -47,6 +48,8 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
   if (!user) {
     return <Navigate to="/auth/login" state={{ from: location.pathname }} replace />;
   }
+
+  if (mfaRequired) return <Navigate to="/auth/mfa" state={{ from: location.pathname }} replace />;
 
   if (requireSuperAdmin && !isSuperAdmin) {
     return <Navigate to={companyId ? "/app/dashboard" : "/auth/login"} replace />;

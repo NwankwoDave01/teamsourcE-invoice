@@ -26,6 +26,9 @@ async function authenticateUser(req: Request) {
   });
   const { data, error } = await c.auth.getUser(h.slice(7));
   if (error || !data.user) throw new Error("Unauthorized");
+  const { data: mfaState, error: mfaError } = await c.rpc("current_mfa_access_state");
+  if (mfaError || !mfaState || typeof mfaState !== "object") throw new Error("MFA authorization state unavailable");
+  if (mfaState.requires_mfa === true && mfaState.aal2 !== true) throw new Error("Authenticator verification is required");
   return data.user;
 }
 
@@ -441,6 +444,8 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     const safeMessage = err instanceof Error ? err.message : "";
     if (safeMessage === "Unauthorized") return json({ error: "Unauthorized" }, 401);
+    if (safeMessage === "Authenticator verification is required") return json({ error: safeMessage, code: "mfa_required" }, 403);
+    if (safeMessage === "MFA authorization state unavailable") return json({ error: safeMessage, code: "mfa_state_unavailable" }, 503);
     if (safeMessage.startsWith("No active company membership")) return json({ error: "No active company membership" }, 403);
     if (safeMessage.startsWith("company_id is required")) return json({ error: "Select an active company before continuing" }, 400);
     return json({ error: "NRS credential operation failed" }, 500);

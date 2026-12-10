@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from "react";
-import { getCurrentUser, signOutFromSession, type SessionUser } from "@/lib/authSession";
+import { getCurrentUser, signOutFromSession, type SessionUser, type MfaAccessState } from "@/lib/authSession";
 import { loadActiveMembership, loadUserRoles } from "@/lib/tenantAdmin";
 import { SIGN_OUT_KEY, writeIdle } from "@/lib/idleSession";
 
@@ -7,6 +7,8 @@ type Role = "super_admin" | "company_admin" | "finance_officer" | "staff_user";
 
 interface AuthCtx {
   user: SessionUser | null;
+  mfa: MfaAccessState | null;
+  mfaRequired: boolean;
   loading: boolean;
   authError: string | null;
   membershipError: string | null;
@@ -37,6 +39,7 @@ const MEMBERSHIP_REFRESH_NOTICE = "Company access could not be refreshed because
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [mfa, setMfa] = useState<MfaAccessState | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [membershipError, setMembershipError] = useState<string | null>(null);
@@ -114,15 +117,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     try {
       const currentUser = await getCurrentUser();
+      const currentMfa = currentUser?.mfa ?? null;
       if (request !== sessionRequest.current) return null;
       const uid = currentUser?.id ?? null;
       if (uid) { setSignOutReason(null); setLogoutError(null); }
       currentUid.current = uid;
       setUser(currentUser);
+      setMfa(currentMfa);
       setAuthError(null);
       setRefreshNotice((notice) => notice === SESSION_REFRESH_NOTICE ? null : notice);
       setRefreshNoticeKind((kind) => kind === "session" ? null : kind);
       if (!uid) {
+        setMfa(null);
         loadedUid.current = null;
         ++membershipRequest.current;
         setMembershipError(null);
@@ -143,6 +149,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMembershipError(null);
       setCompanyId(null);
       setRoles([]);
+
+      if (currentMfa?.requires_mfa && !currentMfa.aal2) {
+        loadedUid.current = null;
+        setLoading(false);
+        return currentUser;
+      }
 
       if (window.location.pathname.replace(/\/$/, "") === "/auth/accept-invite") {
         setLoading(false);
@@ -210,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     currentUid.current = null;
     loadedUid.current = null;
     setUser(null);
+    setMfa(null);
     setCompanyId(null);
     setRoles([]);
     setAuthError(null);
@@ -242,13 +255,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshMembership = async () => {
     const uid = currentUid.current;
-    if (uid) await loadMembership(uid, true);
+    if (uid && !(mfa?.requires_mfa && !mfa.aal2)) await loadMembership(uid, true);
   };
 
   return (
     <Ctx.Provider
       value={{
         user,
+        mfa,
+        mfaRequired: Boolean(mfa?.requires_mfa && !mfa.aal2),
         loading,
         authError,
         membershipError,
