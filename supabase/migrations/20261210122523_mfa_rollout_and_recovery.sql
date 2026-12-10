@@ -169,12 +169,6 @@ BEGIN
     FROM pg_tables
     WHERE schemaname = 'public'
       AND rowsecurity
-      AND (
-        has_table_privilege('authenticated', format('public.%I', tablename), 'SELECT')
-        OR has_table_privilege('authenticated', format('public.%I', tablename), 'INSERT')
-        OR has_table_privilege('authenticated', format('public.%I', tablename), 'UPDATE')
-        OR has_table_privilege('authenticated', format('public.%I', tablename), 'DELETE')
-      )
   LOOP
     EXECUTE format(
       'CREATE POLICY tsflow_mfa_aal2_gate ON public.%I AS RESTRICTIVE FOR ALL TO authenticated USING (NOT private.user_mfa_needs_aal2((select auth.uid())) OR (select auth.jwt() ->> ''aal'') = ''aal2'') WITH CHECK (NOT private.user_mfa_needs_aal2((select auth.uid())) OR (select auth.jwt() ->> ''aal'') = ''aal2'')',
