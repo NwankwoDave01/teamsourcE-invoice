@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import forge from "npm:node-forge@1.3.1";
-import { resolveNrsBaseUrl } from "../_shared/nrsBaseUrl.ts";
+import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://e-invoicing.teamsource.net",
@@ -53,7 +53,9 @@ async function getStatus(admin: ReturnType<typeof createClient>, companyId: stri
     .maybeSingle();
   if (companyError || !company) throw new Error("Unable to load company NRS settings");
 
-  const environment = company.nrs_environment === "production" ? "production" : "sandbox";
+  const environment = resolveNrsEnvironment(company.nrs_environment);
+  if (!environment) throw new Error("Company NRS environment must be explicitly set to sandbox or production");
+  const secretScope = taxpayerSecretScope(companyId, environment);
   const { data: creds, error: credsError } = await admin
     .from("nrs_taxpayer_credentials")
     .select("api_key_secret_id,api_secret_secret_id,verified,verified_at,last_verification_error")
@@ -61,6 +63,12 @@ async function getStatus(admin: ReturnType<typeof createClient>, companyId: stri
     .eq("environment", environment)
     .maybeSingle();
   if (credsError) throw new Error("Unable to load taxpayer credential status");
+
+  const { data: secretRows, error: secretsError } = await admin.rpc("nrs_read_taxpayer_secrets", secretScope);
+  if (secretsError) throw new Error("Unable to verify stored taxpayer credential availability");
+  const secretsAvailable = Boolean(secretRows?.length &&
+    typeof secretRows[0].api_key === "string" && secretRows[0].api_key &&
+    typeof secretRows[0].api_secret === "string" && secretRows[0].api_secret);
 
   const { data: crypto, error: cryptoError } = await admin
     .from("nrs_taxpayer_crypto")
@@ -76,29 +84,31 @@ async function getStatus(admin: ReturnType<typeof createClient>, companyId: stri
     : company.nrs_sandbox_base_url;
   const businessConfigured = !!String(company.nrs_business_id ?? "").trim();
   const serviceConfigured = /^[A-Za-z0-9]{8}$/.test(String(company.nrs_service_id ?? "").trim());
-  const apiKeyConfigured = !!creds?.api_key_secret_id;
-  const apiSecretConfigured = !!creds?.api_secret_secret_id;
+  const apiKeyConfigured = !!creds?.api_key_secret_id && secretsAvailable;
+  const apiSecretConfigured = !!creds?.api_secret_secret_id && secretsAvailable;
+  const credentialsVerified = !!creds?.verified && apiKeyConfigured && apiSecretConfigured;
   const cryptoConfigured = !!crypto;
+  const baseUrlConfigured = !!resolveNrsBaseUrl(baseUrl, environment);
   const ready = businessConfigured && serviceConfigured && apiKeyConfigured &&
-    apiSecretConfigured && !!String(baseUrl ?? "").trim() && cryptoConfigured;
+    apiSecretConfigured && baseUrlConfigured && cryptoConfigured;
 
   const credentialConfigured = apiKeyConfigured && apiSecretConfigured;
   const connectionStatus = statusLabel(
-    !!String(baseUrl ?? "").trim() && credentialConfigured,
-    !!creds?.verified,
+    baseUrlConfigured && credentialConfigured,
+    credentialsVerified,
     creds?.last_verification_error ?? null,
   );
 
   return {
     environment,
     connection_status: connectionStatus,
-    connection_verified_scope: creds?.verified ? "read_only_reference_data" : null,
-    base_url_configured: !!String(baseUrl ?? "").trim(),
+    connection_verified_scope: credentialsVerified ? "read_only_reference_data" : null,
+    base_url_configured: baseUrlConfigured,
     business_id_configured: businessConfigured,
     service_id_configured: serviceConfigured,
     api_key_configured: apiKeyConfigured,
     api_secret_configured: apiSecretConfigured,
-    credentials_verified: !!creds?.verified,
+    credentials_verified: credentialsVerified,
     crypto_configured: cryptoConfigured,
     crypto_status: !cryptoConfigured ? "not_configured" : crypto?.verified_at ? "verified" : crypto?.validation_status === "invalid_format" ? "failed" : crypto?.validation_status === "format_valid" ? "format_valid" : "unverified",
     crypto_validation_status: crypto?.validation_status ?? (cryptoConfigured ? "unverified" : "not_configured"),
@@ -210,7 +220,8 @@ Deno.serve(async (req: Request) => {
         .select("nrs_environment,nrs_sandbox_base_url,nrs_production_base_url")
         .eq("id", companyId).single();
       if (companyError || !company) throw new Error("Unable to load company NRS settings");
-      const environment = company.nrs_environment === "production" ? "production" : "sandbox";
+      const environment = resolveNrsEnvironment(company.nrs_environment);
+      if (!environment) return json({ error: "Company NRS environment must be sandbox or production" }, 400);
       const configuredBaseUrl = environment === "production"
         ? company.nrs_production_base_url ?? "" : company.nrs_sandbox_base_url ?? "";
       const baseUrl = resolveNrsBaseUrl(configuredBaseUrl, environment);
@@ -233,7 +244,7 @@ Deno.serve(async (req: Request) => {
         }, 400);
       }
       const { data: secretRows, error: secretsError } = await admin.rpc("nrs_read_taxpayer_secrets", {
-        _company_id: companyId, _environment: environment,
+        ...taxpayerSecretScope(companyId, environment),
       });
       if (secretsError || !secretRows?.length ||
           typeof secretRows[0].api_key !== "string" ||
@@ -292,7 +303,9 @@ Deno.serve(async (req: Request) => {
         connection_status: authFailure ? "failed" : "unverified",
         verified: false, check: "read_only_reference_data",
         http_status: response.status, message: failureMessage,
-        nrs_message: typeof payloadObject?.message === "string" ? payloadObject.message.slice(0, 300) : null,
+        nrs_message: typeof payloadObject?.message === "string"
+          ? sanitizeNrsResponse(payloadObject.message.slice(0, 300), [secretRows[0].api_key, secretRows[0].api_secret])
+          : null,
       }, authFailure ? 400 : 502);
     }
 
@@ -301,7 +314,8 @@ Deno.serve(async (req: Request) => {
       const { data: company, error: companyError } = await admin
         .from("companies").select("nrs_environment").eq("id", companyId).single();
       if (companyError || !company) throw new Error("Unable to load company environment");
-      const environment = company.nrs_environment === "production" ? "production" : "sandbox";
+      const environment = resolveNrsEnvironment(company.nrs_environment);
+      if (!environment) return json({ error: "Company NRS environment must be sandbox or production" }, 400);
       const apiKey = typeof body?.api_key === "string" ? body.api_key.trim() : "";
       const apiSecret = typeof body?.api_secret === "string" ? body.api_secret.trim() : "";
       if (!apiKey && !apiSecret) return json({ error: "Provide an API key, API secret, or both." }, 400);
@@ -312,7 +326,7 @@ Deno.serve(async (req: Request) => {
           _company_id: companyId, _environment: environment, _kind: "api_key", _value: apiKey,
         });
         if (error) {
-          console.error("NRS taxpayer API key storage failed", error.message);
+          console.error("NRS taxpayer API key storage failed");
           return json({ error: "Failed to store taxpayer API key" }, 500);
         }
       }
@@ -322,7 +336,7 @@ Deno.serve(async (req: Request) => {
           _company_id: companyId, _environment: environment, _kind: "api_secret", _value: apiSecret,
         });
         if (error) {
-          console.error("NRS taxpayer API secret storage failed", error.message);
+          console.error("NRS taxpayer API secret storage failed");
           return json({ error: "Failed to store taxpayer API secret" }, 500);
         }
       }
@@ -333,7 +347,8 @@ Deno.serve(async (req: Request) => {
       const { data: company, error: companyError } = await admin
         .from("companies").select("nrs_environment").eq("id", companyId).single();
       if (companyError || !company) throw new Error("Unable to load company environment");
-      const environment = company.nrs_environment === "production" ? "production" : "sandbox";
+      const environment = resolveNrsEnvironment(company.nrs_environment);
+      if (!environment) return json({ error: "Company NRS environment must be sandbox or production" }, 400);
       let public_key = typeof body?.public_key === "string" ? body.public_key.trim() : "";
       let certificate = typeof body?.certificate === "string" ? body.certificate.trim() : "";
       if (typeof body?.crypto_keys === "string" && body.crypto_keys.trim()) {
@@ -359,7 +374,7 @@ Deno.serve(async (req: Request) => {
         updated_at: new Date().toISOString(),
       }, { onConflict: "company_id,environment" });
       if (error) {
-        console.error("NRS crypto configuration storage failed", error.message);
+        console.error("NRS crypto configuration storage failed");
         return json({ error: "Failed to store taxpayer crypto configuration" }, 500);
       }
       return json(await getStatus(admin, companyId));
@@ -370,7 +385,8 @@ Deno.serve(async (req: Request) => {
       const { data: company, error: companyError } = await admin
         .from("companies").select("nrs_environment").eq("id", companyId).single();
       if (companyError || !company) throw new Error("Unable to load company environment");
-      const environment = company.nrs_environment === "production" ? "production" : "sandbox";
+      const environment = resolveNrsEnvironment(company.nrs_environment);
+      if (!environment) return json({ error: "Company NRS environment must be sandbox or production" }, 400);
       const { data: crypto, error: cryptoError } = await admin
         .from("nrs_taxpayer_crypto")
         .select("public_key,certificate,active")
@@ -405,34 +421,28 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "disconnect") {
+      const { data: company, error: companyError } = await admin
+        .from("companies").select("nrs_environment").eq("id", companyId).single();
+      if (companyError || !company) throw new Error("Unable to load company environment");
+      const environment = resolveNrsEnvironment(company.nrs_environment);
+      if (!environment) return json({ error: "Company NRS environment must be sandbox or production" }, 400);
+
       const { error: taxpayerError } = await admin.rpc("nrs_delete_taxpayer_credentials", {
-        _company_id: companyId,
+        ...taxpayerSecretScope(companyId, environment),
       });
       if (taxpayerError) {
-        console.error("Taxpayer credential cleanup failed", taxpayerError.message);
+        console.error("Taxpayer credential cleanup failed");
         return json({ error: "Failed to remove taxpayer NRS credentials" }, 500);
-      }
-      // Remove legacy credentials only as part of an explicit disconnect action.
-      const { error: legacyError } = await admin.rpc("nrs_delete_credentials", {
-        p_company_id: companyId,
-      });
-      if (legacyError) {
-        console.error("Legacy credential cleanup failed", legacyError.message);
-        return json({ error: "Taxpayer credentials removed, but legacy cleanup failed" }, 500);
-      }
-      const { error: cryptoError } = await admin
-        .from("nrs_taxpayer_crypto").delete().eq("company_id", companyId);
-      if (cryptoError) {
-        console.error("Crypto configuration cleanup failed", cryptoError.message);
-        return json({ error: "Credentials removed but crypto cleanup failed" }, 500);
       }
       return json(await getStatus(admin, companyId));
     }
 
     return json({ error: "Unknown action" }, 400);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unexpected error";
-    const status = message === "Unauthorized" ? 401 : message === "Forbidden" ? 403 : 500;
-    return json({ error: message }, status);
+    const safeMessage = err instanceof Error ? err.message : "";
+    if (safeMessage === "Unauthorized") return json({ error: "Unauthorized" }, 401);
+    if (safeMessage.startsWith("No active company membership")) return json({ error: "No active company membership" }, 403);
+    if (safeMessage.startsWith("company_id is required")) return json({ error: "Select an active company before continuing" }, 400);
+    return json({ error: "NRS credential operation failed" }, 500);
   }
 });

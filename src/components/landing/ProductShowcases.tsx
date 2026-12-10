@@ -324,13 +324,13 @@ function NrsIntegratedBadge({
             reducedMotion
               ? undefined
               : {
-                  scale: [1, 1.1, 1],
-                  boxShadow: [
-                    '0 4px 10px rgba(22, 163, 74, 0.35)',
-                    '0 0 0 6px rgba(22, 163, 74, 0.22)',
-                    '0 4px 10px rgba(22, 163, 74, 0.35)',
-                  ],
-                }
+                scale: [1, 1.1, 1],
+                boxShadow: [
+                  '0 4px 10px rgba(22, 163, 74, 0.35)',
+                  '0 0 0 6px rgba(22, 163, 74, 0.22)',
+                  '0 4px 10px rgba(22, 163, 74, 0.35)',
+                ],
+              }
           }
           transition={reducedMotion ? undefined : { duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
         >

@@ -8,6 +8,8 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
     loading,
     authError,
     membershipError,
+    refreshNotice,
+    refreshNoticeKind,
     refreshSession,
     refreshMembership,
     isSuperAdmin,
@@ -20,7 +22,7 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background px-4 text-center">
         <p role="alert" className="text-sm text-destructive">{authError}</p>
-        <button className="text-sm underline" onClick={() => void refreshSession()}>Retry session check</button>
+        <button className="text-sm underline" onClick={() => void refreshSession(false, Boolean(user)).catch(() => undefined)}>Retry session check</button>
       </div>
     );
   }
@@ -66,5 +68,22 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
     return <Navigate to="/auth/login" state={{ reason: "no_active_membership" }} replace />;
   }
 
-  return <Outlet />;
+  return (
+    <>
+      {refreshNotice && (
+        <div role="status" className="fixed bottom-4 right-4 z-50 flex max-w-lg items-center gap-3 rounded-md border bg-background p-3 text-sm shadow-lg">
+          <span>{refreshNotice}</span>
+          <button
+            className="shrink-0 underline"
+            onClick={() => void (refreshNoticeKind === "membership"
+              ? refreshMembership()
+              : refreshSession(false, true)).catch(() => undefined)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      <Outlet />
+    </>
+  );
 }

@@ -14,6 +14,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { useSearchParams } from "react-router-dom";
 import { TaxpayerCredentials } from "@/components/nrs/TaxpayerCredentials";
+import {
+  validateNrsBaseUrl,
+} from "../../../supabase/functions/_shared/nrsBaseUrl";
 
 interface AppConnectionDraft {
   businessAddress: string;
@@ -131,6 +134,19 @@ export default function Settings() {
       toast.error("Only Company Admins can update NRS integration settings");
       return;
     }
+    const sandboxCandidate = nrs.nrs_sandbox_base_url.trim();
+    const productionCandidate = nrs.nrs_production_base_url.trim();
+    const sandboxCheck = validateNrsBaseUrl(sandboxCandidate, "sandbox");
+    if (sandboxCheck.ok === false) {
+      toast.error("Invalid Sandbox Base URL", { description: sandboxCheck.error });
+      return;
+    }
+    const productionCheck = validateNrsBaseUrl(productionCandidate, "production");
+    if (productionCheck.ok === false) {
+      toast.error("Invalid Production Base URL", { description: productionCheck.error });
+      return;
+    }
+
     try {
       await update.mutateAsync({
         id: company.id,
@@ -138,8 +154,8 @@ export default function Settings() {
         tin: form.tin,
         legal_name: form.legal_name,
         rc_number: form.rc_number,
-        nrs_sandbox_base_url: nrs.nrs_sandbox_base_url || "https://eivc-k6z6d.ondigitalocean.app",
-        nrs_production_base_url: nrs.nrs_production_base_url || "https://einvoice.nrs.gov.ng",
+        nrs_sandbox_base_url: sandboxCheck.origin,
+        nrs_production_base_url: productionCheck.origin,
       });
 
       toast.success("Company NRS identifiers saved. Taxpayer credentials and APP draft are unchanged.");
@@ -411,7 +427,29 @@ export default function Settings() {
 
                         </div>
 
-                        <p className="text-xs text-muted-foreground">Business ID identifies the company. Service ID is used when TeamSource forms the IRN.</p>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <Field label="Sandbox Base URL">
+                            <Input
+                              value={nrs.nrs_sandbox_base_url}
+                              onChange={(e) => setN("nrs_sandbox_base_url")(e.target.value)}
+                              placeholder="Enter your approved NRS sandbox origin"
+                              className="font-mono text-xs"
+                              disabled={!isCompanyAdmin}
+                            />
+                          </Field>
+
+                          <Field label="Production Base URL">
+                            <Input
+                              value={nrs.nrs_production_base_url}
+                              onChange={(e) => setN("nrs_production_base_url")(e.target.value)}
+                              placeholder="Enter your approved NRS production origin"
+                              className="font-mono text-xs"
+                              disabled={!isCompanyAdmin}
+                            />
+                          </Field>
+                        </div>
+
+                        <p className="text-xs text-muted-foreground">Business ID identifies the company. Service ID is used when TeamSource forms the IRN. Base URLs must be approved HTTPS NRS origins.</p>
                       </div>
                     </Card>
 

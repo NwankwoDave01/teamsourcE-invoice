@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Reports from "@/pages/tenant/Reports";
 import * as csvExportModule from "@/lib/csvExport";
+import { MemoryRouter } from "react-router-dom";
 
 const mocks = vi.hoisted(() => ({
   invoices: [
@@ -28,6 +29,10 @@ vi.mock("@/hooks/useCompanyData", () => ({
   useInvoices: () => ({ data: mocks.invoices, isLoading: false }),
 }));
 
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({ roles: ["company_admin"] }),
+}));
+
 describe("Reports export", () => {
   afterEach(() => {
     cleanup();
@@ -39,7 +44,7 @@ describe("Reports export", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-29T12:00:00.000Z"));
     const downloadSpy = vi.spyOn(csvExportModule, "downloadCsv").mockImplementation(() => {});
-    render(<Reports />);
+    render(<MemoryRouter><Reports /></MemoryRouter>);
 
     fireEvent.click(screen.getByRole("button", { name: /^Export$/i }));
 

@@ -1,3 +1,7 @@
+-- Keep privileged compliance guards outside exposed schemas.
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM PUBLIC, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION private.guard_invoice_compliance_state()
 RETURNS trigger
 LANGUAGE plpgsql

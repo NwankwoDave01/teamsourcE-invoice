@@ -114,6 +114,69 @@ CREATE POLICY "Members view nrs submissions"
   TO authenticated
   USING (public.is_company_member(auth.uid(), company_id));
 
+-- These validation functions and triggers existed in the development catalog,
+-- but their creation was missing from the checked-in migration history. Keep
+-- their complete validation behavior and explicit safe search paths here so
+-- the later NRS hardening migration can ALTER the functions on a clean replay.
+CREATE OR REPLACE FUNCTION public.nrs_validate_company()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.country_code IS NOT NULL AND NEW.country_code !~ '^[A-Z]{2}$' THEN
+    RAISE EXCEPTION 'country_code must be ISO 3166-1 alpha-2 (got %)', NEW.country_code;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.nrs_validate_customer()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.country_code IS NOT NULL AND NEW.country_code !~ '^[A-Z]{2}$' THEN
+    RAISE EXCEPTION 'country_code must be ISO 3166-1 alpha-2 (got %)', NEW.country_code;
+  END IF;
+  IF NEW.buyer_type IS NOT NULL
+     AND NEW.buyer_type NOT IN ('business','individual','government','foreign') THEN
+    RAISE EXCEPTION 'buyer_type must be business|individual|government|foreign (got %)', NEW.buyer_type;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.nrs_validate_invoice_line()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.tax_category IS NOT NULL
+     AND NEW.tax_category NOT IN ('S','Z','E','O') THEN
+    RAISE EXCEPTION 'tax_category must be S|Z|E|O (got %)', NEW.tax_category;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_nrs_validate_company ON public.companies;
+CREATE TRIGGER trg_nrs_validate_company
+  BEFORE INSERT OR UPDATE ON public.companies
+  FOR EACH ROW EXECUTE FUNCTION public.nrs_validate_company();
+
+DROP TRIGGER IF EXISTS trg_nrs_validate_customer ON public.customers;
+CREATE TRIGGER trg_nrs_validate_customer
+  BEFORE INSERT OR UPDATE ON public.customers
+  FOR EACH ROW EXECUTE FUNCTION public.nrs_validate_customer();
+
+DROP TRIGGER IF EXISTS trg_nrs_validate_line ON public.invoice_lines;
+CREATE TRIGGER trg_nrs_validate_line
+  BEFORE INSERT OR UPDATE ON public.invoice_lines
+  FOR EACH ROW EXECUTE FUNCTION public.nrs_validate_invoice_line();
+
 DROP POLICY IF EXISTS "Finance can append nrs submissions" ON public.nrs_submissions;
 CREATE POLICY "Finance can append nrs submissions"
   ON public.nrs_submissions FOR INSERT

@@ -229,10 +229,14 @@ export function useInvoice(id: string | undefined) {
     enabled: Boolean(id && companyId && user),
     queryFn: async () => {
       if (!id || !companyId || !user) throw new Error("An active company and invoice are required.");
-      const { data: inv, error } = await supabase.from("invoices").select("*").eq("id", id).eq("company_id", companyId).maybeSingle();
+      const { data: inv, error } = await supabase.from("invoices")
+        .select("*, total_text:total::text, subtotal_text:subtotal::text, tax_text:tax::text")
+        .eq("id", id).eq("company_id", companyId).maybeSingle();
       if (error) throw error;
       if (!inv) return null;
-      const { data: lines, error: lineError } = await supabase.from("invoice_lines").select("*").eq("invoice_id", inv.id).order("position");
+      const { data: lines, error: lineError } = await supabase.from("invoice_lines")
+        .select("*, qty_text:qty::text, unit_price_text:unit_price::text, line_total_text:line_total::text")
+        .eq("invoice_id", inv.id).order("position");
       if (lineError) throw lineError;
       return { ...inv, lines: lines ?? [] };
     },

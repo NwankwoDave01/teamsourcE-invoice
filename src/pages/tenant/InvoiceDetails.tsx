@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { PaymentStatusBadge } from "@/components/shared/PaymentStatusBadge";
+import { InvoicePayments } from "@/components/accounting/InvoicePayments";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -23,7 +25,7 @@ import {
   INVOICE_STATUSES,
   type DBInvoiceStatus,
 } from "@/hooks/useCompanyData";
-import { formatNGN, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { NrsPayloadPreviewDialog } from "@/components/nrs/NrsPayloadPreviewDialog";
@@ -258,7 +260,11 @@ export default function InvoiceDetails() {
               <div>
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Invoice</p>
                 <h2 className="text-xl font-semibold">{invoice.number}</h2>
-                <div className="mt-2 flex flex-wrap gap-2"><StatusBadge status={invoice.status} /><SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown /></div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <StatusBadge status={invoice.status} />
+                  <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
+                  <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
+                </div>
               </div>
               <div className="text-right text-sm">
                 <p className="text-muted-foreground">IRN</p>
@@ -377,9 +383,9 @@ export default function InvoiceDetails() {
                     <tr key={i} className="border-t border-border">
                       <td className="px-4 py-3">{line.description}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{line.qty}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatNGN(Number(line.unit_price))}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{formatCurrency((line as typeof line & { unit_price_text: string }).unit_price_text, invoice.currency ?? "NGN")}</td>
                       <td className="px-4 py-3 text-right tabular-nums font-medium">
-                        {formatNGN(Number(line.qty) * Number(line.unit_price))}
+                        {formatCurrency((line as typeof line & { line_total_text: string }).line_total_text, invoice.currency ?? "NGN")}
                       </td>
                     </tr>
                   ))}
@@ -395,12 +401,18 @@ export default function InvoiceDetails() {
             </div>
 
             <div className="ml-auto mt-4 w-full max-w-xs space-y-1.5 text-sm">
-              <Row label="Subtotal" value={formatNGN(Number(invoice.subtotal))} />
-              <Row label="VAT" value={formatNGN(Number(invoice.tax))} />
+              <Row label="Subtotal" value={formatCurrency(invoice.subtotal_text, invoice.currency ?? "NGN")} />
+              <Row label="VAT" value={formatCurrency(invoice.tax_text, invoice.currency ?? "NGN")} />
               <div className="my-2 border-t border-border" />
-              <Row label="Total" value={formatNGN(Number(invoice.total))} bold />
+              <Row label="Total" value={formatCurrency(invoice.total_text, invoice.currency ?? "NGN")} bold />
             </div>
           </Card>
+          <InvoicePayments
+            invoiceId={invoice.id}
+            invoiceStatus={invoice.status}
+            invoiceTotal={invoice.total_text}
+            currency={invoice.currency ?? "NGN"}
+          />
         </div>
 
         <div className="space-y-6">

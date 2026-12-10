@@ -26,6 +26,10 @@ describe("formatCurrency", () => {
     expect(custom).toContain("123.45");
   });
 
+  it("formats large numeric strings without rounding through Number", () => {
+    expect(formatCurrency("90071992547409.9999", "NGN", 4)).toContain("90,071,992,547,409.9999");
+  });
+
   it("preserves formatNGN backwards compatibility", () => {
     const ngn = formatNGN(1250.75);
     expect(ngn).toContain("1,251");

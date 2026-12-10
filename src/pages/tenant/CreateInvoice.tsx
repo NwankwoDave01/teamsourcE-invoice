@@ -21,6 +21,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { InitialPaymentStatus } from "@/components/invoices/InitialPaymentStatus";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -593,6 +594,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                   </SelectContent>
                 </Select>
               </Field>
+              {!isEditing && <InitialPaymentStatus />}
             </div>
           </SectionCard>
 

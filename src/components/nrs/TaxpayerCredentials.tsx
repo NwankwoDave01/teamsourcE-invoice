@@ -51,7 +51,7 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
       await disconnect.mutateAsync();
       setApiKey(""); setApiSecret("");
       setConfirmDisconnect(false);
-      setNotice("Taxpayer credentials disconnected. Company identifiers and APP onboarding are unchanged.");
+      setNotice(`Taxpayer credentials disconnected for ${environment}. Other environments remain unchanged.`);
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Could not disconnect credentials.");
     }
@@ -109,7 +109,6 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
         {metadata.connection_status && <Metadata label="Connection status (server)" value={metadata.connection_status} />}
         <Metadata label="NRS sandbox signing readiness" value={isSigningReady(metadata) ? "Credentials and crypto reported configured" : "Not established"} />
       </dl>
-      {metadata.taxpayer_password_configured && <p className="text-xs text-muted-foreground">A legacy taxpayer password is stored. It is not exposed or used by this screen. Disconnect removes all credentials supported by this contract.</p>}
       {metadata.last_error && <p className="text-xs text-muted-foreground">A previous API verification error was recorded.</p>}
       {metadata.crypto_validation_error && <p role="alert" className="text-sm text-destructive">{metadata.crypto_validation_error}</p>}
     </>}
@@ -143,7 +142,7 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
     <AlertDialog open={confirmDisconnect} onOpenChange={(open) => { if (!busy) setConfirmDisconnect(open); }}>
       <AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>Disconnect taxpayer credentials?</AlertDialogTitle><AlertDialogDescription>Remove all stored API credentials and any legacy taxpayer password for {companyName}. This applies to the saved {environment} environment; other environments are not selected by this form. Company identifiers and the APP onboarding draft remain unchanged.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogHeader><AlertDialogTitle>Disconnect taxpayer credentials?</AlertDialogTitle><AlertDialogDescription>Remove API credentials and crypto configuration for {companyName} in the saved {environment} environment. Other environments remain unchanged.</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={blocked} onClick={() => void removeCredentials()}>{disconnect.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Disconnect</Button></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
