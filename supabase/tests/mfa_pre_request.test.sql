@@ -80,8 +80,8 @@ DELETE FROM auth.sessions WHERE id = '00000000-0000-0000-0000-000000000102';
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","session_id":"00000000-0000-0000-0000-000000000102","role":"authenticated","aal":"aal2"}', true);
 SELECT extensions.throws_ok(
   $$ SELECT private.enforce_mfa_for_data_api() $$,
-  'PT403',
-  'Authenticator verification is required',
+  'PT401',
+  'Your session has ended. Sign in again.',
   'a revoked session cannot reuse an unexpired AAL2 JWT'
 );
 
