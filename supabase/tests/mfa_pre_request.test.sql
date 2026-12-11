@@ -1,11 +1,33 @@
 BEGIN;
 
-SELECT extensions.plan(10);
+SELECT extensions.plan(14);
+
+-- A transaction-local identity/session pair lets the AAL2 path prove that a
+-- valid session remains usable. The whole test rolls back these fixtures.
+INSERT INTO auth.users (id, email, created_at, updated_at)
+VALUES (
+  '00000000-0000-0000-0000-000000000101',
+  'mfa-pre-request-test@example.invalid',
+  now(),
+  now()
+)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO auth.sessions (id, user_id, aal, not_after, created_at, updated_at)
+VALUES (
+  '00000000-0000-0000-0000-000000000102',
+  '00000000-0000-0000-0000-000000000101',
+  'aal2',
+  now() + interval '1 hour',
+  now(),
+  now()
+)
+ON CONFLICT (id) DO UPDATE SET not_after = EXCLUDED.not_after, aal = EXCLUDED.aal;
 
 UPDATE public.mfa_rollout_config SET phase = 'off' WHERE singleton;
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000101', true);
 SELECT set_config('request.jwt.claim.role', 'authenticated', true);
-SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","role":"authenticated","aal":"aal1"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","session_id":"00000000-0000-0000-0000-000000000102","role":"authenticated","aal":"aal1"}', true);
 SELECT set_config('request.path', '/rpc/accounting_tax_summary', true);
 SELECT extensions.lives_ok(
   $$ SELECT private.enforce_mfa_for_data_api() $$,
@@ -20,13 +42,13 @@ SELECT extensions.throws_ok(
   'AAL1 is rejected before a protected direct RPC'
 );
 
-SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","role":"authenticated","aal":"aal2"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","session_id":"00000000-0000-0000-0000-000000000102","role":"authenticated","aal":"aal2"}', true);
 SELECT extensions.lives_ok(
   $$ SELECT private.enforce_mfa_for_data_api() $$,
   'AAL2 can call protected PostgREST RPCs'
 );
 
-SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","role":"authenticated","aal":"aal1"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","session_id":"00000000-0000-0000-0000-000000000102","role":"authenticated","aal":"aal1"}', true);
 SELECT set_config('request.path', '/rpc/current_mfa_access_state', true);
 SELECT extensions.lives_ok(
   $$ SELECT private.enforce_mfa_for_data_api() $$,
@@ -34,7 +56,7 @@ SELECT extensions.lives_ok(
 );
 
 SELECT set_config('request.jwt.claim.role', 'service_role', true);
-SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","role":"service_role","aal":"aal1"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","session_id":"00000000-0000-0000-0000-000000000102","role":"service_role","aal":"aal1"}', true);
 SELECT set_config('request.path', '/rpc/accounting_tax_summary', true);
 SELECT extensions.lives_ok(
   $$ SELECT private.enforce_mfa_for_data_api() $$,
@@ -45,13 +67,31 @@ UPDATE public.mfa_rollout_config SET phase = 'off' WHERE singleton;
 INSERT INTO public.mfa_rollout_assignments (user_id, required_at, reason)
 VALUES ('00000000-0000-0000-0000-000000000101', now(), 'mfa_recovery');
 SELECT set_config('request.jwt.claim.role', 'authenticated', true);
-SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","role":"authenticated","aal":"aal1"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","session_id":"00000000-0000-0000-0000-000000000102","role":"authenticated","aal":"aal1"}', true);
 SELECT set_config('request.path', '/rpc/accounting_tax_summary', true);
 SELECT extensions.throws_ok(
   $$ SELECT private.enforce_mfa_for_data_api() $$,
   'PT403',
   'Authenticator verification is required',
   'recovery assignment requires re-enrollment even with rollout off'
+);
+
+DELETE FROM auth.sessions WHERE id = '00000000-0000-0000-0000-000000000102';
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000101","session_id":"00000000-0000-0000-0000-000000000102","role":"authenticated","aal":"aal2"}', true);
+SELECT extensions.throws_ok(
+  $$ SELECT private.enforce_mfa_for_data_api() $$,
+  'PT403',
+  'Authenticator verification is required',
+  'a revoked session cannot reuse an unexpired AAL2 JWT'
+);
+
+DELETE FROM public.mfa_rollout_assignments WHERE user_id = '00000000-0000-0000-0000-000000000101';
+UPDATE public.mfa_rollout_config SET phase = 'off' WHERE singleton;
+SELECT extensions.throws_ok(
+  $$ SELECT private.enforce_mfa_for_data_api() $$,
+  'PT401',
+  'Your session has ended. Sign in again.',
+  'a revoked session remains blocked when rollout is off'
 );
 
 SELECT extensions.is(
@@ -65,6 +105,13 @@ SELECT extensions.is(
        AND p.tablename = c.relname AND p.policyname = 'tsflow_mfa_aal2_gate')),
   0,
   'every authenticated public table with RLS is covered by the MFA policy'
+);
+
+SELECT extensions.is(
+  (SELECT count(*)::integer FROM pg_policies WHERE schemaname = 'public' AND policyname = 'tsflow_mfa_aal2_gate'
+   AND (qual NOT LIKE '%current_authenticated_session_is_active%' OR with_check NOT LIKE '%current_authenticated_session_is_active%')),
+  0,
+  'every MFA RLS gate denies revoked Auth sessions'
 );
 
 SELECT extensions.is(

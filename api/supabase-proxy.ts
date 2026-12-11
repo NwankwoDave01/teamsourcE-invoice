@@ -1,5 +1,6 @@
 import type { ApiHandler, ApiRequest } from "./_lib/vercel.js";
 import {
+  clearAuthSessionCookies,
   createAuthClient,
   getAuthenticatedSession,
   hasSameOrigin,
@@ -139,6 +140,11 @@ const handler: ApiHandler = async (req, res) => {
     // table policies. Enforce the same step-up at the authenticated REST proxy.
     if (!isEdgeFunction) {
       const mfa = await getMfaAccessState(client);
+      if (!mfa.session_active) {
+        clearAuthSessionCookies(req, res);
+        respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" });
+        return;
+      }
       if (mfa.requires_mfa && !mfa.aal2) {
         respondJson(res, 403, { error: "Authenticator verification is required", code: "mfa_required" });
         return;

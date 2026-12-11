@@ -9,6 +9,7 @@ const state = {
   has_verified_totp: false,
   aal: "aal1" as const,
   aal2: false,
+  session_active: true,
 };
 
 describe("server MFA authorization state", () => {
@@ -29,10 +30,28 @@ describe("server MFA authorization state", () => {
     expect(mfaErrorResponse(caught)).toEqual({ status: 403, body: { error: "Authenticator verification is required", code: "mfa_required" } });
   });
 
+  it("rejects revoked sessions even when their JWT still claims AAL2", async () => {
+    const revoked = { ...state, aal: "aal2" as const, aal2: true, session_active: false };
+    let caught: unknown;
+    try { await requireMfaAal2({ rpc: async () => ({ data: revoked, error: null }) }); }
+    catch (error) { caught = error; }
+    expect(mfaErrorResponse(caught)).toEqual({ status: 401, body: { error: "Your session has ended. Sign in again.", code: "session_revoked" } });
+  });
+
   it("allows AAL2 and accounts that do not currently require MFA", async () => {
     const aal2 = { ...state, aal: "aal2" as const, aal2: true };
     await expect(requireMfaAal2({ rpc: async () => ({ data: aal2, error: null }) })).resolves.toEqual(aal2);
     await expect(requireMfaAal2({ rpc: async () => ({ data: { ...state, enforcement_required: false, requires_mfa: false }, error: null }) })).resolves.toBeTruthy();
+  });
+
+  it("requires active Auth session state for privileged Edge Function access", async () => {
+    const { checkMfaAal2 } = await import("../../supabase/functions/_shared/mfa");
+    const active = { rpc: async () => ({ data: { ...state, requires_mfa: false }, error: null }) };
+    const revoked = { rpc: async () => ({ data: { ...state, requires_mfa: false, session_active: false }, error: null }) };
+    const missing = { rpc: async () => ({ data: { ...state, session_active: undefined }, error: null }) };
+    await expect(checkMfaAal2(active)).resolves.toEqual({ allowed: true, unavailable: false });
+    await expect(checkMfaAal2(revoked)).resolves.toEqual({ allowed: false, unavailable: false });
+    await expect(checkMfaAal2(missing)).resolves.toEqual({ allowed: false, unavailable: true });
   });
 
   it("keeps every privileged Edge Function behind an explicit MFA-state check", () => {

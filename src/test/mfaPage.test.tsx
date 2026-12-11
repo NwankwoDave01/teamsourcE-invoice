@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({
   user: { id: "user-a", email: "user@example.com" }, loading: false,
-  mfa: { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false },
+  mfa: { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false, session_active: true },
   mfaRequired: mocks.mfaRequired, refreshSession: mocks.refreshSession,
 }) }));
 vi.mock("@/lib/authSession", () => ({

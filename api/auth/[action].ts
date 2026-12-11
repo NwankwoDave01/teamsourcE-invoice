@@ -144,6 +144,11 @@ const handler: ApiHandler = async (req, res) => {
       // A failed confirmation must never become a usable pending-registration
       // session on reload. GET only checks access; it never provisions a tenant.
       const mfa = session ? await getMfaAccessState(client) : null;
+      if (session && !mfa?.session_active) {
+        clearAuthSessionCookies(req, res);
+        respondJson(res, 401, { user: null, mfa: null, error: "Your session has ended. Sign in again.", code: "session_revoked" });
+        return;
+      }
       if (session?.user.user_metadata?.tsflow_signup_intent === "business_registration"
         && !(mfa?.requires_mfa && !mfa.aal2)) {
         const { data, error } = await client.from("company_members").select("company_id")
@@ -208,6 +213,12 @@ const handler: ApiHandler = async (req, res) => {
         return;
       }
       const mfa = await getMfaAccessState(client);
+      if (!mfa.session_active) {
+        clearAuthSessionCookies(req, res);
+        await client.auth.signOut();
+        respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" });
+        return;
+      }
       // Finish a confirmed self-service registration (no-op for everyone else).
       try {
         if (mfa.requires_mfa && !mfa.aal2) {
@@ -298,6 +309,12 @@ const handler: ApiHandler = async (req, res) => {
         return;
       }
       const mfa = await getMfaAccessState(client);
+      if (!mfa.session_active) {
+        clearAuthSessionCookies(req, res);
+        await client.auth.signOut();
+        respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" });
+        return;
+      }
       try {
         if (mfa.requires_mfa && !mfa.aal2) {
           respondJson(res, 200, { user: publicUser(data.user), mfa });
@@ -318,6 +335,11 @@ const handler: ApiHandler = async (req, res) => {
       const session = await getAuthenticatedSession(client, req, res);
       if (!session) { respondJson(res, 401, { error: "Authentication required" }); return; }
       const mfa = await getMfaAccessState(client);
+      if (!mfa.session_active) {
+        clearAuthSessionCookies(req, res);
+        respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" });
+        return;
+      }
       const list = await client.auth.mfa.listFactors();
       if (list.error) throw list.error;
       const factors = (list.data?.all ?? []).filter((factor) => factor.factor_type === "totp");
@@ -363,6 +385,12 @@ const handler: ApiHandler = async (req, res) => {
         const { error } = await client.auth.mfa.verify({ factorId, challengeId, code });
         if (error) { respondJson(res, 401, { error: "Authenticator code was not accepted" }); return; }
         const nextState = await getMfaAccessState(client);
+        if (!nextState.session_active) {
+          clearAuthSessionCookies(req, res);
+          await client.auth.signOut();
+          respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" });
+          return;
+        }
         if (nextState.requires_mfa && !nextState.aal2) { respondJson(res, 401, { error: "Authenticator verification could not be confirmed" }); return; }
         if (session.user.user_metadata?.tsflow_signup_intent === "business_registration") await completeRegistration(client, session.user);
         respondJson(res, 200, { mfa: nextState });
@@ -371,7 +399,13 @@ const handler: ApiHandler = async (req, res) => {
       if (factor.status === "unverified") {
         const { error } = await client.auth.mfa.unenroll({ factorId });
         if (error) throw error;
-        respondJson(res, 200, { ok: true, mfa: await getMfaAccessState(client) });
+        const nextState = await getMfaAccessState(client);
+        if (!nextState.session_active) {
+          clearAuthSessionCookies(req, res);
+          respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" });
+          return;
+        }
+        respondJson(res, 200, { ok: true, mfa: nextState });
         return;
       }
       await requireMfaAal2(client);
@@ -381,7 +415,13 @@ const handler: ApiHandler = async (req, res) => {
       }
       const { error } = await client.auth.mfa.unenroll({ factorId });
       if (error) throw error;
-      respondJson(res, 200, { ok: true, mfa: await getMfaAccessState(client) });
+      const nextState = await getMfaAccessState(client);
+      if (!nextState.session_active) {
+        clearAuthSessionCookies(req, res);
+        respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" });
+        return;
+      }
+      respondJson(res, 200, { ok: true, mfa: nextState });
       return;
     }
 

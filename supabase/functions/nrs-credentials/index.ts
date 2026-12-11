@@ -28,6 +28,7 @@ async function authenticateUser(req: Request) {
   if (error || !data.user) throw new Error("Unauthorized");
   const { data: mfaState, error: mfaError } = await c.rpc("current_mfa_access_state");
   if (mfaError || !mfaState || typeof mfaState !== "object") throw new Error("MFA authorization state unavailable");
+  if (mfaState.session_active !== true) throw new Error("Session revoked");
   if (mfaState.requires_mfa === true && mfaState.aal2 !== true) throw new Error("Authenticator verification is required");
   return data.user;
 }
@@ -444,6 +445,7 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     const safeMessage = err instanceof Error ? err.message : "";
     if (safeMessage === "Unauthorized") return json({ error: "Unauthorized" }, 401);
+    if (safeMessage === "Session revoked") return json({ error: "Your session has ended. Sign in again.", code: "session_revoked" }, 401);
     if (safeMessage === "Authenticator verification is required") return json({ error: safeMessage, code: "mfa_required" }, 403);
     if (safeMessage === "MFA authorization state unavailable") return json({ error: safeMessage, code: "mfa_state_unavailable" }, 503);
     if (safeMessage.startsWith("No active company membership")) return json({ error: "No active company membership" }, 403);

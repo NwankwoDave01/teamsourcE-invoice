@@ -63,6 +63,7 @@ Deno.serve(async (request: Request) => {
     if (authError || !user) return json({ ok: false, error: "Unauthorized" }, 401);
     const { data: mfaState, error: mfaError } = await userClient.rpc("current_mfa_access_state");
     if (mfaError || !mfaState || typeof mfaState !== "object") return json({ ok: false, error: "MFA authorization could not be confirmed", code: "mfa_state_unavailable" }, 503);
+    if (mfaState.session_active !== true) return json({ ok: false, error: "Your session has ended. Sign in again.", code: "session_revoked" }, 401);
     if (mfaState.requires_mfa === true && mfaState.aal2 !== true) return json({ ok: false, error: "Authenticator verification is required", code: "mfa_required" }, 403);
 
     const body = await request.json().catch(() => ({}));

@@ -4,10 +4,10 @@ export async function checkMfaAal2(client: MfaClient): Promise<{ allowed: boolea
   const { data, error } = await client.rpc("current_mfa_access_state");
   if (error || !data || typeof data !== "object") return { allowed: false, unavailable: true };
   const state = data as Record<string, unknown>;
-  if (typeof state.requires_mfa !== "boolean" || typeof state.aal2 !== "boolean") {
+  if (typeof state.requires_mfa !== "boolean" || typeof state.aal2 !== "boolean" || typeof state.session_active !== "boolean") {
     return { allowed: false, unavailable: true };
   }
-  return { allowed: !state.requires_mfa || state.aal2, unavailable: false };
+  return { allowed: state.session_active && (!state.requires_mfa || state.aal2), unavailable: false };
 }
 
 export function mfaResponse(unavailable: boolean) {

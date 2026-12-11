@@ -36,6 +36,7 @@ const handler = createAuditLogHandler({
     if (!data.user?.id) return null;
     const { data: mfaState, error: mfaError } = await userClient.rpc("current_mfa_access_state");
     if (mfaError || !mfaState || typeof mfaState !== "object") throw Object.assign(new Error("MFA state unavailable"), { code: "mfa_state_unavailable" });
+    if (mfaState.session_active !== true) throw Object.assign(new Error("Session revoked"), { code: "session_revoked" });
     if (mfaState.requires_mfa === true && mfaState.aal2 !== true) throw Object.assign(new Error("Authenticator verification is required"), { code: "mfa_required" });
     return data.user.id;
   },

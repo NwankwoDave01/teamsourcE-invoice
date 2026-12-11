@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import type { ApiHandler, ApiRequest } from "../_lib/vercel.js";
-import { createAuthClient, getAuthenticatedSession, hasSameOrigin, methodNotAllowed, respondJson } from "../_lib/session.js";
+import { clearAuthSessionCookies, createAuthClient, getAuthenticatedSession, hasSameOrigin, methodNotAllowed, respondJson } from "../_lib/session.js";
 import { getMfaAccessState } from "../_lib/mfa.js";
 
 function bodyOf(req: ApiRequest): Record<string, unknown> {
@@ -29,6 +29,11 @@ const handler: ApiHandler = async (req, res) => {
     const userClient = createAuthClient(req, res);
     const session = await getAuthenticatedSession(userClient, req, res);
     if (!session) { respondJson(res, 401, { error: "Authentication required" }); return; }
+    const state = await getMfaAccessState(userClient);
+    if (!state.session_active) {
+      clearAuthSessionCookies(req, res);
+      respondJson(res, 401, { error: "Your session has ended. Sign in again.", code: "session_revoked" }); return;
+    }
     const claims = claimsFrom(session.accessToken);
     const nowSeconds = Math.floor(Date.now() / 1000);
     const methods = Array.isArray(claims?.amr) ? claims.amr : [];
@@ -40,7 +45,6 @@ const handler: ApiHandler = async (req, res) => {
     if (!claims || claims.aal !== "aal2" || !recentTotp) {
       respondJson(res, 403, { error: "A recently verified authenticator session is required", code: "mfa_required" }); return;
     }
-    const state = await getMfaAccessState(userClient);
     if (!state.aal2) { respondJson(res, 403, { error: "Authenticator verification is required", code: "mfa_required" }); return; }
 
     const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -53,7 +57,7 @@ const handler: ApiHandler = async (req, res) => {
     const action = body.action;
     if (action === "list") {
       const { data, error } = await admin.from("mfa_recovery_requests").select("id,target_user_id,requested_by,approved_by,reason,status,created_at,expires_at,result_code")
-        .in("status", ["pending", "approved", "failed", "blocked"]).gt("expires_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+        .in("status", ["pending", "approved", "completed", "expired", "failed", "blocked"]).gt("expires_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
         .order("created_at", { ascending: false }).limit(50);
       if (error) throw error;
       respondJson(res, 200, { requests: data ?? [] });
@@ -131,17 +135,25 @@ const handler: ApiHandler = async (req, res) => {
       if (!totpFactors.some((factor) => factor.status === "verified")) {
         respondJson(res, 409, { error: "The account has no verified authenticator factor to recover" }); return;
       }
+      const { data: approved, error: approvalError } = await admin.from("mfa_recovery_requests").update({ status: "approved", approved_by: session.user.id })
+        .eq("id", requestId).eq("status", "pending").gt("expires_at", new Date().toISOString()).select("id").maybeSingle();
+      if (approvalError) throw approvalError;
+      if (!approved) { respondJson(res, 409, { error: "This recovery request has already been processed" }); return; }
+
+      // Claim the pending request before changing enforcement state. Two
+      // concurrent approvers must not assign re-enrollment to a target when
+      // only one of them successfully claims the request.
       const { error: assignmentError } = await admin.from("mfa_rollout_assignments").upsert({
         user_id: recovery.target_user_id,
         required_at: new Date().toISOString(),
         assigned_by: session.user.id,
         reason: "mfa_recovery",
       }, { onConflict: "user_id" });
-      if (assignmentError) throw assignmentError;
-      const { data: approved, error: approvalError } = await admin.from("mfa_recovery_requests").update({ status: "approved", approved_by: session.user.id })
-        .eq("id", requestId).eq("status", "pending").select("id").maybeSingle();
-      if (approvalError) throw approvalError;
-      if (!approved) { respondJson(res, 409, { error: "This recovery request has already been processed" }); return; }
+      if (assignmentError) {
+        await admin.from("mfa_recovery_requests").update({ status: "failed", result_code: "reenrollment_assignment_failed" })
+          .eq("id", requestId).eq("status", "approved");
+        throw assignmentError;
+      }
 
       for (const factor of totpFactors) {
         const { error } = await admin.auth.admin.mfa.deleteFactor({ userId: recovery.target_user_id, id: factor.id });
