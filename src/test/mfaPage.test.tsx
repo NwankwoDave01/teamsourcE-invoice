@@ -36,13 +36,63 @@ function open() {
   </Routes></MemoryRouter>);
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe("required authenticator screen", () => {
+  it("does not offer enrollment while factor status is still loading", async () => {
+    const factors = deferred<Array<{ id: string; friendly_name: string; status: string; created_at: string; updated_at: string }>>();
+    mocks.mfaListFactors.mockReturnValue(factors.promise);
+    open();
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading your authenticators");
+    expect(screen.queryByRole("button", { name: "Set up authenticator" })).not.toBeInTheDocument();
+    expect(mocks.mfaEnroll).not.toHaveBeenCalled();
+
+    factors.resolve([]);
+    expect(await screen.findByRole("button", { name: "Set up authenticator" })).toBeInTheDocument();
+  });
+
+  it("challenges the primary factor and offers the verified backup after factors load", async () => {
+    const factors = deferred<Array<{ id: string; friendly_name: string; status: string; created_at: string; updated_at: string }>>();
+    mocks.mfaListFactors.mockReturnValue(factors.promise);
+    open();
+
+    expect(await screen.findByRole("status")).toBeInTheDocument();
+    factors.resolve([
+      { id: "factor-primary", friendly_name: "Primary authenticator", status: "verified", created_at: "", updated_at: "" },
+      { id: "factor-backup", friendly_name: "Backup authenticator", status: "verified", created_at: "", updated_at: "" },
+    ]);
+
+    await waitFor(() => expect(mocks.mfaChallenge).toHaveBeenCalledExactlyOnceWith("factor-primary"));
+    expect(await screen.findByRole("button", { name: "Backup authenticator" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set up authenticator" })).not.toBeInTheDocument();
+    expect(mocks.mfaEnroll).not.toHaveBeenCalled();
+  });
+
   it("lets a required user with no factor start TOTP enrollment", async () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Set up authenticator" }));
     expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toHaveAttribute("src", mocks.qrCode);
     expect(screen.getByLabelText("Manual setup key")).toHaveValue("setup-key");
     expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS-Flow authenticator");
+  });
+
+  it("starts only one enrollment when the setup action is clicked repeatedly", async () => {
+    let completeEnrollment!: (value: { factor: { id: string }; qrCode: string; secret: string; challengeId: string }) => void;
+    mocks.mfaEnroll.mockReturnValue(new Promise((resolve) => { completeEnrollment = resolve; }));
+    open();
+    const setup = await screen.findByRole("button", { name: "Set up authenticator" });
+
+    fireEvent.click(setup);
+    fireEvent.click(setup);
+
+    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS-Flow authenticator");
+    completeEnrollment({ factor: { id: "factor-a" }, qrCode: mocks.qrCode, secret: "setup-key", challengeId: "challenge-a" });
+    expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toBeInTheDocument();
   });
 
   it("verifies the primary TOTP before refreshing the authenticated session", async () => {
