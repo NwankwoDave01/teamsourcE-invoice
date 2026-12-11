@@ -1,0 +1,3 @@
+apis:
+  tsflow:
+    root: ./public/api-docs/openapi.yaml

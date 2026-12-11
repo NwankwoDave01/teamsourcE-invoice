@@ -1,5 +1,10 @@
-﻿import { Navigate } from "react-router-dom";
+import { useEffect } from "react";
 
 export default function ApiDocs() {
-  return <Navigate to="/api-docs/index.html" replace />;
+  useEffect(() => {
+    // Load the static ReDoc document instead of staying inside React Router.
+    window.location.replace("/api-docs/index.html");
+  }, []);
+
+  return null;
 }
