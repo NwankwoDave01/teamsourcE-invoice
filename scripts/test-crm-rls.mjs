@@ -21,6 +21,19 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(parsedUrl.hostname)
 const admin = createClient(url, serviceRoleKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+// This suite tests CRM tenant RLS with AAL1 fixtures.
+// MFA rollout behavior is covered by dedicated MFA tests.
+// Keep the disposable local database's rollout phase off.
+const { error: rolloutError } = await admin
+  .from("mfa_rollout_config")
+  .update({ phase: "off" })
+  .eq("singleton", true);
+
+if (rolloutError) {
+  throw new Error(
+    "Could not isolate CRM RLS fixtures from the MFA rollout."
+  );
+}
 const userClient = () => createClient(url, publicKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
