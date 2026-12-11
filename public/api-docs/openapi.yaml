@@ -1,0 +1,885 @@
+openapi: 3.1.0
+info:
+  title: TS-Flow NRS System Integrator API Reference
+  version: 1.0.0
+  summary: Technical reference for TS-Flow invoice validation, signing, reference data and QR/PDF processing.
+  description: '## Scope
+
+
+    TS-Flow operates as an NRS **System Integrator (SI)** for invoice validation and signing. TS-Flow creates invoice
+    records inside the ERP, prepares an NRS invoice payload, calls NRS validation, then calls NRS signing with the
+    same mapped body. After NRS signing succeeds, TS-Flow generates and stores the QR image and downloadable PDF.
+
+
+    **Create is an ERP operation, not a separate NRS SI endpoint.** The documented NRS SI operations are Validate
+    and Sign. NRS invoice download is documented under the APP interface and is shown separately as an out-of-scope
+    reference.
+
+
+    ## Verified invoice specimen
+
+
+    The payload examples are sourced from ERP invoice `INV202600078-A66F5328-20261210` (issued 10 December 2026).
+    The public examples preserve the source JSON structure but redact direct contact and Tax ID fields. The exact
+    original ERP JSON is supplied separately in the restricted NRS review folder.
+
+
+    The QR image shown in the accompanying ReDoc page is the encrypted QR payload stored by TS-Flow for this same
+    IRN. The associated database record is marked Signed and records an NRS signing response of HTTP 201.
+
+
+    ## Source and version basis
+
+
+    NRS Developer Documentation v1.1, the NRS April 2026 API changelog, and the current TS-Flow `nrs-submit` / `nrs-sync`
+    implementation. Resource examples are short excerpts from the official NRS documentation, not hard-coded full
+    catalogues.
+
+
+    ## Environments
+
+
+    - Sandbox: `https://sandbox.einvoice.nrs.gov.ng`
+
+    - Production: `https://einvoice.nrs.gov.ng`
+
+
+    Sandbox and production credentials are separate.'
+servers:
+- url: https://sandbox.einvoice.nrs.gov.ng
+  description: NRS Sandbox (testing)
+- url: https://einvoice.nrs.gov.ng
+  description: NRS Production (live transactions)
+tags:
+- name: Invoice validation and signing
+  description: NRS System Integrator endpoints used by TS-Flow.
+- name: Reference data
+  description: NRS master-data resources used to populate standardized invoice fields.
+- name: APP reference - outside the TS-Flow SI workflow
+  description: NRS APP capability documented for boundary clarification only; not implemented in the TS-Flow SI
+    workflow.
+paths:
+  /api/v1/invoice/validate:
+    post:
+      tags:
+      - Invoice validation and signing
+      summary: Validate an invoice
+      description: Validates the invoice JSON against the NRS schema and business rules. TS-Flow calls this operation
+        before signing. The same mapped invoice body is then sent to the signing operation.
+      security: &id001
+      - NRSApiKey: []
+        NRSApiSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NrsInvoiceRequest'
+            examples:
+              mappedFromErpInvoice:
+                summary: Mapped from ERP invoice INV202600078
+                externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
+      responses:
+        '200':
+          description: Validation passed. The response example follows the NRS published response shape.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidateResponse'
+              example:
+                status: true
+                message: success
+        '400':
+          description: Request or invoice validation failure. The exact response body depends on the validation
+            error returned by NRS.
+        '401':
+          description: Missing or invalid NRS API credentials.
+        5XX:
+          description: Upstream or service error. Do not continue to signing if validation is unsuccessful.
+  /api/v1/invoice/sign:
+    post:
+      tags:
+      - Invoice validation and signing
+      summary: Sign a validated invoice
+      description: Submits the same invoice JSON object that passed validation for NRS cryptographic signing. TS-Flow
+        generates the taxpayer QR image and downloadable PDF locally after NRS confirms signing.
+      security: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NrsInvoiceRequest'
+            examples:
+              sameValidatedPayload:
+                summary: Same payload used by Validate
+                externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
+      responses:
+        '201':
+          description: Observed successful Sandbox response for invoice INV202600078.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignResponse'
+              example:
+                code: 201
+                data:
+                  ok: true
+        '400':
+          description: Signing request rejected. Review the NRS response before any retry.
+        '401':
+          description: Missing or invalid NRS API credentials.
+        5XX:
+          description: Signing outcome may be indeterminate. Reconcile the IRN with NRS before retrying; do not
+            blindly resubmit.
+  /api/v1/invoice/resources/currencies:
+    get:
+      tags:
+      - Reference data
+      summary: Get currencies
+      security: *id001
+      responses:
+        '200':
+          description: NRS currency resource list. Example is an excerpt for NGN.
+          content:
+            application/json:
+              example:
+              - symbol: $
+                name: US Dollar
+                symbol_native: $
+                decimal_digits: 2
+                rounding: 0
+                code: USD
+                name_plural: US dollars
+              - symbol: CA$
+                name: Canadian Dollar
+                symbol_native: $
+                decimal_digits: 2
+                rounding: 0
+                code: CAD
+                name_plural: Canadian dollars
+              - symbol: €
+                name: Euro
+                symbol_native: €
+                decimal_digits: 2
+                rounding: 0
+                code: EUR
+                name_plural: euros
+              - symbol: AED
+                name: United Arab Emirates Dirham
+                symbol_native: د.إ.‏
+                decimal_digits: 2
+                rounding: 0
+                code: AED
+                name_plural: UAE dirhams
+              - symbol: Af
+                name: Afghan Afghani
+                symbol_native: ؋
+                decimal_digits: 0
+                rounding: 0
+                code: AFN
+                name_plural: Afghan Afghanis
+              - symbol: ALL
+                name: Albanian Lek
+                symbol_native: Lek
+                decimal_digits: 0
+                rounding: 0
+                code: ALL
+                name_plural: Albanian lekë
+              - symbol: AMD
+                name: Armenian Dram
+                symbol_native: դր.
+                decimal_digits: 0
+                rounding: 0
+                code: AMD
+                name_plural: Armenian drams
+              - symbol: AR$
+                name: Argentine Peso
+                symbol_native: $
+                decimal_digits: 2
+                rounding: 0
+                code: ARS
+                name_plural: Argentine pesos
+              - symbol: AU$
+                name: Australian Dollar
+                symbol_native: $
+                decimal_digits: 2
+                rounding: 0
+                code: AUD
+                name_plural: Australian dollars
+              - symbol: man.
+                name: Azerbaijani Manat
+                symbol_native: ман.
+                decimal_digits: 2
+                rounding: 0
+                code: AZN
+                name_plural: Azerbaijani manats
+              - symbol: KM
+                name: Bosnia-Herzegovina Convertible Mark
+                symbol_native: KM
+                decimal_digits: 2
+                rounding: 0
+                code: BAM
+                name_plural: Bosnia-Herzegovina convertible marks
+              - symbol: Tk
+                name: Bangladeshi Taka
+                symbol_native: ৳
+                decimal_digits: 2
+                rounding: 0
+                code: BDT
+                name_plural: Bangladeshi takas
+              - symbol: BGN
+                name: Bulgarian Lev
+                symbol_native: лв.
+                decimal_digits: 2
+                rounding: 0
+                code: BGN
+                name_plural: Bulgarian leva
+              - symbol: BD
+                name: Bahraini Dinar
+                symbol_native: د.ب.‏
+                decimal_digits: 3
+                rounding: 0
+                code: BHD
+                name_plural: Bahraini dinars
+              - symbol: FBu
+                name: Burundian Franc
+                symbol_native: FBu
+                decimal_digits: 0
+                rounding: 0
+                code: BIF
+                name_plural: Burundian francs
+              - symbol: BN$
+                name: Brunei Dollar
+                symbol_native: $
+                decimal_digits: 2
+                rounding: 0
+                code: BND
+                name_plural: Brunei dollars
+              - symbol: Bs
+                name: Bolivian Boliviano
+                symbol_native: Bs
+                decimal_digits: 2
+                rounding: 0
+                code: BOB
+                name_plural: Bolivian bolivianos
+              - symbol: R$
+                name: Brazilian Real
+                symbol_native: R$
+                decimal_digits: 2
+                rounding: 0
+                code: BRL
+                name_plural: Brazilian reals
+  /api/v1/invoice/resources/invoice-types:
+    get:
+      tags:
+      - Reference data
+      summary: Get invoice types
+      security: *id001
+      responses:
+        '200':
+          description: Invoice type codes and labels.
+          content:
+            application/json:
+              example:
+              - code: '380'
+                value: Credit Note
+              - code: '381'
+                value: Commercial Invoice
+              - code: '384'
+                value: Debit Note
+              - code: '385'
+                value: Self Billed Invoice
+              - code: '386'
+                value: Factored Invoice
+              - code: '388'
+                value: Statement of Account
+              - code: '389'
+                value: Purchase Order
+              - code: '390'
+                value: Proforma Invoice
+              - code: '392'
+                value: Consignment Invoice
+              - code: '393'
+                value: Self-billed Credit Note
+              - code: '394'
+                value: Self-billed Invoice
+              - code: '395'
+                value: Credit Note Request
+              - code: '396'
+                value: Invoice Request
+              - code: '397'
+                value: Final Settlement
+              - code: '399'
+                value: Bill of Lading
+              - code: '400'
+                value: Waybill
+              - code: '402'
+                value: Shipping Instructions
+              - code: '404'
+                value: Certificate of Origin
+              - code: '406'
+                value: Customs Declaration
+              - code: '408'
+                value: Packing List
+  /api/v1/invoice/resources/payment_means:
+    get:
+      tags:
+      - Reference data
+      summary: Get payment means (NRS published path)
+      description: This underscore form is the path currently shown in the NRS public documentation. The current
+        TS-Flow nrs-sync source uses the hyphenated path shown in the following compatibility operation. Confirm
+        the accepted path with NRS before changing the ERP integration.
+      security: *id001
+      responses:
+        '200':
+          description: NRS payment means list.
+          content:
+            application/json:
+              example: &id002
+              - code: '10'
+                value: Cash
+              - code: '20'
+                value: Cheque
+              - code: '30'
+                value: Credit Transfer
+              - code: '31'
+                value: Debit Transfer
+              - code: '42'
+                value: ACH Credit
+              - code: '43'
+                value: ACH Debit
+              - code: '48'
+                value: Bank Card
+              - code: '49'
+                value: Direct Debit
+              - code: '50'
+                value: Credit Card
+              - code: '58'
+                value: Banker's Draft
+              - code: '97'
+                value: Other
+              - code: ZZZ
+                value: Mutually Defined
+  /api/v1/invoice/resources/payment-means:
+    get:
+      tags:
+      - Reference data
+      summary: Get payment means (current TS-Flow path)
+      description: This is the exact path currently called by the deployed TS-Flow reference synchronizer. NRS public
+        documentation displays the underscore variant.
+      security: *id001
+      responses:
+        '200':
+          description: Observed resource format excerpt.
+          content:
+            application/json:
+              example: *id002
+  /api/v1/invoice/resources/tax-categories:
+    get:
+      tags:
+      - Reference data
+      summary: Get tax categories
+      security: *id001
+      responses:
+        '200':
+          description: NRS tax category codes and descriptions.
+          content:
+            application/json:
+              example:
+              - code: STANDARD_GST
+                value: Standard Goods and Services Tax
+              - code: REDUCED_GST
+                value: Reduced Goods and Services Tax
+              - code: ZERO_GST
+                value: Zero Goods and Services Tax
+              - code: STANDARD_VAT
+                value: Standard Value-Added Tax
+              - code: REDUCED_VAT
+                value: Reduced Value-Added Tax
+              - code: ZERO_VAT
+                value: Zero Value-Added Tax
+              - code: STATE_SALES_TAX
+                value: State Sales Tax
+              - code: LOCAL_SALES_TAX
+                value: Local Sales Tax
+              - code: ALCOHOL_EXCISE_TAX
+                value: Alcohol Excise Tax
+              - code: TOBACCO_EXCISE_TAX
+                value: Tobacco Excise Tax
+              - code: FUEL_EXCISE_TAX
+                value: Fuel Excise Tax
+              - code: SOCIAL_SECURITY_TAX
+                value: Social Security Tax
+              - code: MEDICARE_TAX
+                value: Medicare Tax
+              - code: REAL_ESTATE_TAX
+                value: Real Estate Tax
+              - code: PERSONAL_PROPERTY_TAX
+                value: Personal Property Tax
+              - code: CARBON_TAX
+                value: Carbon Tax
+              - code: PLASTIC_TAX
+                value: Plastic Tax
+              - code: IMPORT_DUTY
+                value: Import Duty
+              - code: EXPORT_DUTY
+                value: Export Duty
+              - code: LUXURY_TAX
+                value: Luxury Tax
+              - code: SERVICE_TAX
+                value: Service Tax
+              - code: TOURISM_TAX
+                value: Tourism Tax
+              - code: WITHHOLDING_TAX
+                value: Withholding Tax
+              - code: STAMP_DUTY
+                value: Stamp Duty
+              - code: EXEMPTED
+                value: Tax Exemption
+  /api/v1/invoice/resources/hs-codes:
+    get:
+      tags:
+      - Reference data
+      summary: Get Harmonized System product codes
+      security: *id001
+      responses:
+        '200':
+          description: NRS product classification resource. The response below is a short excerpt.
+          content:
+            application/json:
+              example:
+                code: 200
+                data:
+                - hscode: '0101.21'
+                  description: Horses; live, pure-bred breeding animals
+                - hscode: '0101.29'
+                  description: Horses; live, other than pure-bred breeding animals
+                - hscode: '0101.30'
+                  description: Asses; live
+                - hscode: '0101.90'
+                  description: Mules and hinnies; live
+                - hscode: '0102.21'
+                  description: Cattle; live, pure-bred breeding animals
+                - hscode: '0102.29'
+                  description: Cattle; live, other than pure-bred breeding animals
+                - hscode: '0102.31'
+                  description: Buffalo; live, pure-bred breeding animals
+                - hscode: '0102.39'
+                  description: Buffalo; live, other than pure-bred breeding animals
+                - hscode: '0102.90'
+                  description: Bovine animals; live, other than cattle and buffalo
+  /api/v1/invoice/resources/services-codes:
+    get:
+      tags:
+      - Reference data
+      summary: Get service classification codes
+      security: *id001
+      responses:
+        '200':
+          description: NRS service classification resource. The response below is a short excerpt.
+          content:
+            application/json:
+              example:
+                code: 200
+                data:
+                - description: Growing of cereals (except rice), leguminous crops and oil seeds
+                  code: '0111'
+                - description: Growing of rice
+                  code: '0112'
+                - description: Growing of vegetables and melons, roots and tubers
+                  code: '0113'
+                - description: Growing of sugar cane
+                  code: '0114'
+                - description: Growing of tobacco
+                  code: '0115'
+                - description: Growing of fibre crops
+                  code: '0116'
+                - description: Growing of other non-perennial crops
+                  code: 0119
+                - description: Growing of grapes
+                  code: '0121'
+                - description: Growing of tropical and subtropical fruits
+                  code: '0122'
+                - description: Growing of citrus fruits
+                  code: '0123'
+                - description: Growing of pome fruits and stone fruits
+                  code: '0124'
+  /api/v1/invoice/resources/invoice-quantity-codes:
+    get:
+      tags:
+      - Reference data
+      summary: Get invoice quantity codes
+      description: Official NRS resource introduced in the April 2026 changelog to standardize price_unit values
+        (for example EA, KGM and LTR). This endpoint is documented for completeness; it is not included in the current
+        TS-Flow nrs-sync endpoint list.
+      security: *id001
+      responses:
+        '200':
+          description: Official NRS quantity-code resource. Example excerpt.
+          content:
+            application/json:
+              example:
+              - code: '10'
+                name: group
+                description: 'A unit of count defining the number of groups (group: set of items classified together).'
+              - code: '11'
+                name: outfit
+                description: 'A unit of count defining the number of outfits (outfit: a complete set of equipment
+                  / materials / objects used for a specific purpose).'
+              - code: '13'
+                name: ration
+                description: 'A unit of count defining the number of rations (ration: a single portion of provisions).'
+              - code: '14'
+                name: shot
+                description: A unit of liquid measure, especially related to spirits.
+              - code: '15'
+                name: stick, military
+                description: 'A unit of count defining the number of military sticks (military stick: bombs or paratroops
+                  released in rapid succession from an aircraft).'
+              - code: '20'
+                name: twenty foot container
+                description: A unit of count defining the number of shipping containers that measure 20 foot in
+                  length.
+              - code: '21'
+                name: forty foot container
+                description: A unit of count defining the number of shipping containers that measure 40 foot in
+                  length.
+              - code: '22'
+                name: decilitre per gram
+                description: decilitre per gram
+              - code: '23'
+                name: gram per cubic centimetre
+                description: gram per cubic centimetre
+  /api/v1/invoice/download/{IRN}:
+    get:
+      tags:
+      - APP reference - outside the TS-Flow SI workflow
+      summary: Download an invoice (NRS APP operation)
+      description: NRS documents this operation under Access Point Provider (APP) APIs, not the System Integrator
+        validate-and-sign flow implemented by TS-Flow. Included to clarify the NRS download terminology; TS-Flow
+        creates its own PDF locally after SI signing.
+      security: *id001
+      parameters:
+      - name: IRN
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 80
+        description: Invoice Reference Number.
+      responses:
+        '200':
+          description: NRS APP download response containing encrypted invoice fields such as iv_hex, pub and data.
+          content:
+            application/json:
+              example:
+                code: 200
+                data:
+                  iv_hex: <NRS response IV>
+                  pub: <NRS public value>
+                  data: <encrypted invoice payload>
+components:
+  securitySchemes:
+    NRSApiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: NRS-issued API key. Keep server-side.
+    NRSApiSecret:
+      type: apiKey
+      in: header
+      name: x-api-secret
+      description: NRS-issued API secret. Keep server-side.
+  schemas:
+    NrsInvoiceRequest:
+      type: object
+      additionalProperties: true
+      description: NRS System Integrator invoice request. Field names reflect the JSON form used by TS-Flow. Mandatory
+        fields are taken from the current NRS Sign/Invoice Schema documentation.
+      required:
+      - business_id
+      - irn
+      - issue_date
+      - invoice_type_code
+      - invoice_kind
+      - document_currency_code
+      - tax_currency_code
+      - accounting_supplier_party
+      - tax_total
+      - legal_monetary_total
+      - invoice_line
+      properties:
+        business_id:
+          type: string
+          format: uuid
+          description: NRS-assigned business identifier. Mandatory.
+        irn:
+          type: string
+          maxLength: 80
+          description: Invoice Reference Number. Generated from invoice number, 8-character NRS Service ID and invoice
+            date (YYYYMMDD). Mandatory.
+        issue_date:
+          type: string
+          format: date
+        due_date:
+          type: string
+          format: date
+        issue_time:
+          type:
+          - string
+          - 'null'
+          description: Time in HH:MM:SS when supplied.
+        invoice_type_code:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: '381'
+        invoice_kind:
+          type: string
+          enum:
+          - B2C
+          - B2B
+          - B2G
+          - G2B
+        payment_status:
+          type: string
+          enum:
+          - PENDING
+          - PAID
+          - REJECTED
+          - PARTIAL
+          description: Optional in the published invoice schema. PARTIAL is also described in the NRS April 2026
+            changelog for payment updates.
+        tax_point_date:
+          type: string
+          format: date
+        document_currency_code:
+          type: string
+          minLength: 3
+          maxLength: 3
+        tax_currency_code:
+          type: string
+          minLength: 3
+          maxLength: 3
+        accounting_cost:
+          type: string
+        buyer_reference:
+          type: string
+        actual_delivery_date:
+          type: string
+          format: date
+        accounting_supplier_party:
+          $ref: '#/components/schemas/AccountingParty'
+        accounting_customer_party:
+          $ref: '#/components/schemas/AccountingParty'
+        payment_means:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentMeans'
+        tax_total:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/TaxTotal'
+        legal_monetary_total:
+          $ref: '#/components/schemas/LegalMonetaryTotal'
+        invoice_line:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/InvoiceLine'
+        customization_id:
+          type:
+          - string
+          - 'null'
+          description: Present in the ERP export; null in this invoice.
+        payment_events:
+          type: array
+          description: ERP payment ledger extension; not part of the current validate/sign request generated by
+            the SI mapper.
+        payment_summary:
+          type: object
+          description: ERP payment ledger summary; not part of the current validate/sign request generated by the
+            SI mapper.
+    AccountingParty:
+      type: object
+      required:
+      - party_name
+      properties:
+        party_name:
+          type: string
+        tin:
+          type: string
+        email:
+          type: string
+          format: email
+        telephone:
+          type: string
+        business_description:
+          type:
+          - string
+          - 'null'
+        postal_address:
+          $ref: '#/components/schemas/PostalAddress'
+    PostalAddress:
+      type: object
+      properties:
+        street_name:
+          type: string
+        city_name:
+          type: string
+        postal_zone:
+          type: string
+        lga:
+          type:
+          - string
+          - 'null'
+        state:
+          type: string
+        country:
+          type: string
+          minLength: 2
+          maxLength: 2
+    PaymentMeans:
+      type: object
+      required:
+      - payment_means_code
+      properties:
+        payment_means_code:
+          type: string
+        payment_due_date:
+          type: string
+          format: date
+    TaxTotal:
+      type: object
+      required:
+      - tax_amount
+      - tax_subtotal
+      properties:
+        tax_amount:
+          type: number
+        tax_subtotal:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaxSubtotal'
+    TaxSubtotal:
+      type: object
+      required:
+      - taxable_amount
+      - tax_amount
+      - tax_category
+      properties:
+        taxable_amount:
+          type: number
+        tax_amount:
+          type: number
+        tax_category:
+          type: object
+          required:
+          - id
+          - percent
+          properties:
+            id:
+              type: string
+            percent:
+              type: number
+    LegalMonetaryTotal:
+      type: object
+      required:
+      - line_extension_amount
+      - tax_exclusive_amount
+      - tax_inclusive_amount
+      - payable_amount
+      properties:
+        line_extension_amount:
+          type: number
+        tax_exclusive_amount:
+          type: number
+        tax_inclusive_amount:
+          type: number
+        payable_amount:
+          type: number
+    InvoiceLine:
+      type: object
+      required:
+      - hsn_code
+      - product_category
+      - invoiced_quantity
+      - line_extension_amount
+      - item
+      - price
+      properties:
+        position:
+          type: integer
+        hsn_code:
+          type: string
+        product_category:
+          type: string
+        discount_rate:
+          type: number
+        discount_amount:
+          type: number
+        fee_rate:
+          type: number
+        fee_amount:
+          type: number
+        invoiced_quantity:
+          type: number
+        line_extension_amount:
+          type: number
+        item:
+          type: object
+          required:
+          - name
+          - description
+          properties:
+            name:
+              type: string
+            description:
+              type: string
+            sellers_item_identification:
+              type: string
+        price:
+          type: object
+          required:
+          - price_amount
+          - base_quantity
+          - price_unit
+          properties:
+            price_amount:
+              type: number
+            base_quantity:
+              type: number
+            price_unit:
+              type: string
+    ValidateResponse:
+      type: object
+      properties:
+        status:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: success
+    SignResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          example: 201
+        data:
+          type: object
+          properties:
+            ok:
+              type: boolean
+              example: true
+    ResourceItem:
+      type: object
+      properties:
+        code:
+          type: string
+        value:
+          type: string
+        description:
+          type: string

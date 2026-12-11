@@ -1,0 +1,49 @@
+{
+  "code": 200,
+  "data": [
+    {
+      "description": "Growing of cereals (except rice), leguminous crops and oil seeds",
+      "code": "0111"
+    },
+    {
+      "description": "Growing of rice",
+      "code": "0112"
+    },
+    {
+      "description": "Growing of vegetables and melons, roots and tubers",
+      "code": "0113"
+    },
+    {
+      "description": "Growing of sugar cane",
+      "code": "0114"
+    },
+    {
+      "description": "Growing of tobacco",
+      "code": "0115"
+    },
+    {
+      "description": "Growing of fibre crops",
+      "code": "0116"
+    },
+    {
+      "description": "Growing of other non-perennial crops",
+      "code": "0119"
+    },
+    {
+      "description": "Growing of grapes",
+      "code": "0121"
+    },
+    {
+      "description": "Growing of tropical and subtropical fruits",
+      "code": "0122"
+    },
+    {
+      "description": "Growing of citrus fruits",
+      "code": "0123"
+    },
+    {
+      "description": "Growing of pome fruits and stone fruits",
+      "code": "0124"
+    }
+  ]
+}

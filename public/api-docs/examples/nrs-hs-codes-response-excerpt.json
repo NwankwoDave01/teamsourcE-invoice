@@ -1,0 +1,41 @@
+{
+  "code": 200,
+  "data": [
+    {
+      "hscode": "0101.21",
+      "description": "Horses; live, pure-bred breeding animals"
+    },
+    {
+      "hscode": "0101.29",
+      "description": "Horses; live, other than pure-bred breeding animals"
+    },
+    {
+      "hscode": "0101.30",
+      "description": "Asses; live"
+    },
+    {
+      "hscode": "0101.90",
+      "description": "Mules and hinnies; live"
+    },
+    {
+      "hscode": "0102.21",
+      "description": "Cattle; live, pure-bred breeding animals"
+    },
+    {
+      "hscode": "0102.29",
+      "description": "Cattle; live, other than pure-bred breeding animals"
+    },
+    {
+      "hscode": "0102.31",
+      "description": "Buffalo; live, pure-bred breeding animals"
+    },
+    {
+      "hscode": "0102.39",
+      "description": "Buffalo; live, other than pure-bred breeding animals"
+    },
+    {
+      "hscode": "0102.90",
+      "description": "Bovine animals; live, other than cattle and buffalo"
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "accounting_cost": "100000",
+  "accounting_customer_party": {
+    "business_description": null,
+    "email": "[REDACTED_EMAIL]",
+    "id": "[REDACTED_PARTY_ID]",
+    "party_name": "Gibadi",
+    "postal_address": {
+      "city_name": "Lagos",
+      "country": "NG",
+      "id": "[REDACTED_ADDRESS_ID]",
+      "lga": "ikeja",
+      "postal_zone": "100001",
+      "state": "Lagos",
+      "street_name": "[REDACTED_STREET_ADDRESS]"
+    },
+    "postal_address_id": "[REDACTED_ADDRESS_ID]",
+    "telephone": "[REDACTED_PHONE]",
+    "tin": "[REDACTED_TAX_ID]"
+  },
+  "accounting_supplier_party": {
+    "business_description": "Other",
+    "email": "[REDACTED_EMAIL]",
+    "id": "[REDACTED_PARTY_ID]",
+    "party_name": "Teamsource Institute",
+    "postal_address": {
+      "city_name": "Lagos",
+      "country": "NG",
+      "id": "[REDACTED_ADDRESS_ID]",
+      "lga": null,
+      "postal_zone": "100001",
+      "state": "Lagos",
+      "street_name": "[REDACTED_STREET_ADDRESS]"
+    },
+    "postal_address_id": "[REDACTED_ADDRESS_ID]",
+    "telephone": "[REDACTED_PHONE]",
+    "tin": "[REDACTED_TAX_ID]"
+  },
+  "actual_delivery_date": "2026-12-10",
+  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
+  "buyer_reference": "Gibadi",
+  "customization_id": null,
+  "document_currency_code": "NGN",
+  "due_date": "2027-01-09",
+  "invoice_kind": "B2B",
+  "invoice_line": [
+    {
+      "discount_amount": 0,
+      "discount_rate": 0,
+      "fee_amount": 0,
+      "fee_rate": 0,
+      "hsn_code": "5913.00",
+      "invoiced_quantity": 1,
+      "isic_code": "",
+      "item": {
+        "description": "Marketing",
+        "name": "Marketing",
+        "sellers_item_identification": "[REDACTED_ITEM_ID]"
+      },
+      "line_extension_amount": 100000,
+      "price": {
+        "base_quantity": 1,
+        "price_amount": 100000,
+        "price_unit": "EA"
+      },
+      "product_category": "Motion picture, video and television programme distribution activities",
+      "service_category": ""
+    }
+  ],
+  "invoice_type_code": "381",
+  "irn": "INV202600078-A66F5328-20261210",
+  "issue_date": "2026-12-10",
+  "issue_time": null,
+  "legal_monetary_total": {
+    "line_extension_amount": 100000,
+    "payable_amount": 107500,
+    "tax_exclusive_amount": 100000,
+    "tax_inclusive_amount": 107500
+  },
+  "payment_events": [
+    {
+      "amount": 107500,
+      "paid_at": "2026-12-10T11:48:53.496492Z",
+      "payment_status": "PAID"
+    }
+  ],
+  "payment_means": [
+    {
+      "payment_due_date": "2027-01-09T00:00:00Z",
+      "payment_means_code": "10"
+    }
+  ],
+  "payment_status": "PAID",
+  "payment_summary": {
+    "balance_due": 0,
+    "last_payment_at": "2026-12-10T11:48:53.496492Z",
+    "payment_count": 1,
+    "total_paid": 107500
+  },
+  "tax_currency_code": "NGN",
+  "tax_point_date": "2026-12-10",
+  "tax_total": [
+    {
+      "tax_amount": 7500,
+      "tax_subtotal": [
+        {
+          "TaxCategoryPercent": 7.5,
+          "tax_amount": 7500,
+          "tax_category": {
+            "id": "STANDARD_VAT",
+            "percent": 7.5
+          },
+          "taxable_amount": 100000
+        }
+      ]
+    }
+  ]
+}
