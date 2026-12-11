@@ -140,9 +140,11 @@ paths:
       security: *id001
       responses:
         '200':
-          description: NRS currency resource list. Example is an excerpt for NGN.
+          description: NRS currency resource list. The example is a non-exhaustive excerpt of representative currency entries.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/CurrencyList'
               example:
               - symbol: $
                 name: US Dollar
@@ -270,6 +272,8 @@ paths:
                 rounding: 0
                 code: BRL
                 name_plural: Brazilian reals
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/invoice-types:
     get:
       tags:
@@ -281,6 +285,8 @@ paths:
           description: Invoice type codes and labels.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/CodeValueResourceList'
               example:
               - code: '380'
                 value: Credit Note
@@ -322,6 +328,8 @@ paths:
                 value: Customs Declaration
               - code: '408'
                 value: Packing List
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/payment_means:
     get:
       tags:
@@ -336,6 +344,8 @@ paths:
           description: NRS payment means list.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/CodeValueResourceList'
               example: &id002
               - code: '10'
                 value: Cash
@@ -361,6 +371,8 @@ paths:
                 value: Other
               - code: ZZZ
                 value: Mutually Defined
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/payment-means:
     get:
       tags:
@@ -374,7 +386,11 @@ paths:
           description: Observed resource format excerpt.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/CodeValueResourceList'
               example: *id002
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/tax-categories:
     get:
       tags:
@@ -386,6 +402,8 @@ paths:
           description: NRS tax category codes and descriptions.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/CodeValueResourceList'
               example:
               - code: STANDARD_GST
                 value: Standard Goods and Services Tax
@@ -437,6 +455,8 @@ paths:
                 value: Stamp Duty
               - code: EXEMPTED
                 value: Tax Exemption
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/hs-codes:
     get:
       tags:
@@ -448,6 +468,8 @@ paths:
           description: NRS product classification resource. The response below is a short excerpt.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/HsCodeResourceResponse'
               example:
                 code: 200
                 data:
@@ -469,6 +491,8 @@ paths:
                   description: Buffalo; live, other than pure-bred breeding animals
                 - hscode: '0102.90'
                   description: Bovine animals; live, other than cattle and buffalo
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/services-codes:
     get:
       tags:
@@ -480,6 +504,8 @@ paths:
           description: NRS service classification resource. The response below is a short excerpt.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceCodeResourceResponse'
               example:
                 code: 200
                 data:
@@ -496,7 +522,7 @@ paths:
                 - description: Growing of fibre crops
                   code: '0116'
                 - description: Growing of other non-perennial crops
-                  code: 0119
+                  code: '0119'
                 - description: Growing of grapes
                   code: '0121'
                 - description: Growing of tropical and subtropical fruits
@@ -505,6 +531,8 @@ paths:
                   code: '0123'
                 - description: Growing of pome fruits and stone fruits
                   code: '0124'
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/invoice-quantity-codes:
     get:
       tags:
@@ -519,6 +547,8 @@ paths:
           description: Official NRS quantity-code resource. Example excerpt.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceQuantityCodeList'
               example:
               - code: '10'
                 name: group
@@ -551,6 +581,8 @@ paths:
               - code: '23'
                 name: gram per cubic centimetre
                 description: gram per cubic centimetre
+        '401':
+          description: Missing or invalid NRS API credentials.
   /api/v1/invoice/download/{IRN}:
     get:
       tags:
@@ -573,12 +605,18 @@ paths:
           description: NRS APP download response containing encrypted invoice fields such as iv_hex, pub and data.
           content:
             application/json:
+              schema:
+                $ref: '#/components/schemas/AppInvoiceDownloadResponse'
               example:
                 code: 200
                 data:
                   iv_hex: <NRS response IV>
                   pub: <NRS public value>
                   data: <encrypted invoice payload>
+        '401':
+          description: Missing or invalid NRS API credentials.
+        '404':
+          description: Invoice IRN was not found or is not available for APP download.
 components:
   securitySchemes:
     NRSApiKey:
@@ -594,7 +632,7 @@ components:
   schemas:
     NrsInvoiceRequest:
       type: object
-      additionalProperties: true
+      additionalProperties: false
       description: NRS System Integrator invoice request. Field names reflect the JSON form used by TS-Flow. Mandatory
         fields are taken from the current NRS Sign/Invoice Schema documentation.
       required:
@@ -874,12 +912,73 @@ components:
             ok:
               type: boolean
               example: true
-    ResourceItem:
+    CurrencyList:
+      type: array
+      items:
+        type: object
+        required:
+        - code
+        - name
+        properties:
+          symbol: { type: string }
+          name: { type: string }
+          symbol_native: { type: string }
+          decimal_digits: { type: integer }
+          rounding: { type: number }
+          code: { type: string }
+          name_plural: { type: string }
+    CodeValueResourceList:
+      type: array
+      items:
+        type: object
+        required: [code, value]
+        properties:
+          code: { type: string }
+          value: { type: string }
+    HsCodeResourceResponse:
       type: object
+      required: [code, data]
       properties:
-        code:
-          type: string
-        value:
-          type: string
-        description:
-          type: string
+        code: { type: integer }
+        data:
+          type: array
+          items:
+            type: object
+            required: [hscode, description]
+            properties:
+              hscode: { type: string }
+              description: { type: string }
+    ServiceCodeResourceResponse:
+      type: object
+      required: [code, data]
+      properties:
+        code: { type: integer }
+        data:
+          type: array
+          items:
+            type: object
+            required: [code, description]
+            properties:
+              code: { type: string }
+              description: { type: string }
+    InvoiceQuantityCodeList:
+      type: array
+      items:
+        type: object
+        required: [code, name, description]
+        properties:
+          code: { type: string }
+          name: { type: string }
+          description: { type: string }
+    AppInvoiceDownloadResponse:
+      type: object
+      required: [code, data]
+      properties:
+        code: { type: integer }
+        data:
+          type: object
+          required: [iv_hex, pub, data]
+          properties:
+            iv_hex: { type: string }
+            pub: { type: string }
+            data: { type: string }
