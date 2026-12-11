@@ -56,6 +56,15 @@ describe("required authenticator screen", () => {
     expect(await screen.findByRole("button", { name: "Set up authenticator" })).toBeInTheDocument();
   });
 
+  it("shows a single error alert when factor loading fails", async () => {
+    mocks.mfaListFactors.mockRejectedValue(new Error("factor service unavailable"));
+    open();
+
+    expect(await screen.findByText("factor service unavailable")).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Set up authenticator" })).not.toBeInTheDocument();
+  });
+
   it("challenges the primary factor and offers the verified backup after factors load", async () => {
     const factors = deferred<Array<{ id: string; friendly_name: string; status: string; created_at: string; updated_at: string }>>();
     mocks.mfaListFactors.mockReturnValue(factors.promise);

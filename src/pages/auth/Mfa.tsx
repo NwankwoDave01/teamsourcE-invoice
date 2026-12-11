@@ -130,7 +130,7 @@ export default function Mfa() {
         <h1 className="text-2xl font-semibold">Authenticator security</h1>
         <p className="text-sm text-muted-foreground">{mfaRequired ? "Verify your authenticator to continue to TS-Flow." : "Manage authenticator apps for this account."}</p>
       </div>
-      {error && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
+      {error && !factorLoadError && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
       {factorsLoading && <div role="status" className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading your authenticators…</div>}
       {!factorsLoading && factorLoadError && <div className="space-y-3 rounded-md border border-destructive/30 p-4 text-sm">
         <p role="alert">{factorLoadError}</p>
