@@ -361,7 +361,7 @@ export default function AcceptInvitation() {
                 <div className="rounded-md border border-primary/20 bg-primary/5 p-3 text-sm">Your password is set. Complete authenticator MFA before we activate your company membership.</div>
                 {mfaEnrolling && <>
                   <p className="text-sm">Scan this QR code with an authenticator app.</p>
-                  <img className="mx-auto h-48 w-48 rounded bg-white p-2" alt="Authenticator enrollment QR code" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(mfaQrCode)}`} />
+                  <img className="mx-auto h-48 w-48 rounded bg-white p-2" alt="Authenticator enrollment QR code" src={mfaQrCode} />
                   <div className="space-y-1"><Label htmlFor="invite-totp-secret">Manual setup key</Label><Input id="invite-totp-secret" readOnly value={mfaSecret} onFocus={(event) => event.currentTarget.select()} /></div>
                 </>}
                 <form onSubmit={completeMfaAndAccept} className="space-y-3">

@@ -6,6 +6,7 @@ import Mfa from "@/pages/auth/Mfa";
 const mocks = vi.hoisted(() => ({
   mfaListFactors: vi.fn(), mfaEnroll: vi.fn(), mfaChallenge: vi.fn(), mfaVerify: vi.fn(), mfaUnenroll: vi.fn(), refreshSession: vi.fn(),
   mfaRequired: true,
+  qrCode: "data:image/svg+xml;utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E",
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({
   user: { id: "user-a", email: "user@example.com" }, loading: false,
@@ -20,7 +21,7 @@ vi.mock("@/lib/authSession", () => ({
 beforeEach(() => {
   mocks.mfaRequired = true;
   mocks.mfaListFactors.mockReset().mockResolvedValue([]);
-  mocks.mfaEnroll.mockReset().mockResolvedValue({ factor: { id: "factor-a" }, qrCode: "<svg></svg>", secret: "setup-key", challengeId: "challenge-a" });
+  mocks.mfaEnroll.mockReset().mockResolvedValue({ factor: { id: "factor-a" }, qrCode: mocks.qrCode, secret: "setup-key", challengeId: "challenge-a" });
   mocks.mfaChallenge.mockReset().mockResolvedValue("challenge-a");
   mocks.mfaVerify.mockReset().mockResolvedValue({});
   mocks.mfaUnenroll.mockReset().mockResolvedValue({});
@@ -39,7 +40,7 @@ describe("required authenticator screen", () => {
   it("lets a required user with no factor start TOTP enrollment", async () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Set up authenticator" }));
-    expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toHaveAttribute("src", mocks.qrCode);
     expect(screen.getByLabelText("Manual setup key")).toHaveValue("setup-key");
     expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS-Flow authenticator");
   });
@@ -54,12 +55,23 @@ describe("required authenticator screen", () => {
     expect(mocks.refreshSession).toHaveBeenCalledWith(true);
   });
 
+  it("treats an abandoned unverified factor as pending enrollment, not as a backup", async () => {
+    mocks.mfaRequired = false;
+    mocks.mfaListFactors.mockResolvedValue([
+      { id: "pending-factor", friendly_name: "Abandoned setup", status: "unverified", created_at: "", updated_at: "" },
+    ]);
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Set up authenticator" }));
+    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS-Flow authenticator");
+    expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toHaveAttribute("src", mocks.qrCode);
+  });
+
   it("enrolls and verifies a second TOTP factor as a backup authenticator", async () => {
     mocks.mfaRequired = false;
     mocks.mfaListFactors.mockResolvedValue([
       { id: "factor-a", friendly_name: "Primary device", status: "verified", created_at: "", updated_at: "" },
     ]);
-    mocks.mfaEnroll.mockResolvedValue({ factor: { id: "factor-b" }, qrCode: "<svg></svg>", secret: "backup-key", challengeId: "challenge-b" });
+    mocks.mfaEnroll.mockResolvedValue({ factor: { id: "factor-b" }, qrCode: mocks.qrCode, secret: "backup-key", challengeId: "challenge-b" });
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Add backup authenticator" }));
     expect(mocks.mfaEnroll).toHaveBeenCalledWith("Backup authenticator");

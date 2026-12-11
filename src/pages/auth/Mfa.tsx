@@ -55,7 +55,7 @@ export default function Mfa() {
   async function startEnrollment() {
     setBusy(true); setError("");
     try {
-      const enrollment = await mfaEnroll(factors.length ? "Backup authenticator" : "TS-Flow authenticator");
+      const enrollment = await mfaEnroll(factors.some((factor) => factor.status === "verified") ? "Backup authenticator" : "TS-Flow authenticator");
       setFactorId(enrollment.factor.id); setChallengeId(enrollment.challengeId); setQrCode(enrollment.qrCode); setSecret(enrollment.secret); setEnrolling(true);
     } catch (err) { setError(err instanceof Error ? err.message : "Authenticator enrollment failed."); }
     finally { setBusy(false); }
@@ -116,7 +116,7 @@ export default function Mfa() {
       </div>}
       {enrolling ? <section className="space-y-4">
         <p className="text-sm">Scan this QR code with an authenticator app, then enter its current six-digit code.</p>
-        {qrCode && <img className="mx-auto h-48 w-48 rounded bg-white p-2" alt="Authenticator enrollment QR code" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrCode)}`} />}
+        {qrCode && <img className="mx-auto h-48 w-48 rounded bg-white p-2" alt="Authenticator enrollment QR code" src={qrCode} />}
         <div className="space-y-1"><Label htmlFor="totp-secret">Manual setup key</Label><Input id="totp-secret" readOnly value={secret} onFocus={(event) => event.currentTarget.select()} /></div>
         <form onSubmit={verify} className="space-y-3"><Label htmlFor="totp-code">Six-digit code</Label><Input id="totp-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required /><Button className="w-full" disabled={busy || code.length !== 6}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Verify and enable</Button></form>
         <p className="text-xs text-muted-foreground">Save the setup key in a secure password manager. Add a second authenticator device as your backup.</p>
