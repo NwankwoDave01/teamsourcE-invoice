@@ -122,7 +122,7 @@ beforeEach(() => {
   mocks.auth.signUp.mockReset().mockResolvedValue({ data: { user: null, session: null }, error: null });
   mocks.auth.resend.mockReset().mockResolvedValue({ data: {}, error: null });
   mocks.auth.mfa.listFactors.mockReset().mockResolvedValue({ data: { all: [], totp: [], phone: [] }, error: null });
-  mocks.auth.mfa.enroll.mockReset().mockResolvedValue({ data: { id: "factor-1", friendly_name: "Authenticator", totp: { qr_code: "<svg></svg>", secret: "setup-secret", uri: "otpauth://totp/example" } }, error: null });
+  mocks.auth.mfa.enroll.mockReset().mockResolvedValue({ data: { id: "factor-1", friendly_name: "Authenticator", totp: { qr_code: "data:image/svg+xml;utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E", secret: "setup-secret", uri: "otpauth://totp/example" } }, error: null });
   mocks.auth.mfa.challenge.mockReset().mockResolvedValue({ data: { id: "challenge-1" }, error: null });
   mocks.auth.mfa.verify.mockReset().mockResolvedValue({ data: {}, error: null });
   mocks.auth.mfa.unenroll.mockReset().mockResolvedValue({ data: {}, error: null });
@@ -439,7 +439,7 @@ describe("Vercel-managed Supabase sessions", () => {
     const { response, result } = makeResponse();
     await authHandler(makeRequest("POST", "/api/auth/mfa-enroll", { friendlyName: "Work phone" }), response);
     expect(result.statusCode).toBe(200);
-    expect(result.body).toMatchObject({ factor: { id: "factor-1" }, qr_code: "<svg></svg>", secret: "setup-secret", challengeId: "challenge-1" });
+    expect(result.body).toMatchObject({ factor: { id: "factor-1" }, qr_code: "data:image/svg+xml;utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E", secret: "setup-secret", challengeId: "challenge-1" });
     expect(mocks.auth.mfa.enroll).toHaveBeenCalledWith({ factorType: "totp", friendlyName: "Work phone" });
     expect(mocks.auth.mfa.challenge).toHaveBeenCalledWith({ factorId: "factor-1" });
   });
