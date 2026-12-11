@@ -13,6 +13,7 @@ export interface MfaAccessState {
   has_verified_totp: boolean;
   aal: "aal1" | "aal2";
   aal2: boolean;
+  session_active: boolean;
 }
 
 export interface AuthenticatedState { user: SessionUser | null; mfa: MfaAccessState | null }

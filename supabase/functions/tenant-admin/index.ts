@@ -46,13 +46,15 @@ Deno.serve(async (req: Request) => {
     const targetUserId = typeof body.user_id === "string" ? body.user_id : "";
     const isAcceptance = action === "accept_invitation";
 
-    // The invitation status preflight reveals no access grant and must work before
-    // an invited user enrolls. All mutations and tenant data require AAL2 when due.
-    if (action !== "invitation_status") {
-      const mfa = await checkMfaAal2(userClient);
-      if (mfa.unavailable) return mfaResponse(true);
-      if (!mfa.allowed) return mfaResponse(false);
+    // Invitation status must remain available at AAL1 so invited users can
+    // inspect their invitation before enrolling. It must still belong to a live
+    // Auth session; only the AAL2 requirement is skipped for this read-only action.
+    const mfa = await checkMfaAal2(userClient);
+    if (mfa.unavailable) return mfaResponse(true);
+    if (!mfa.sessionActive) {
+      return json({ ok: false, error: "Your session has ended. Sign in again.", code: "session_revoked" }, 401);
     }
+    if (action !== "invitation_status" && !mfa.allowed) return mfaResponse(false);
 
     async function requireCompanyAdmin(id: string) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("A valid company is required");

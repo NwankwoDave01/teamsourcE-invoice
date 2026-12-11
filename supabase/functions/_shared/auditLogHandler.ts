@@ -54,6 +54,7 @@ export function createAuditLogHandler(dependencies: AuditLogDependencies) {
       actorId = await dependencies.authenticate(token);
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      if (code === "session_revoked") return json({ ok: false, error: "Your session has ended. Sign in again.", code }, 401);
       if (code === "mfa_required") return json({ ok: false, error: "Authenticator verification is required", code }, 403);
       if (code === "mfa_state_unavailable") return json({ ok: false, error: "MFA authorization could not be confirmed", code }, 503);
       console.error("[AUDIT-LOG] Authentication service failed");

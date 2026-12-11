@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
     deleted: [] as string[],
     events: [] as string[],
     failDeleteId: "",
+    failApprovalClaim: false,
+    failAssignment: false,
   },
   admin: null as unknown,
 }));
@@ -67,6 +69,7 @@ function makeQuery(table: string) {
       return { data: db.superAdmins.map((user_id) => ({ user_id })), error: null };
     }
     if (table === "mfa_rollout_assignments") {
+      if (operation === "upsert" && db.failAssignment) return { data: null, error: { code: "assignment_failed" } };
       if (operation === "upsert") { db.assignment = values; db.events.push("assignment"); }
       return { data: db.assignment, error: null };
     }
@@ -84,7 +87,9 @@ function makeQuery(table: string) {
       const row = db.request;
       if (!row || (filters.id && filters.id !== row.id)) return { data: null, error: null };
       if (filters.status && filters.status !== row.status) return { data: null, error: null };
+      if (values.status === "approved" && db.failApprovalClaim) return { data: null, error: null };
       if (filters.lte && new Date(String(row.expires_at)).getTime() > new Date(String(filters.lte)).getTime()) return { data: null, error: null };
+      if (filters.expires_at && new Date(String(row.expires_at)).getTime() <= new Date(String(filters.expires_at)).getTime()) return { data: null, error: null };
       Object.assign(row, values);
       db.events.push(`status:${String(values.status ?? row.status)}`);
       return terminal === "maybeSingle" ? { data: { id: row.id }, error: null } : { data: null, error: null };
@@ -172,11 +177,13 @@ beforeEach(() => {
   mocks.db.deleted = [];
   mocks.db.events = [];
   mocks.db.failDeleteId = "";
+  mocks.db.failApprovalClaim = false;
+  mocks.db.failAssignment = false;
   mocks.currentUser = "admin-a";
   mocks.getAuthenticatedSession.mockResolvedValue({ user: { id: mocks.currentUser }, accessToken: tokenFor(mocks.currentUser) });
   mocks.createAuthClient.mockReturnValue({});
   mocks.hasSameOrigin.mockReturnValue(true);
-  mocks.getMfaAccessState.mockResolvedValue({ enforcement_required: false, requires_mfa: true, has_verified_totp: true, aal: "aal2", aal2: true });
+  mocks.getMfaAccessState.mockResolvedValue({ enforcement_required: false, requires_mfa: true, has_verified_totp: true, aal: "aal2", aal2: true, session_active: true });
   mocks.methodNotAllowed.mockImplementation((_res: ApiResponse, allowed: string) => { throw new Error(`method not allowed: ${allowed}`); });
   mocks.respondJson.mockImplementation((res: ApiResponse, status: number, body: unknown) => { res.status(status).json(body); });
   mocks.admin = createAdmin();
@@ -213,6 +220,7 @@ describe("two-person MFA recovery", () => {
     expect(mocks.db.deleted).toEqual(["primary", "backup", "pending"]);
     expect(mocks.db.assignment).toMatchObject({ user_id: target, reason: "mfa_recovery" });
     expect(mocks.db.request).toMatchObject({ status: "completed", approved_by: "admin-b" });
+    expect(mocks.db.events.indexOf("status:approved")).toBeLessThan(mocks.db.events.indexOf("assignment"));
     expect(mocks.db.events.indexOf("assignment")).toBeLessThan(mocks.db.events.findIndex((event) => event.startsWith("delete:")));
 
     const replay = await call("approve", { requestId: "00000000-0000-0000-0000-000000000303" });
@@ -249,6 +257,33 @@ describe("two-person MFA recovery", () => {
     mocks.getAuthenticatedSession.mockResolvedValue({ user: { id: "admin-b" }, accessToken: tokenFor("admin-b") });
     const result = await call("approve", { requestId: "00000000-0000-0000-0000-000000000303" });
     expect(result.statusCode).toBe(404);
+    expect(mocks.db.deleted).toEqual([]);
+  });
+
+  it("does not impose re-enrollment when a concurrent approval fails to claim the pending request", async () => {
+    await call("request", { targetUserId: target, reason: "case 1008 verified by HR" });
+    mocks.db.failApprovalClaim = true;
+    mocks.currentUser = "admin-b";
+    mocks.getAuthenticatedSession.mockResolvedValue({ user: { id: "admin-b" }, accessToken: tokenFor("admin-b") });
+
+    const result = await call("approve", { requestId: "00000000-0000-0000-0000-000000000303" });
+
+    expect(result.statusCode).toBe(409);
+    expect(mocks.db.assignment).toBeNull();
+    expect(mocks.db.deleted).toEqual([]);
+  });
+
+  it("marks a claimed recovery failed if its re-enrollment requirement cannot be recorded", async () => {
+    await call("request", { targetUserId: target, reason: "case 1009 verified by HR" });
+    mocks.db.failAssignment = true;
+    mocks.currentUser = "admin-b";
+    mocks.getAuthenticatedSession.mockResolvedValue({ user: { id: "admin-b" }, accessToken: tokenFor("admin-b") });
+
+    const result = await call("approve", { requestId: "00000000-0000-0000-0000-000000000303" });
+
+    expect(result.statusCode).toBe(503);
+    expect(mocks.db.request).toMatchObject({ status: "failed", result_code: "reenrollment_assignment_failed" });
+    expect(mocks.db.assignment).toBeNull();
     expect(mocks.db.deleted).toEqual([]);
   });
 

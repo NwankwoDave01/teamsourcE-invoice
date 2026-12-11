@@ -37,7 +37,7 @@ const activeSession = {
   refresh_token: "user-refresh-token",
   expires_at: Math.floor(Date.now() / 1000) + 3600,
 };
-const noMfa = { enforcement_required: false, requires_mfa: false, has_verified_totp: false, aal: "aal1", aal2: false };
+const noMfa = { enforcement_required: false, requires_mfa: false, has_verified_totp: false, aal: "aal1", aal2: false, session_active: true };
 
 function makeRequest(
   method: string,
@@ -423,7 +423,7 @@ describe("Vercel-managed Supabase sessions", () => {
   });
 
   it("returns the cookie session to the MFA gate without provisioning an unstepped-up registration", async () => {
-    const requiredMfa = { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false };
+    const requiredMfa = { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false, session_active: true };
     mocks.auth.signInWithPassword.mockResolvedValueOnce({ data: { user: { ...user, user_metadata: { tsflow_signup_intent: "business_registration" } } }, error: null });
     mocks.rpc.mockImplementation((name: string) => Promise.resolve(name === "current_mfa_access_state"
       ? { data: requiredMfa, error: null }
@@ -533,6 +533,58 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(result.body).toEqual({ ok: true });
     expect(headers.get("set-cookie")).toEqual(expect.arrayContaining([
       expect.stringContaining("HttpOnly"),
+      expect.stringContaining("Max-Age=0"),
+    ]));
+  });
+
+  it("clears the HttpOnly session cookie when the Auth session row was revoked", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: { ...noMfa, session_active: false }, error: null });
+    const { response, headers, result } = makeResponse();
+    await authHandler(makeRequest("GET", "/api/auth/session", {}, {
+      cookie: "__Host-tsflow-auth-token.0=stale0; __Host-tsflow-auth-token.1=stale1",
+    }), response);
+    expect(result.statusCode).toBe(401);
+    expect(result.body).toMatchObject({ user: null, mfa: null, code: "session_revoked" });
+    expect(headers.get("set-cookie")).toEqual(expect.arrayContaining([
+      expect.stringContaining("__Host-tsflow-auth-token.0="),
+      expect.stringContaining("__Host-tsflow-auth-token.1="),
+      expect.stringContaining("Max-Age=0"),
+    ]));
+  });
+
+  it("does not list factors or continue MFA actions for a revoked Auth session", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: { ...noMfa, session_active: false }, error: null });
+    const { response, headers, result } = makeResponse();
+    await authHandler(makeRequest("POST", "/api/auth/mfa-list", {}, {
+      cookie: "__Host-tsflow-auth-token.0=stale0",
+    }), response);
+    expect(result.statusCode).toBe(401);
+    expect(result.body).toMatchObject({ code: "session_revoked" });
+    expect(mocks.auth.mfa.listFactors).not.toHaveBeenCalled();
+    expect(headers.get("set-cookie")).toEqual(expect.arrayContaining([
+      expect.stringContaining("__Host-tsflow-auth-token.0="),
+      expect.stringContaining("Max-Age=0"),
+    ]));
+  });
+
+  it("clears cookies when factor removal revokes the active session", async () => {
+    const activeAal2 = { ...noMfa, requires_mfa: true, has_verified_totp: true, aal: "aal2", aal2: true };
+    mocks.rpc.mockReset()
+      .mockResolvedValueOnce({ data: activeAal2, error: null })
+      .mockResolvedValueOnce({ data: activeAal2, error: null })
+      .mockResolvedValueOnce({ data: { ...activeAal2, session_active: false }, error: null });
+    mocks.auth.mfa.listFactors.mockResolvedValueOnce({ data: { all: [
+      { id: "factor-1", factor_type: "totp", status: "verified", friendly_name: "Primary" },
+    ] }, error: null });
+    const { response, headers, result } = makeResponse();
+    await authHandler(makeRequest("POST", "/api/auth/mfa-unenroll", { factorId: "factor-1" }, {
+      cookie: "__Host-tsflow-auth-token.0=auth-cookie",
+    }), response);
+    expect(mocks.auth.mfa.unenroll).toHaveBeenCalledWith({ factorId: "factor-1" });
+    expect(result.statusCode).toBe(401);
+    expect(result.body).toMatchObject({ code: "session_revoked" });
+    expect(headers.get("set-cookie")).toEqual(expect.arrayContaining([
+      expect.stringContaining("__Host-tsflow-auth-token.0="),
       expect.stringContaining("Max-Age=0"),
     ]));
   });
@@ -1026,7 +1078,7 @@ describe("Vercel-managed Supabase sessions", () => {
   });
 
   it("blocks all REST calls before forwarding when the session is still AAL1 and MFA is required", async () => {
-    mocks.rpc.mockResolvedValue({ data: { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false }, error: null });
+    mocks.rpc.mockResolvedValue({ data: { enforcement_required: true, requires_mfa: true, has_verified_totp: false, aal: "aal1", aal2: false, session_active: true }, error: null });
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const { response, result } = makeResponse();
@@ -1034,5 +1086,22 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(result.statusCode).toBe(403);
     expect(result.body).toMatchObject({ code: "mfa_required" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks a revoked session at the REST proxy even when rollout is off", async () => {
+    mocks.rpc.mockResolvedValue({ data: { ...noMfa, session_active: false }, error: null });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { response, headers, result } = makeResponse();
+    await supabaseHandler(makeRequest("GET", "/api/supabase/rest/v1/invoices", {}, {
+      cookie: "__Host-tsflow-auth-token.0=stale0",
+    }), response);
+    expect(result.statusCode).toBe(401);
+    expect(result.body).toMatchObject({ code: "session_revoked" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(headers.get("set-cookie")).toEqual(expect.arrayContaining([
+      expect.stringContaining("__Host-tsflow-auth-token.0="),
+      expect.stringContaining("Max-Age=0"),
+    ]));
   });
 });

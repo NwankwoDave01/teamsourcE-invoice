@@ -59,7 +59,7 @@ vi.mock("@marsidev/react-turnstile", () => ({
 
 beforeEach(() => {
   vi.stubEnv("VITE_TURNSTILE_SITE_KEY", "turnstile-test-site-key");
-  mocks.signInWithPassword.mockReset().mockResolvedValue({ user: { id: "user-a", email: "user@example.com" }, mfa: { enforcement_required: false, requires_mfa: false, has_verified_totp: false, aal: "aal1", aal2: false } });
+  mocks.signInWithPassword.mockReset().mockResolvedValue({ user: { id: "user-a", email: "user@example.com" }, mfa: { enforcement_required: false, requires_mfa: false, has_verified_totp: false, aal: "aal1", aal2: false, session_active: true } });
   mocks.registerBusiness.mockReset().mockResolvedValue("If this email can be registered, check your email to confirm.");
   mocks.resendSignup.mockReset().mockResolvedValue("If this email can be registered, check your email to confirm.");
   mocks.refreshSession.mockReset().mockResolvedValue({ id: "user-a", email: "user@example.com" });
@@ -126,7 +126,7 @@ describe("Turnstile authentication", () => {
   it("routes an enforced AAL1 session through authenticator MFA before entering the app", async () => {
     mocks.signInWithPassword.mockResolvedValueOnce({
       user: { id: "user-a", email: "user@example.com" },
-      mfa: { enforcement_required: true, requires_mfa: true, has_verified_totp: true, aal: "aal1", aal2: false },
+      mfa: { enforcement_required: true, requires_mfa: true, has_verified_totp: true, aal: "aal1", aal2: false, session_active: true },
     });
     renderLogin(); fillLoginForm();
     fireEvent.click(screen.getByRole("button", { name: "Complete CAPTCHA" }));
