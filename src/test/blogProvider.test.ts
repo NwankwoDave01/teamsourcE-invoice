@@ -177,6 +177,105 @@ describe("WordPress blog provider", () => {
     expect(articles.at(-1)?.slug).toBe("older-article");
   });
 
+  it("extracts article content from deeply nested WordPress page-builder markup", async () => {
+    const nestedPost = {
+      ...publishedPost,
+      content: {
+        rendered: `
+          <div class="elementor elementor-22066">
+            <div class="elementor-element">
+              <div class="elementor-widget-container">
+
+                <h2>Why e-invoicing matters</h2>
+
+                <div class="elementor-widget-text-editor">
+                  <div class="elementor-widget-container">
+                    <p>
+                      Manual processing creates
+                      <strong>avoidable delays</strong> for businesses.
+                    </p>
+                  </div>
+                </div>
+
+                <div class="elementor-widget-text-editor">
+                  <div class="elementor-widget-container">
+                    <p>
+                      Digital workflows improve visibility
+                      and make invoice tracking easier.
+                    </p>
+                  </div>
+                </div>
+
+                <div class="elementor-widget-container">
+                  <ul>
+                    <li>Track invoice status</li>
+                    <li>Reduce manual errors</li>
+                    <li>Improve payment visibility</li>
+                  </ul>
+                </div>
+
+                <div class="elementor-widget-container">
+                  <figure>
+                    <img
+                      data-src="https://teamsource.net/wp-content/uploads/2026/12/nested-workflow.jpg"
+                      alt="Digital invoice workflow"
+                    />
+                    <figcaption>
+                      An example of a digital invoice workflow.
+                    </figcaption>
+                  </figure>
+                </div>
+
+              </div>
+            </div>
+          </div>
+        `,
+      },
+    };
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response([categoryResponse]))
+      .mockResolvedValueOnce(response([nestedPost]));
+
+    vi.stubGlobal("fetch", fetchMock);
+    vi.resetModules();
+
+    const { blogProvider } = await import("@/lib/blog-provider");
+    const articles = await blogProvider.getArticles();
+
+    expect(articles).toHaveLength(1);
+
+    expect(articles[0].body).toEqual([
+      {
+        type: "heading",
+        level: 2,
+        text: "Why e-invoicing matters",
+      },
+      {
+        type: "paragraph",
+        text: "Manual processing creates avoidable delays for businesses.",
+      },
+      {
+        type: "paragraph",
+        text: "Digital workflows improve visibility and make invoice tracking easier.",
+      },
+      {
+        type: "list",
+        items: [
+          "Track invoice status",
+          "Reduce manual errors",
+          "Improve payment visibility",
+        ],
+      },
+      {
+        type: "image",
+        src: "https://teamsource.net/wp-content/uploads/2026/12/nested-workflow.jpg",
+        alt: "Digital invoice workflow",
+        caption: "An example of a digital invoice workflow.",
+      },
+    ]);
+  });
+
   it("reports a missing WordPress category instead of silently showing an empty blog", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response([]));
 
