@@ -4716,3 +4716,66 @@
     border-left: 0;
   }
 }
+
+
+.insights-count {
+  margin: 0 0 18px;
+  color: #74839a;
+  font-size: 12px;
+  text-align: right;
+}
+
+.insights-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 32px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.insights-pagination button,
+.insights-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 9px 15px;
+  border: 1px solid #dfe6ef;
+  border-radius: 8px;
+  background: #fff;
+  color: #315fb6;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .18s, border-color .18s;
+}
+
+.insights-pagination button:hover:not(:disabled),
+.insights-retry:hover:not(:disabled) {
+  border-color: #b9cbea;
+  background: #f2f6fd;
+}
+
+.insights-pagination button:disabled,
+.insights-retry:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.insights-retry {
+  margin-top: 12px;
+}
+
+@media(max-width: 460px) {
+  .insights-pagination {
+    gap: 9px;
+  }
+
+  .insights-pagination button {
+    padding-inline: 11px;
+  }
+}
