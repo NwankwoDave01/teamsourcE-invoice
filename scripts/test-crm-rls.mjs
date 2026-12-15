@@ -157,6 +157,7 @@ async function cleanup() {
     await remove("CRM pipelines", admin.from("crm_pipelines").delete().eq("company_id", companyId));
     // Clear the lead-to-contact references before deleting contacts and leads.
     await remove("reset converted CRM lead contact links", admin.from("crm_leads").update({
+      email: null,
       status: "Qualified",
       converted_customer_id: null,
       converted_contact_id: null,
