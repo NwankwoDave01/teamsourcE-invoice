@@ -1,0 +1,212 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
+import type { CrmDeal, CrmDealStageHistory, CrmPipeline, CrmPipelineStage } from "@/integrations/supabase/appSchema";
+
+export type CrmDealCreateInput = Pick<CrmDeal,
+  "pipeline_id" | "stage_id" | "account_id" | "contact_id" | "title" | "description" | "amount" | "currency" | "owner_id" | "expected_close_date"
+>;
+export type CrmDealUpdateInput = Partial<Pick<CrmDeal,
+  "account_id" | "contact_id" | "title" | "description" | "amount" | "currency" | "owner_id" | "expected_close_date"
+>> & { id: string };
+export type CrmPipelineStageCreateInput = Pick<CrmPipelineStage,
+  "company_id" | "pipeline_id" | "name" | "position" | "probability" | "is_won" | "is_lost" | "is_active"
+>;
+
+export function useCrmDeals(pipelineId?: string) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-deals", companyId, user?.id, pipelineId ?? "all"],
+    enabled: Boolean(companyId && user),
+    queryFn: async () => {
+      if (!companyId) throw new Error("An active company is required.");
+      let query = supabase.from("crm_deals").select("*").eq("company_id", companyId)
+        .order("expected_close_date", { ascending: true, nullsFirst: false })
+        .order("created_at", { ascending: false });
+      if (pipelineId) query = query.eq("pipeline_id", pipelineId);
+      const { data, error } = await query;
+      if (error) throw error;
+      return (data ?? []) as CrmDeal[];
+    },
+  });
+}
+
+export function useCrmPipelines() {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-pipelines", companyId, user?.id],
+    enabled: Boolean(companyId && user),
+    queryFn: async () => {
+      if (!companyId) throw new Error("An active company is required.");
+      const { data, error } = await supabase.from("crm_pipelines").select("*")
+        .eq("company_id", companyId).eq("is_active", true)
+        .order("is_default", { ascending: false }).order("name", { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as CrmPipeline[];
+    },
+  });
+}
+
+export function useCrmPipelineStages(pipelineId?: string) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-pipeline-stages", companyId, user?.id, pipelineId ?? "all"],
+    enabled: Boolean(companyId && user),
+    queryFn: async () => {
+      if (!companyId) throw new Error("An active company is required.");
+      let query = supabase.from("crm_pipeline_stages").select("*")
+        .eq("company_id", companyId).eq("is_active", true)
+        .order("position", { ascending: true });
+      if (pipelineId) query = query.eq("pipeline_id", pipelineId);
+      const { data, error } = await query;
+      if (error) throw error;
+      return (data ?? []) as CrmPipelineStage[];
+    },
+  });
+}
+
+export function useCrmDealStageHistory() {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-deal-stage-history", companyId, user?.id],
+    enabled: Boolean(companyId && user),
+    queryFn: async () => {
+      if (!companyId) throw new Error("An active company is required.");
+      const { data, error } = await supabase.from("crm_deal_stage_history").select("*")
+        .eq("company_id", companyId).order("changed_at", { ascending: false }).limit(300);
+      if (error) throw error;
+      return (data ?? []) as CrmDealStageHistory[];
+    },
+  });
+}
+
+export function useCreateCrmDeal() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CrmDealCreateInput) => {
+      if (!companyId) throw new Error("An active company is required.");
+      const { data, error } = await supabase.from("crm_deals")
+        .insert({ ...input, company_id: companyId }).select("*").single();
+      if (error) throw error;
+      return data as CrmDeal;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-history", companyId] });
+    },
+  });
+}
+
+export function useUpdateCrmDeal() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...patch }: CrmDealUpdateInput) => {
+      if (!companyId) throw new Error("An active company is required.");
+      const { data, error } = await supabase.from("crm_deals").update(patch)
+        .eq("id", id).eq("company_id", companyId).select("*").single();
+      if (error) throw error;
+      return data as CrmDeal;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] }),
+  });
+}
+
+export function useMoveCrmDealStage() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ dealId, stageId, reason }: { dealId: string; stageId: string; reason?: string }) => {
+      const { data, error } = await supabase.rpc("crm_move_deal_stage", {
+        p_deal_id: dealId,
+        p_stage_id: stageId,
+        p_change_reason: reason ?? null,
+      });
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-history", companyId] });
+    },
+  });
+}
+
+export function useCreateCrmPipeline() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (name: string) => {
+      if (!companyId) throw new Error("An active company is required.");
+      const { data, error } = await supabase.rpc("crm_create_pipeline", {
+        p_company_id: companyId,
+        p_name: name,
+      });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["crm-pipelines", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stages", companyId] });
+    },
+  });
+}
+
+export function useSetDefaultCrmPipeline() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (pipelineId: string) => {
+      const { error } = await supabase.rpc("crm_set_default_pipeline", { p_pipeline_id: pipelineId });
+      if (error) throw error;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["crm-pipelines", companyId] }),
+  });
+}
+
+export function useReorderCrmPipelineStages() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ pipelineId, stageIds }: { pipelineId: string; stageIds: string[] }) => {
+      const { error } = await supabase.rpc("crm_reorder_pipeline_stages", {
+        p_pipeline_id: pipelineId,
+        p_stage_ids: stageIds,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stages", companyId] }),
+  });
+}
+
+export function useCreateCrmPipelineStage() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CrmPipelineStageCreateInput) => {
+      const { data, error } = await supabase.from("crm_pipeline_stages").insert(input).select("*").single();
+      if (error) throw error;
+      return data as CrmPipelineStage;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stages", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-pipelines", companyId] });
+    },
+  });
+}
+
+export function useUpdateCrmPipelineStage() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, name, probability }: { id: string; name: string; probability: number }) => {
+      const { data, error } = await supabase.from("crm_pipeline_stages")
+        .update({ name, probability }).eq("id", id).eq("company_id", companyId!)
+        .select("*").single();
+      if (error) throw error;
+      return data as CrmPipelineStage;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stages", companyId] }),
+  });
+}

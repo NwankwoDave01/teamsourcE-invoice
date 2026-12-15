@@ -128,6 +128,7 @@ export type CrmLead = {
   follow_up_at: string | null;
   created_by: string | null;
   converted_customer_id: string | null;
+  converted_contact_id: string | null;
   converted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -137,6 +138,8 @@ export type CrmActivity = {
   company_id: string;
   lead_id: string | null;
   customer_id: string | null;
+  contact_id: string | null;
+  assigned_user_id: string | null;
   activity_type: CrmActivityType;
   subject: string;
   details: string | null;
@@ -146,8 +149,77 @@ export type CrmActivity = {
   created_at: string;
   updated_at: string;
 };
-
+export type CrmContact = {
+  id: string;
+  company_id: string;
+  customer_id: string;
+  full_name: string;
+  job_title: string | null;
+  department: string | null;
+  email: string | null;
+  phone: string | null;
+  assigned_user_id: string | null;
+  source_lead_id: string | null;
+  is_primary: boolean;
+  is_active: boolean;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmPipeline = {
+  id: string;
+  company_id: string;
+  name: string;
+  description: string | null;
+  is_default: boolean;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmPipelineStage = {
+  id: string;
+  company_id: string;
+  pipeline_id: string;
+  name: string;
+  position: number;
+  probability: number;
+  is_won: boolean;
+  is_lost: boolean;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmDeal = {
+  id: string;
+  company_id: string;
+  pipeline_id: string;
+  stage_id: string;
+  account_id: string;
+  contact_id: string | null;
+  title: string;
+  description: string | null;
+  amount: number;
+  currency: string;
+  owner_id: string;
+  expected_close_date: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmDealStageHistory = {
+  id: string;
+  company_id: string;
+  deal_id: string;
+  from_stage_id: string | null;
+  to_stage_id: string;
+  changed_by: string | null;
+  change_reason: string | null;
+  changed_at: string;
+};
 // Reporting views verified on the connected accounting backend (read-only).
+
 type Num = number | string;
 export type AccountingTrialBalanceRow = { company_id: string; account_id: string; account_code: string; account_name: string; account_type: string; normal_balance: string; total_debits: Num; total_credits: Num; net_balance: Num };
 export type AccountingProfitAndLossRow = { company_id: string; account_id: string; account_code: string; account_name: string; account_type: string; account_subtype: string | null; total_debits: Num; total_credits: Num; period_amount: Num };
@@ -162,7 +234,7 @@ type ViewDef<R> = { Row: R; Relationships: [] };
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -245,19 +317,51 @@ export type AppDatabase = Omit<Database, "public"> & {
       accounting_audit_log: { Row: AccountingAuditEntry; Insert: never; Update: never; Relationships: [] };
       crm_leads: {
         Row: CrmLead;
-        Insert: Omit<CrmLead, "id" | "created_by" | "converted_customer_id" | "converted_at" | "created_at" | "updated_at"> & {
-          id?: string; created_by?: string | null; converted_customer_id?: string | null; converted_at?: string | null;
+        Insert: Omit<CrmLead, "id" | "created_by" | "converted_customer_id" | "converted_contact_id" | "converted_at" | "created_at" | "updated_at"> & {
+          id?: string; created_by?: string | null; converted_customer_id?: string | null; converted_contact_id?: string | null; converted_at?: string | null;
           created_at?: string; updated_at?: string;
         };
-        Update: Partial<Omit<CrmLead, "id" | "company_id" | "created_by" | "converted_customer_id" | "converted_at" | "created_at" | "updated_at">>;
+        Update: Partial<Omit<CrmLead, "id" | "company_id" | "created_by" | "converted_customer_id" | "converted_contact_id" | "converted_at" | "created_at" | "updated_at">>;
         Relationships: [];
       };
       crm_activities: {
         Row: CrmActivity;
-        Insert: Omit<CrmActivity, "id" | "created_by" | "created_at" | "updated_at"> & {
-          id?: string; created_by?: string | null; created_at?: string; updated_at?: string;
+        Insert: Omit<CrmActivity, "id" | "created_by" | "created_at" | "updated_at" | "assigned_user_id"> & {
+          id?: string; created_by?: string | null; created_at?: string; updated_at?: string; assigned_user_id?: string | null;
         };
         Update: Partial<Omit<CrmActivity, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_contacts: {
+        Row: CrmContact;
+        Insert: Omit<CrmContact, "id" | "created_by" | "created_at" | "updated_at" | "source_lead_id"> & {
+          id?: string; created_by?: string | null; created_at?: string; updated_at?: string; source_lead_id?: string | null;
+        };
+        Update: Partial<Omit<CrmContact, "id" | "company_id" | "customer_id" | "source_lead_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_pipelines: {
+        Row: CrmPipeline;
+        Insert: Omit<CrmPipeline, "id" | "created_by" | "created_at" | "updated_at"> & { id?: string; created_by?: string | null; created_at?: string; updated_at?: string };
+        Update: { name?: string; description?: string | null; is_active?: boolean };
+        Relationships: [];
+      };
+      crm_pipeline_stages: {
+        Row: CrmPipelineStage;
+        Insert: Omit<CrmPipelineStage, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
+        Update: { name?: string; probability?: number };
+        Relationships: [];
+      };
+      crm_deals: {
+        Row: CrmDeal;
+        Insert: Omit<CrmDeal, "id" | "created_by" | "created_at" | "updated_at"> & { id?: string; created_by?: string | null; created_at?: string; updated_at?: string };
+        Update: Partial<Omit<CrmDeal, "id" | "company_id" | "pipeline_id" | "stage_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_deal_stage_history: {
+        Row: CrmDealStageHistory;
+        Insert: never;
+        Update: never;
         Relationships: [];
       };
     };
@@ -273,6 +377,22 @@ export type AppDatabase = Omit<Database, "public"> & {
     Functions: Database["public"]["Functions"] & {
       crm_convert_lead: {
         Args: { p_lead_id: string; p_existing_customer_id?: string | null };
+        Returns: Json;
+      };
+      crm_create_pipeline: {
+        Args: { p_company_id: string; p_name: string };
+        Returns: string;
+      };
+      crm_set_default_pipeline: {
+        Args: { p_pipeline_id: string };
+        Returns: undefined;
+      };
+      crm_reorder_pipeline_stages: {
+        Args: { p_pipeline_id: string; p_stage_ids: string[] };
+        Returns: undefined;
+      };
+      crm_move_deal_stage: {
+        Args: { p_deal_id: string; p_stage_id: string; p_change_reason?: string | null };
         Returns: Json;
       };
       update_invoice_atomic: {

@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Package, FileText, FilePlus2,
   BarChart3, UserCog, Settings, ScrollText, ChevronsLeft,
   ChevronDown, List, UserPlus, PackagePlus,
-  BookOpen, BriefcaseBusiness, Clock3, ContactRound,
+  BookOpen, BriefcaseBusiness, Clock3, ContactRound, TrendingUp, GitBranch,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link, useLocation } from "react-router-dom";
@@ -31,7 +31,8 @@ const groupedMain = [
       { title: "Overview", url: "/app/crm", icon: LayoutDashboard, end: true },
       { title: "Leads", url: "/app/crm/leads", icon: Users, end: true },
       { title: "Activities", url: "/app/crm/activities", icon: Clock3, end: true },
-      { title: "Contacts", url: "/app/customers", icon: ContactRound, end: true },
+            { title: "Deals", url: "/app/crm/deals", icon: TrendingUp, end: false },
+      { title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch, end: false },{ title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, end: false },
     ],
   },
   {
@@ -81,9 +82,6 @@ export function TenantSidebar() {
   const canAccessCrm = roles.includes("company_admin")
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
-  const canManageCompanyCrm = roles.includes("company_admin");
-  const isFinanceOfficer = roles.includes("finance_officer");
-  const isStaffUser = roles.includes("staff_user");
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
@@ -177,11 +175,7 @@ export function TenantSidebar() {
               ? groupedMain.map((item) => item.url === "/app/crm"
                 ? {
                     ...item,
-                    children: canManageCompanyCrm || isFinanceOfficer
-                      ? item.children
-                      : isStaffUser
-                        ? item.children.filter((child) => child.url !== "/app/customers")
-                        : item.children,
+                    children: item.children,
                   }
                 : item)
               : groupedMain.filter((item) => item.url !== "/app/crm"))}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+﻿import { useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, Loader2, Pencil, Plus, Search, UsersRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -26,9 +26,9 @@ const pageSize = 12;
 const statuses: Array<CrmLeadStatus | "All"> = ["All", "New", "Contacted", "Qualified", "Unqualified", "Converted"];
 
 function dateLabel(value: string | null) {
-  if (!value) return "—";
+  if (!value) return "â€”";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : format(date, "MMM d, yyyy · h:mm a");
+  return Number.isNaN(date.getTime()) ? "â€”" : format(date, "MMM d, yyyy Â· h:mm a");
 }
 
 function statusVariant(status: CrmLeadStatus) {
@@ -89,7 +89,7 @@ export default function CrmLeads() {
 
   const handleConvert = async (leadId: string, customerId?: string) => {
     await convertLead.mutateAsync({ leadId, existingCustomerId: customerId });
-    toast.success("Lead converted", { description: "The customer record is now available in the existing Customers directory." });
+    toast.success("Lead converted", { description: "The customer account and its contact are now available in CRM." });
     setConvertingLead(null);
   };
 
@@ -132,12 +132,12 @@ export default function CrmLeads() {
                       <tr key={lead.id} className="border-b border-border last:border-0 hover:bg-muted/20">
                         <td className="max-w-64 px-5 py-3">
                           <p className="truncate font-medium">{lead.business_name || lead.full_name}</p>
-                          <p className="mt-1 truncate text-xs text-muted-foreground">{[lead.full_name, lead.email, lead.phone].filter(Boolean).join(" · ")}</p>
+                          <p className="mt-1 truncate text-xs text-muted-foreground">{[lead.full_name, lead.email, lead.phone].filter(Boolean).join(" Â· ")}</p>
                         </td>
                         <td className="px-5 py-3 text-muted-foreground">{lead.source}</td>
                         <td className="whitespace-nowrap px-5 py-3 text-muted-foreground">{dateLabel(lead.created_at)}</td>
                         <td className="px-5 py-3 text-muted-foreground">{lead.assigned_user_id ? memberNames.get(lead.assigned_user_id) ?? (lead.assigned_user_id === user?.id ? "Me" : "Team member") : "Unassigned"}</td>
-                        <td className="px-5 py-3 text-muted-foreground">{lead.follow_up_at ? <span className="inline-flex items-center gap-1.5"><CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />{dateLabel(lead.follow_up_at)}</span> : "—"}</td>
+                        <td className="px-5 py-3 text-muted-foreground">{lead.follow_up_at ? <span className="inline-flex items-center gap-1.5"><CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />{dateLabel(lead.follow_up_at)}</span> : "â€”"}</td>
                         <td className="px-5 py-3"><Badge variant={statusVariant(lead.status)}>{lead.status}</Badge></td>
                         <td className="px-5 py-3">
                           <div className="flex justify-end gap-2">
@@ -152,7 +152,7 @@ export default function CrmLeads() {
                 </table>
               </div>
               <div className="flex items-center justify-between border-t border-border px-5 py-3 text-sm text-muted-foreground">
-                <span>Showing {filtered.length ? currentPage * pageSize + 1 : 0}–{Math.min((currentPage + 1) * pageSize, filtered.length)} of {filtered.length}</span>
+                <span>Showing {filtered.length ? currentPage * pageSize + 1 : 0}â€“{Math.min((currentPage + 1) * pageSize, filtered.length)} of {filtered.length}</span>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" disabled={currentPage === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}>Previous</Button>
                   <Button variant="outline" size="sm" disabled={currentPage >= pageCount - 1} onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))}>Next</Button>

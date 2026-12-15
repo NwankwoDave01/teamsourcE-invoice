@@ -152,6 +152,14 @@ async function cleanup() {
 
   for (const companyId of fixtures.companies) {
     await remove("CRM activities", admin.from("crm_activities").delete().eq("company_id", companyId));
+    // Clear the lead-to-contact references before deleting contacts and leads.
+    await remove("reset converted CRM lead contact links", admin.from("crm_leads").update({
+      status: "Qualified",
+      converted_customer_id: null,
+      converted_contact_id: null,
+      converted_at: null,
+    }).eq("company_id", companyId).eq("status", "Converted"));
+    await remove("CRM contacts", admin.from("crm_contacts").delete().eq("company_id", companyId));
     await remove("CRM leads", admin.from("crm_leads").delete().eq("company_id", companyId));
     await remove("customers", admin.from("customers").delete().eq("company_id", companyId));
     await remove("company audit rows", admin.from("audit_logs").delete().eq("company_id", companyId));
@@ -326,13 +334,96 @@ try {
   });
 
   const staffConvertibleLead = await createLead(companyA, staffA.id);
+  let staffConvertedContactId = "";
+  let staffConvertedCustomerId = "";
   await test("staff can convert a lead assigned to them through the RPC", async () => {
     const result = await staffA.client.rpc("crm_convert_lead", {
       p_lead_id: staffConvertibleLead,
       p_existing_customer_id: null,
     });
-    assert(!result.error && typeof result.data?.customer_id === "string", "Assigned staff could not convert their lead.");
+    assert(!result.error
+      && typeof result.data?.customer_id === "string"
+      && typeof result.data?.contact_id === "string",
+    "Assigned staff could not convert their lead into an account and contact.");
+    staffConvertedContactId = result.data.contact_id;
+    staffConvertedCustomerId = result.data.customer_id;
     await expectNoChange("crm_leads", staffConvertibleLead, "status", "Converted");
+  });
+
+  await test("contacts are tenant-scoped and visible only to their authorized CRM roles", async () => {
+    const ownContact = await staffA.client.from("crm_contacts").select("id")
+      .eq("id", staffConvertedContactId);
+    assert(!ownContact.error && ownContact.data?.length === 1, "Assigned staff could not read the contact created from their lead.");
+
+    const coworkerContact = await staffA2.client.from("crm_contacts").select("id")
+      .eq("id", staffConvertedContactId);
+    assert(!coworkerContact.error && coworkerContact.data?.length === 0, "A coworker read another staff member's contact.");
+
+    const financeContact = await financeA.client.from("crm_contacts").select("id")
+      .eq("id", staffConvertedContactId);
+    assert(!financeContact.error && financeContact.data?.length === 1, "Finance could not read company contacts.");
+
+    const foreignContact = await staffB.client.from("crm_contacts").select("id")
+      .eq("id", staffConvertedContactId);
+    assert(!foreignContact.error && foreignContact.data?.length === 0, "A different company read this contact.");
+
+    const originalName = await readField("crm_contacts", staffConvertedContactId, "full_name");
+    await staffA2.client.from("crm_contacts")
+      .update({ full_name: "Unauthorized contact edit" }).eq("id", staffConvertedContactId);
+    await expectNoChange("crm_contacts", staffConvertedContactId, "full_name", originalName);
+
+    const deleteAttempt = await staffA.client.from("crm_contacts").delete()
+      .eq("id", staffConvertedContactId);
+    assert(deleteAttempt.error, "An authenticated staff user deleted a CRM contact.");
+  });
+
+  await test("staff can create contacts assigned to themselves, while finance cannot create contacts", async () => {
+    const created = await staffA.client.from("crm_contacts").insert({
+      company_id: companyA,
+      customer_id: staffConvertedCustomerId,
+      full_name: `Additional CRM contact ${randomUUID()}`,
+      assigned_user_id: staffA.id,
+      is_primary: false,
+    }).select("id").single();
+    assert(!created.error && created.data, "Staff could not create a contact assigned to themselves.");
+
+    const financeCreated = await financeA.client.from("crm_contacts").insert({
+      company_id: companyA,
+      customer_id: staffConvertedCustomerId,
+      full_name: `Unauthorized finance contact ${randomUUID()}`,
+      assigned_user_id: financeA.id,
+      is_primary: false,
+    }).select("id").single();
+    assert(financeCreated.error, "Finance created a contact despite read-only contact permissions.");
+  });
+
+  await test("staff can log an activity against their assigned contact", async () => {
+    const created = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      lead_id: null,
+      customer_id: staffConvertedCustomerId,
+      contact_id: staffConvertedContactId,
+      activity_type: "Task",
+      subject: `Contact follow-up ${randomUUID()}`,
+    }).select("id").single();
+    assert(!created.error && created.data, "Staff could not create a follow-up for their assigned contact.");
+    fixtures.activities.push(created.data.id);
+
+    const coworkerRead = await staffA2.client.from("crm_activities").select("id")
+      .eq("id", created.data.id);
+    assert(!coworkerRead.error && coworkerRead.data?.length === 0, "A coworker read a contact activity outside their assignment.");
+  });
+
+  await test("converting a lead to an existing account reuses its matching contact", async () => {
+    const existingEmail = await readField("crm_leads", staffConvertibleLead, "email");
+    const reuseLead = await createLead(companyA, staffA.id, { email: existingEmail });
+    const result = await staffA.client.rpc("crm_convert_lead", {
+      p_lead_id: reuseLead,
+      p_existing_customer_id: staffConvertedCustomerId,
+    });
+    assert(!result.error && result.data?.contact_id === staffConvertedContactId,
+      "Lead conversion created a duplicate contact instead of reusing the matching account contact.");
+    await expectNoChange("crm_leads", reuseLead, "converted_contact_id", staffConvertedContactId);
   });
 
   const convertibleLead = await createLead(companyA, staffA.id);
@@ -341,15 +432,29 @@ try {
       p_lead_id: convertibleLead,
       p_existing_customer_id: null,
     });
-    assert(!result.error && typeof result.data?.customer_id === "string", "An authorized same-company conversion failed.");
-    const converted = await admin.from("crm_leads").select("status, converted_customer_id, converted_at")
+    assert(!result.error
+      && typeof result.data?.customer_id === "string"
+      && typeof result.data?.contact_id === "string",
+    "An authorized same-company lead-to-account/contact conversion failed.");
+    const converted = await admin.from("crm_leads").select("status, converted_customer_id, converted_contact_id, converted_at")
       .eq("id", convertibleLead).single();
     assert(!converted.error && converted.data?.status === "Converted"
-      && converted.data.converted_customer_id === result.data.customer_id && converted.data.converted_at,
-    "The customer and lead conversion were not linked atomically.");
+      && converted.data.converted_customer_id === result.data.customer_id
+      && converted.data.converted_contact_id === result.data.contact_id
+      && converted.data.converted_at,
+    "The account, contact and lead conversion were not linked atomically.");
     const customer = await admin.from("customers").select("company_id")
       .eq("id", result.data.customer_id).single();
     assert(!customer.error && customer.data?.company_id === companyA, "Conversion created a customer outside the lead company.");
+    const contact = await admin.from("crm_contacts")
+      .select("company_id, customer_id, source_lead_id, assigned_user_id")
+      .eq("id", result.data.contact_id).single();
+    assert(!contact.error
+      && contact.data?.company_id === companyA
+      && contact.data?.customer_id === result.data.customer_id
+      && contact.data?.source_lead_id === convertibleLead
+      && contact.data?.assigned_user_id === staffA.id,
+    "Conversion did not create the matching same-company contact with the lead owner.");
     const audit = await admin.from("audit_logs").select("id").eq("company_id", companyA)
       .eq("action", "CRM lead converted to customer").limit(1);
     assert(!audit.error && audit.data?.length, "The conversion did not write its audit record.");

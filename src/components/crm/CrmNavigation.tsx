@@ -1,24 +1,65 @@
 import { NavLink } from "@/components/NavLink";
 import { useAuth } from "@/contexts/AuthContext";
-import { Users, LayoutDashboard, Clock3, ContactRound } from "lucide-react";
+import {
+  Building2,
+  ContactRound,
+  GitBranch,
+  LayoutDashboard,
+  TrendingUp,
+  Users,
+  Clock3,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
-const tabs = [
+type CrmTab = {
+  label: string;
+  to: string;
+  icon: LucideIcon;
+  end?: boolean;
+};
+
+const baseTabs: CrmTab[] = [
   { label: "Overview", to: "/app/crm", icon: LayoutDashboard, end: true },
   { label: "Leads", to: "/app/crm/leads", icon: Users },
+  { label: "Deals", to: "/app/crm/deals", icon: TrendingUp },
+  { label: "Contacts", to: "/app/crm/contacts", icon: ContactRound },
   { label: "Activities", to: "/app/crm/activities", icon: Clock3 },
-  { label: "Contacts", to: "/app/customers", icon: ContactRound },
 ];
+
+const accountTab: CrmTab = {
+  label: "Accounts",
+  to: "/app/customers",
+  icon: Building2,
+};
+
+const pipelineTab: CrmTab = {
+  label: "Pipelines",
+  to: "/app/crm/pipelines",
+  icon: GitBranch,
+};
 
 export function CrmNavigation() {
   const { roles } = useAuth();
-  const canViewCustomers = roles.includes("company_admin") || roles.includes("finance_officer");
-  const visibleTabs = canViewCustomers
-    ? tabs
-    : tabs.filter((tab) => tab.to !== "/app/customers");
+
+  const canViewAccounts =
+    roles.includes("company_admin") ||
+    roles.includes("finance_officer");
+
+  const canManagePipelines = roles.includes("company_admin");
+
+  const tabs: CrmTab[] = [
+    ...baseTabs.slice(0, 2),
+    ...(canViewAccounts ? [accountTab] : []),
+    ...baseTabs.slice(2),
+    ...(canManagePipelines ? [pipelineTab] : []),
+  ];
 
   return (
-    <nav aria-label="CRM sections" className="flex flex-wrap gap-2 border-b border-border px-6">
-      {visibleTabs.map(({ label, to, icon: Icon, end }) => (
+    <nav
+      aria-label="CRM sections"
+      className="flex flex-wrap gap-2 border-b border-border px-6"
+    >
+      {tabs.map(({ label, to, icon: Icon, end }) => (
         <NavLink
           key={to}
           to={to}

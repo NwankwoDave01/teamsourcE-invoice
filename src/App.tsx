@@ -45,7 +45,11 @@ import JournalComposer from "./pages/tenant/JournalComposer";
 import JournalDetail from "./pages/tenant/JournalDetail";
 import CrmDashboard from "./pages/tenant/crm/CrmDashboard";
 import CrmLeads from "./pages/tenant/crm/CrmLeads";
+import CrmContacts from "./pages/tenant/crm/CrmContacts";
+import CrmContactDetails from "./pages/tenant/crm/CrmContactDetails";
 import CrmActivities from "./pages/tenant/crm/CrmActivities";
+import CrmDeals from "./pages/tenant/crm/CrmDeals";
+import CrmPipelines from "./pages/tenant/crm/CrmPipelines";
 
 import AdminOverview from "./pages/admin/Overview";
 import AdminCompanies from "./pages/admin/Companies";
@@ -94,7 +98,11 @@ const App = () => (
             <Route element={<ProtectedRoute requireCrmAccess />}>
               <Route path="crm" element={<CrmDashboard />} />
               <Route path="crm/leads" element={<CrmLeads />} />
+              <Route path="crm/contacts" element={<CrmContacts />} />
+              <Route path="crm/contacts/:id" element={<CrmContactDetails />} />
               <Route path="crm/activities" element={<CrmActivities />} />
+              <Route path="crm/deals" element={<CrmDeals />} />
+              <Route path="crm/pipelines" element={<CrmPipelines />} />
             </Route>
             <Route path="customers" element={<Customers />} />
             <Route path="customers/new" element={<CreateCustomer />} />
