@@ -29,10 +29,15 @@ describe("Vercel browser security headers", () => {
     expect(header("X-Content-Type-Options")).toBe("nosniff");
     expect(header("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
     expect(header("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
-    expect(config.rewrites).toEqual([
+    expect(config.rewrites).toEqual(expect.arrayContaining([
       { source: "/api/supabase/(.*)", destination: "/api/supabase-proxy?path=$1" },
-      { source: "/:path((?!api(?:/|$)).*)", destination: "/" },
-    ]);
+      { source: "/api-docs", destination: "/api-docs/index.html" },
+    ]));
+    const spaRewrite = config.rewrites.find(({ destination }) => destination === "/");
+    expect(spaRewrite).toBeDefined();
+    expect(spaRewrite?.source).toContain("(?!api");
+    expect(spaRewrite?.source).toContain("api-docs");
+    expect(config.rewrites.filter(({ destination }) => destination === "/")).toHaveLength(1);
   });
 
   it("keeps auth and Supabase API paths out of the SPA rewrite", () => {

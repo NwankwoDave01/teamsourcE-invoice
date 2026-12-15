@@ -80,6 +80,7 @@ describe("CRM role authorization contract", () => {
     expect(leadsPage).toMatch(/isFinanceOfficer/);
     expect(leadsPage).not.toMatch(/isSuperAdmin/);
     expect(activitiesPage).toMatch(/isFinanceOfficer[\s\S]*?activity\.created_by === user\?\.id/);
-    expect(activityForm).toMatch(/allowCustomerActivities && <SelectItem value="customer">Customer<\/SelectItem>/);
+    expect(activityForm).toMatch(/allowCustomerActivities\s*&&\s*<SelectItem\s+value="customer">Customer account<\/SelectItem>/);
+expect(activityForm).toMatch(/allowContactActivities\s*&&\s*<SelectItem\s+value="contact">Contact<\/SelectItem>/);
   });
 });

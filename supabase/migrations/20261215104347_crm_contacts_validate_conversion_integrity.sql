@@ -1,0 +1,1 @@
+ALTER TABLE public.crm_leads VALIDATE CONSTRAINT crm_leads_conversion_consistent;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+﻿import { useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, Loader2, Pencil, Plus, Search, UsersRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -89,7 +89,7 @@ export default function CrmLeads() {
 
   const handleConvert = async (leadId: string, customerId?: string) => {
     await convertLead.mutateAsync({ leadId, existingCustomerId: customerId });
-    toast.success("Lead converted", { description: "The customer record is now available in the existing Customers directory." });
+    toast.success("Lead converted", { description: "The customer account and its contact are now available in CRM." });
     setConvertingLead(null);
   };
 
