@@ -152,6 +152,9 @@ async function cleanup() {
 
   for (const companyId of fixtures.companies) {
     await remove("CRM activities", admin.from("crm_activities").delete().eq("company_id", companyId));
+    // Deals restrict account deletion, so remove them before contacts and customers.
+    await remove("CRM deals", admin.from("crm_deals").delete().eq("company_id", companyId));
+    await remove("CRM pipelines", admin.from("crm_pipelines").delete().eq("company_id", companyId));
     // Clear the lead-to-contact references before deleting contacts and leads.
     await remove("reset converted CRM lead contact links", admin.from("crm_leads").update({
       status: "Qualified",
@@ -578,6 +581,159 @@ try {
     assert(deletion.error, "An authenticated user deleted a lead despite the absence of DELETE grants.");
   });
 
+  const { data: defaultPipeline, error: pipelineError } = await admin.from("crm_pipelines")
+    .select("id").eq("company_id", companyA).eq("is_default", true).eq("is_active", true).single();
+  assert(!pipelineError && defaultPipeline, "The company default sales pipeline was not seeded.");
+  const { data: pipelineStages, error: stagesError } = await admin.from("crm_pipeline_stages")
+    .select("id, name, is_won, is_lost").eq("company_id", companyA).eq("pipeline_id", defaultPipeline.id).eq("is_active", true);
+  assert(!stagesError && pipelineStages?.length >= 6, "The default sales stages were not seeded.");
+  const qualificationStage = pipelineStages.find((stage) => stage.name === "Qualification");
+  const proposalStage = pipelineStages.find((stage) => stage.name === "Proposal");
+  const lostStage = pipelineStages.find((stage) => stage.is_lost);
+  assert(qualificationStage && proposalStage && lostStage, "Required open, proposal, or lost sales stages are missing.");
+  await test("all CRM roles can read pipeline metadata but only company admins can configure it", async () => {
+    const staffPipelines = await staffA.client.from("crm_pipelines").select("id").eq("company_id", companyA);
+    assert(!staffPipelines.error && staffPipelines.data?.length >= 1, "Staff could not read the company pipeline list.");
+    const financePipelines = await financeA.client.from("crm_pipelines").select("id").eq("company_id", companyA);
+    assert(!financePipelines.error && financePipelines.data?.length >= 1, "Finance could not read the company pipeline list.");
+    const staffCreate = await staffA.client.rpc("crm_create_pipeline", { p_company_id: companyA, p_name: `Staff forbidden pipeline ${randomUUID()}` });
+    assert(staffCreate.error, "A staff user created a pipeline.");
+    const financeCreate = await financeA.client.rpc("crm_create_pipeline", { p_company_id: companyA, p_name: `Finance forbidden pipeline ${randomUUID()}` });
+    assert(financeCreate.error, "A finance-only user created a pipeline.");
+    const adminCreate = await adminA.client.rpc("crm_create_pipeline", { p_company_id: companyA, p_name: `Admin test pipeline ${randomUUID()}` });
+    assert(!adminCreate.error && typeof adminCreate.data === "string", "A company admin could not create a pipeline.");
+    const adminStages = await admin.from("crm_pipeline_stages").select("id, position").eq("company_id", companyA).eq("pipeline_id", adminCreate.data).order("position");
+    assert(!adminStages.error && adminStages.data?.length === 6, "A new pipeline was not initialized with all six standard stages.");
+    const staffDefault = await staffA.client.rpc("crm_set_default_pipeline", { p_pipeline_id: defaultPipeline.id });
+    assert(staffDefault.error, "A staff user changed the company's default pipeline.");
+    const financeDefault = await financeA.client.rpc("crm_set_default_pipeline", { p_pipeline_id: defaultPipeline.id });
+    assert(financeDefault.error, "A finance-only user changed the company's default pipeline.");
+    const adminDefault = await adminA.client.rpc("crm_set_default_pipeline", { p_pipeline_id: adminCreate.data });
+    assert(!adminDefault.error, "A company admin could not set the default pipeline.");
+    const defaultCheck = await admin.from("crm_pipelines").select("id").eq("company_id", companyA).eq("is_default", true).eq("is_active", true).single();
+    assert(!defaultCheck.error && defaultCheck.data?.id === adminCreate.data, "Default pipeline assignment did not update correctly.");
+    const stageIds = adminStages.data.map((stage) => stage.id);
+    const staffReorder = await staffA.client.rpc("crm_reorder_pipeline_stages", { p_pipeline_id: adminCreate.data, p_stage_ids: [...stageIds].reverse() });
+    assert(staffReorder.error, "A staff user reordered pipeline stages.");
+    const adminReorder = await adminA.client.rpc("crm_reorder_pipeline_stages", { p_pipeline_id: adminCreate.data, p_stage_ids: [...stageIds].reverse() });
+    assert(!adminReorder.error, "A company admin could not reorder pipeline stages.");
+    const staffStageUpdate = await staffA.client.from("crm_pipeline_stages").update({ name: "Staff stage edit" }).eq("pipeline_id", defaultPipeline.id).eq("name", "Qualification");
+    assert(!staffStageUpdate.error, "Unexpected SQL error while checking the staff stage-update policy.");
+    const stageName = await admin.from("crm_pipeline_stages").select("name").eq("pipeline_id", defaultPipeline.id).eq("name", "Qualification").single();
+    assert(!stageName.error && stageName.data?.name === "Qualification", "A staff user modified pipeline stage configuration.");
+  });
+
+
+  const dealAccount = await createCustomer(companyA);
+
+  const insertDeal = (actor, ownerId, title, accountId = dealAccount) => actor.client.from("crm_deals").insert({
+    company_id: companyA,
+    pipeline_id: defaultPipeline.id,
+    stage_id: qualificationStage.id,
+    account_id: accountId,
+    title,
+    amount: 125000,
+    currency: "NGN",
+    owner_id: ownerId,
+  }).select("id").single();
+
+  let staffOwnedDealId = "";
+  let adminAssignedDealId = "";
+  await test("staff can create and read their own deal, while coworkers cannot read it", async () => {
+    const created = await insertDeal(staffA, staffA.id, `CRM staff deal ${randomUUID()}`);
+    assert(!created.error && created.data, `Assigned staff could not create a deal: ${created.error?.message ?? "no row returned"}`);
+    staffOwnedDealId = created.data.id;
+    const ownRead = await staffA.client.from("crm_deals").select("id").eq("id", staffOwnedDealId);
+    assert(!ownRead.error && ownRead.data?.length === 1, "Deal owner could not read their deal.");
+    const coworkerRead = await staffA2.client.from("crm_deals").select("id").eq("id", staffOwnedDealId);
+    assert(!coworkerRead.error && coworkerRead.data?.length === 0, "A coworker read another staff member's deal.");
+    const foreignRead = await staffB.client.from("crm_deals").select("id").eq("id", staffOwnedDealId);
+    assert(!foreignRead.error && foreignRead.data?.length === 0, "Another company read this deal.");
+  });
+
+  await test("company admins can assign deals to active CRM staff, but not finance-only users", async () => {
+    const assigned = await insertDeal(adminA, staffA2.id, `CRM admin-assigned deal ${randomUUID()}`);
+    assert(!assigned.error && assigned.data, `Company admin could not assign a deal to active staff: ${assigned.error?.message ?? "no row returned"}`);
+    adminAssignedDealId = assigned.data.id;
+    const financeOwner = await insertDeal(adminA, financeA.id, `CRM invalid finance owner ${randomUUID()}`);
+    assert(financeOwner.error, "A company admin assigned a deal to a finance-only user.");
+    const staffReassignment = await staffA.client.from("crm_deals")
+      .update({ owner_id: staffA2.id }).eq("id", staffOwnedDealId);
+    assert(staffReassignment.error, "Staff reassigned a deal to a coworker.");
+    await expectNoChange("crm_deals", staffOwnedDealId, "owner_id", staffA.id);
+  });
+
+  await test("finance can read company deals but cannot create or edit deals", async () => {
+    const companyDeals = await financeA.client.from("crm_deals").select("id").eq("company_id", companyA);
+    assert(!companyDeals.error && (companyDeals.data?.length ?? 0) >= 2, "Finance could not read all company deals.");
+    const foreignDeals = await financeA.client.from("crm_deals").select("id").eq("company_id", companyB);
+    assert(!foreignDeals.error && foreignDeals.data?.length === 0, "Finance read deals from another company.");
+    const createAttempt = await insertDeal(financeA, financeA.id, `CRM finance create denied ${randomUUID()}`);
+    assert(createAttempt.error, "A finance-only user created a deal.");
+    const originalTitle = await readField("crm_deals", staffOwnedDealId, "title");
+    await financeA.client.from("crm_deals")
+      .update({ title: "Finance unauthorized deal edit" }).eq("id", staffOwnedDealId);
+    await expectNoChange("crm_deals", staffOwnedDealId, "title", originalTitle);
+  });
+
+  await test("deal creation rejects a customer account from another company", async () => {
+    const crossCompany = await insertDeal(adminA, staffA.id, `CRM cross-company account denied ${randomUUID()}`, crossCompanyCustomer);
+    assert(crossCompany.error, "A deal was linked to a customer account from another company.");
+  });
+
+  await test("stage changes require deal ownership or company-admin authority and cannot be written directly", async () => {
+    const coworkerMove = await staffA2.client.rpc("crm_move_deal_stage", {
+      p_deal_id: staffOwnedDealId, p_stage_id: proposalStage.id, p_change_reason: null,
+    });
+    assert(coworkerMove.error, "A coworker moved another staff member's deal.");
+    const directUpdate = await staffA.client.from("crm_deals")
+      .update({ stage_id: proposalStage.id }).eq("id", staffOwnedDealId);
+    assert(directUpdate.error, "A client directly changed the protected deal stage_id column.");
+    const moved = await staffA.client.rpc("crm_move_deal_stage", {
+      p_deal_id: staffOwnedDealId, p_stage_id: proposalStage.id, p_change_reason: null,
+    });
+    assert(!moved.error, `The assigned deal owner could not move their deal: ${moved.error?.message ?? "unknown error"}`);
+    const history = await staffA.client.from("crm_deal_stage_history").select("from_stage_id, to_stage_id, changed_by, change_reason")
+      .eq("deal_id", staffOwnedDealId).order("changed_at", { ascending: false }).limit(1).single();
+    assert(!history.error && history.data?.from_stage_id === qualificationStage.id
+      && history.data?.to_stage_id === proposalStage.id
+      && history.data?.changed_by === staffA.id,
+    "The stage transition did not create an attributable history row.");
+    const editHistory = await staffA.client.from("crm_deal_stage_history")
+      .update({ change_reason: "Client forged history" }).eq("deal_id", staffOwnedDealId);
+    assert(editHistory.error, "An authenticated client modified immutable deal stage history.");
+  });
+
+  await test("lost-deal transitions enforce reason length and persist the reason atomically", async () => {
+    const shortReason = await staffA.client.rpc("crm_move_deal_stage", {
+      p_deal_id: staffOwnedDealId, p_stage_id: lostStage.id, p_change_reason: "No",
+    });
+    assert(shortReason.error, "A lost-deal transition accepted a reason shorter than three characters.");
+    const longReason = await staffA.client.rpc("crm_move_deal_stage", {
+      p_deal_id: staffOwnedDealId, p_stage_id: lostStage.id, p_change_reason: "x".repeat(2001),
+    });
+    assert(longReason.error, "A lost-deal transition accepted a reason longer than 2000 characters.");
+    const reason = "Customer deferred the purchase after budget review.";
+    const moved = await staffA.client.rpc("crm_move_deal_stage", {
+      p_deal_id: staffOwnedDealId, p_stage_id: lostStage.id, p_change_reason: reason,
+    });
+    assert(!moved.error, `A valid lost-deal transition failed: ${moved.error?.message ?? "unknown error"}`);
+    const history = await staffA.client.from("crm_deal_stage_history").select("to_stage_id, changed_by, change_reason")
+      .eq("deal_id", staffOwnedDealId).order("changed_at", { ascending: false }).limit(1).single();
+    assert(!history.error && history.data?.to_stage_id === lostStage.id
+      && history.data?.changed_by === staffA.id && history.data?.change_reason === reason,
+    "The lost-deal reason was not stored in the same stage-history row as the transition.");
+  });
+
+  await test("assigned deal staff can edit their own deal but not a coworker's assigned deal", async () => {
+    const ownUpdate = await staffA2.client.from("crm_deals")
+      .update({ description: "Owner updated deal context" }).eq("id", adminAssignedDealId);
+    assert(!ownUpdate.error, "The assigned deal owner could not edit their own deal.");
+    const coworkerUpdate = await staffA.client.from("crm_deals")
+      .update({ description: "Unauthorized coworker update" }).eq("id", adminAssignedDealId);
+    assert(!coworkerUpdate.error, "Unexpected database error during coworker update attempt.");
+    await expectNoChange("crm_deals", adminAssignedDealId, "description", "Owner updated deal context");
+  });
   console.log(`CRM database authorization tests passed: ${passed}`);
 } finally {
   await cleanup();

@@ -30,9 +30,10 @@ const groupedMain = [
     children: [
       { title: "Overview", url: "/app/crm", icon: LayoutDashboard, end: true },
       { title: "Leads", url: "/app/crm/leads", icon: Users, end: true },
+      { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, end: false },
       { title: "Activities", url: "/app/crm/activities", icon: Clock3, end: true },
-            { title: "Deals", url: "/app/crm/deals", icon: TrendingUp, end: false },
-      { title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch, end: false },{ title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, end: false },
+      { title: "Deals", url: "/app/crm/deals", icon: TrendingUp, end: false },
+      { title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch, end: false },
     ],
   },
   {
@@ -82,6 +83,7 @@ export function TenantSidebar() {
   const canAccessCrm = roles.includes("company_admin")
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
+  const canManagePipelines = roles.includes('company_admin');
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
@@ -175,7 +177,9 @@ export function TenantSidebar() {
               ? groupedMain.map((item) => item.url === "/app/crm"
                 ? {
                     ...item,
-                    children: item.children,
+                    children: item.children.filter(
+                      (child) => child.url !== "/app/crm/pipelines" || canManagePipelines,
+                    ),
                   }
                 : item)
               : groupedMain.filter((item) => item.url !== "/app/crm"))}

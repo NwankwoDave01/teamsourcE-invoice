@@ -23,7 +23,7 @@ const emptyCustomers: DBCustomer[] = [];
 function activityDate(value: string | null) {
   if (!value) return null;
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : format(date, "MMM d, yyyy Â· h:mm a");
+  return Number.isNaN(date.getTime()) ? null : format(date, "MMM d, yyyy · h:mm a");
 }
 
 export default function CrmActivities() {

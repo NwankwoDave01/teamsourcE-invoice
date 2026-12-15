@@ -98,11 +98,11 @@ export default function CrmContacts() {
                     <tr key={contact.id} className="border-b border-border last:border-0 hover:bg-muted/20">
                       <td className="px-5 py-3">
                         <Link to={`/app/crm/contacts/${contact.id}`} className="font-medium text-primary hover:underline">{contact.full_name}</Link>
-                        <p className="mt-1 text-xs text-muted-foreground">{[contact.job_title, contact.department].filter(Boolean).join(" Â· ") || "No title added"}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{[contact.job_title, contact.department].filter(Boolean).join(" · ") || "No title added"}</p>
                         {contact.is_primary && <Badge className="mt-1" variant="outline">Primary contact</Badge>}
                       </td>
                       <td className="px-5 py-3"><span className="inline-flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5 text-muted-foreground" />{accountNames.get(contact.customer_id) ?? "Customer account"}</span></td>
-                      <td className="px-5 py-3 text-muted-foreground"><div className="flex flex-col gap-1">{contact.email && <span className="inline-flex items-center gap-1.5"><Mail className="h-3.5 w-3.5" />{contact.email}</span>}{contact.phone && <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5" />{contact.phone}</span>}{!contact.email && !contact.phone && "â€”"}</div></td>
+                      <td className="px-5 py-3 text-muted-foreground"><div className="flex flex-col gap-1">{contact.email && <span className="inline-flex items-center gap-1.5"><Mail className="h-3.5 w-3.5" />{contact.email}</span>}{contact.phone && <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5" />{contact.phone}</span>}{!contact.email && !contact.phone && "—"}</div></td>
                       <td className="px-5 py-3 text-muted-foreground">{contact.assigned_user_id === user?.id ? "Me" : contact.assigned_user_id ? memberNames.get(contact.assigned_user_id) ?? "Team member" : "Unassigned"}</td>
                       <td className="px-5 py-3"><Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge></td>
                       <td className="px-5 py-3"><div className="flex justify-end gap-2"><Button asChild size="sm" variant="ghost"><Link to={`/app/crm/contacts/${contact.id}`}>View</Link></Button>{canManage && (canAssign || contact.assigned_user_id === user?.id) && <Button size="sm" variant="outline" onClick={() => openEdit(contact)}>Edit</Button>}</div></td>

@@ -86,7 +86,7 @@ export default function CrmDeals() {
   const history = historyQuery.data ?? emptyHistory;
   const customers = customersQuery.data ?? [];
   const contacts = contactsQuery.data ?? emptyContacts;
-  const members = teamQuery.data?.members ?? emptyMembers;
+  const members = (teamQuery.data?.members ?? emptyMembers).filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user"));
 
   const defaultPipelineId = pipelines.find((pipeline) => pipeline.is_default)?.id ?? pipelines[0]?.id ?? "";
   const [selectedPipelineId, setSelectedPipelineId] = useState("");
@@ -223,24 +223,31 @@ export default function CrmDeals() {
     return stage && !stage.is_won && !stage.is_lost;
   });
   const wonDeals = pipelineDeals.filter((deal) => stageById.get(deal.stage_id)?.is_won);
+  const lostDeals = pipelineDeals.filter((deal) => stageById.get(deal.stage_id)?.is_lost);
+  const closedDeals = wonDeals.length + lostDeals.length;
+  const winRateLabel = closedDeals ? `${Math.round((wonDeals.length / closedDeals) * 100)}%` : "—";
   const pipelineValueLabel = currencyTotals(openDeals.map((deal) => ({ amount: Number(deal.amount), currency: deal.currency })));
   const weightedForecastLabel = currencyTotals(openDeals.map((deal) => ({ amount: Number(deal.amount) * (Number(stageById.get(deal.stage_id)?.probability ?? 0) / 100), currency: deal.currency })));
   const wonValueLabel = currencyTotals(wonDeals.map((deal) => ({ amount: Number(deal.amount), currency: deal.currency })));
+  const lostValueLabel = currencyTotals(lostDeals.map((deal) => ({ amount: Number(deal.amount), currency: deal.currency })));
   const closeSoon = openDeals.filter((deal) => {
     if (!deal.expected_close_date) return false;
     const closeDate = new Date(`${deal.expected_close_date}T00:00:00`).getTime();
     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
     return closeDate >= todayStart.getTime() && closeDate <= todayStart.getTime() + 30 * 86400000;
   }).length;
+  const overdueCloseCount = openDeals.filter((deal) => deal.expected_close_date
+    && new Date(`${deal.expected_close_date}T00:00:00`).getTime() < new Date().setHours(0, 0, 0, 0)).length;
   const ownerPerformance = useMemo(() => {
-    const grouped = new Map<string, { count: number; open: Array<{ amount: number; currency: string }>; won: Array<{ amount: number; currency: string }> }>();
+    const grouped = new Map<string, { count: number; open: Array<{ amount: number; currency: string }>; won: Array<{ amount: number; currency: string }>; lost: Array<{ amount: number; currency: string }> }>();
     for (const deal of pipelineDeals) {
-      const current = grouped.get(deal.owner_id) ?? { count: 0, open: [], won: [] };
+      const current = grouped.get(deal.owner_id) ?? { count: 0, open: [], won: [], lost: [] };
       current.count += 1;
       const stage = stageById.get(deal.stage_id);
       const item = { amount: Number(deal.amount), currency: deal.currency };
       if (stage?.is_won) current.won.push(item);
-      else if (!stage?.is_lost) current.open.push(item);
+      else if (stage?.is_lost) current.lost.push(item);
+      else current.open.push(item);
       grouped.set(deal.owner_id, current);
     }
     return [...grouped.entries()].sort((a, b) => b[1].count - a[1].count);
@@ -313,12 +320,29 @@ export default function CrmDeals() {
           <div className="flex items-center gap-2"><div className="relative min-w-0 flex-1 sm:w-64"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search deals" placeholder="Search deals or accounts" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" /></div><div className="flex rounded-md border p-1"><Button aria-label="Kanban view" variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div></div>
         </div>
 
-        <section aria-label="Sales forecast summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section aria-label="Sales forecast summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Open pipeline value</CardTitle><DollarSign className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : pipelineValueLabel}</p><p className="mt-1 text-xs text-muted-foreground">{openDeals.length} active opportunities</p></CardContent></Card>
           <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Weighted forecast</CardTitle><TrendingUp className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : weightedForecastLabel}</p><p className="mt-1 text-xs text-muted-foreground">Amount multiplied by stage probability</p></CardContent></Card>
           <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Won value</CardTitle><CheckCircle2 className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : wonValueLabel}</p><p className="mt-1 text-xs text-muted-foreground">{wonDeals.length} won deals in this pipeline</p></CardContent></Card>
+          <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Lost value</CardTitle><Target className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : lostValueLabel}</p><p className="mt-1 text-xs text-muted-foreground">{lostDeals.length} lost deals in this pipeline</p></CardContent></Card>
+          <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Win rate</CardTitle><CheckCircle2 className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : winRateLabel}</p><p className="mt-1 text-xs text-muted-foreground">Won deals as a share of closed deals{closedDeals ? ` (${closedDeals} closed)` : " · No closed deals yet"}</p></CardContent></Card>
           <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Closing in 30 days</CardTitle><CalendarDays className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : closeSoon}</p><p className="mt-1 text-xs text-muted-foreground">Open deals with near-term close dates</p></CardContent></Card>
+          <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Overdue close dates</CardTitle><Clock3 className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : overdueCloseCount}</p><p className="mt-1 text-xs text-muted-foreground">Open deals past their expected close date</p></CardContent></Card>
         </section>
+
+        <Card>
+          <CardHeader><CardTitle>Stage distribution</CardTitle><CardDescription>Deal count across the active sales pipeline stages.</CardDescription></CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {activeStages.map((stage) => {
+              const count = pipelineDeals.filter((deal) => deal.stage_id === stage.id).length;
+              const share = pipelineDeals.length ? Math.round((count / pipelineDeals.length) * 100) : 0;
+              return <div key={stage.id} className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2 text-sm"><span className="font-medium">{stage.name}</span><span className="text-muted-foreground tabular-nums">{count} · {share}%</span></div>
+                <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={`${stage.name} deal distribution`} aria-valuenow={count} aria-valuemin={0} aria-valuemax={Math.max(pipelineDeals.length, 1)}><div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} /></div>
+              </div>;
+            })}
+          </CardContent>
+        </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-3"><div><CardTitle>{activePipeline?.name ?? "Sales pipeline"}</CardTitle><CardDescription>Move deals between stages. Every stage change is recorded in the deal history.</CardDescription></div><Badge variant="outline">{filteredDeals.length} deals</Badge></CardHeader>
@@ -342,7 +366,7 @@ export default function CrmDeals() {
         <Card>
           <CardHeader><CardTitle>Salesperson performance</CardTitle><CardDescription>Deal ownership and value by team member for the selected pipeline.</CardDescription></CardHeader>
           <CardContent>
-            {ownerPerformance.length === 0 ? <p className="py-5 text-sm text-muted-foreground">Sales performance will appear when deals are assigned to team members.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-sm"><thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Owner</th><th className="px-3 py-3">Deals</th><th className="px-3 py-3">Open value</th><th className="px-3 py-3">Won value</th></tr></thead><tbody>{ownerPerformance.map(([ownerId, stats]) => <tr key={ownerId} className="border-b last:border-0"><td className="px-3 py-3 font-medium">{memberNames.get(ownerId) ?? (ownerId === user?.id ? "Me" : "Team member")}</td><td className="px-3 py-3 tabular-nums">{stats.count}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.open)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.won)}</td></tr>)}</tbody></table></div>}
+            {ownerPerformance.length === 0 ? <p className="py-5 text-sm text-muted-foreground">Sales performance will appear when deals are assigned to team members.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Owner</th><th className="px-3 py-3">Deals</th><th className="px-3 py-3">Open value</th><th className="px-3 py-3">Won value</th><th className="px-3 py-3">Lost value</th><th className="px-3 py-3">Win rate</th></tr></thead><tbody>{ownerPerformance.map(([ownerId, stats]) => <tr key={ownerId} className="border-b last:border-0"><td className="px-3 py-3 font-medium">{memberNames.get(ownerId) ?? (ownerId === user?.id ? "Me" : "Team member")}</td><td className="px-3 py-3 tabular-nums">{stats.count}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.open)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.won)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.lost)}</td><td className="px-3 py-3 tabular-nums">{stats.won.length + stats.lost.length ? `${Math.round((stats.won.length / (stats.won.length + stats.lost.length)) * 100)}%` : "—"}</td></tr>)}</tbody></table></div>}
           </CardContent>
         </Card>
         <p className="text-xs text-muted-foreground"><Clock3 className="mr-1 inline h-3.5 w-3.5" />Forecast values are calculated from deal amount and stage probability. Amounts are grouped by currency; no foreign-exchange conversion is applied.</p>
@@ -371,7 +395,7 @@ export default function CrmDeals() {
               <div className="flex flex-col gap-2"><Label>Deal amount *</Label><Input type="number" min="0" step="0.01" value={draft.amount} onChange={(event) => setDraft((current) => ({ ...current, amount: event.target.value }))} required /></div>
               <div className="flex flex-col gap-2"><Label>Currency *</Label><Input value={draft.currency} onChange={(event) => setDraft((current) => ({ ...current, currency: event.target.value.toUpperCase().slice(0, 3) }))} maxLength={3} minLength={3} required /></div>
               <div className="flex flex-col gap-2"><Label>Expected close date</Label><Input type="date" value={draft.expected_close_date} onChange={(event) => setDraft((current) => ({ ...current, expected_close_date: event.target.value }))} /></div>
-              <div className="flex flex-col gap-2"><Label>Deal owner *</Label><Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))} disabled={!isAdmin}><SelectTrigger><SelectValue placeholder="Choose owner" /></SelectTrigger><SelectContent>{members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}</SelectContent></Select></div>
+              <div className="flex flex-col gap-2"><Label>Deal owner *</Label><Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))} disabled={!isAdmin}><SelectTrigger><SelectValue placeholder="Choose owner" /></SelectTrigger><SelectContent>{members.length ? members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>) : user ? <SelectItem key={user.id} value={user.id}>Me</SelectItem> : null}</SelectContent></Select></div>
               <div className="flex flex-col gap-2 sm:col-span-2"><Label htmlFor="crm-deal-description">Description / next step</Label><Textarea id="crm-deal-description" value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} rows={3} maxLength={5000} placeholder="Add context, requirements or the next action." /></div>
             </div>
             <DialogFooter><Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editingDeal ? "Save changes" : "Create deal"}</Button></DialogFooter>

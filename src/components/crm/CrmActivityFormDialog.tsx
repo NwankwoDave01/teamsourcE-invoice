@@ -98,7 +98,7 @@ export function CrmActivityFormDialog({
             <div className="flex flex-col gap-2"><Label htmlFor="crm-activity-record">Record</Label><Select value={subjectId} onValueChange={setSubjectId}><SelectTrigger id="crm-activity-record"><SelectValue placeholder={`Select a ${subjectType}`} /></SelectTrigger><SelectContent><SelectGroup>
               {subjectType === "lead" ? leads.filter((lead) => lead.status !== "Converted").map((lead) => <SelectItem key={lead.id} value={lead.id}>{lead.business_name || lead.full_name}</SelectItem>)
                 : subjectType === "customer" ? customers.map((customer) => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)
-                  : contacts.filter((contact) => contact.is_active).map((contact) => { const account = customers.find((item) => item.id === contact.customer_id); return <SelectItem key={contact.id} value={contact.id}>{contact.full_name}{account ? ` â€” ${account.name}` : ""}</SelectItem>; })}
+                  : contacts.filter((contact) => contact.is_active).map((contact) => { const account = customers.find((item) => item.id === contact.customer_id); return <SelectItem key={contact.id} value={contact.id}>{contact.full_name}{account ? ` — ${account.name}` : ""}</SelectItem>; })}
             </SelectGroup></SelectContent></Select></div>
           </div>
           <div className="flex flex-col gap-2"><Label htmlFor="crm-activity-subject">Title</Label><Input id="crm-activity-subject" required maxLength={200} value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="e.g. Follow up on proposal" /></div>

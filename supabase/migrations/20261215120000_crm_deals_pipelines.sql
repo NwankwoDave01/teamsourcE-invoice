@@ -43,7 +43,9 @@ create table if not exists public.crm_pipeline_stages (
   constraint crm_pipeline_stages_name_nonempty check (length(btrim(name)) between 1 and 80),
   constraint crm_pipeline_stages_probability_range check (probability between 0 and 100),
   constraint crm_pipeline_stages_position_positive check (position > 0),
-  constraint crm_pipeline_stages_one_terminal_kind check (not (is_won and is_lost))
+  constraint crm_pipeline_stages_one_terminal_kind check (not (is_won and is_lost)),
+  constraint crm_pipeline_stages_won_probability check (not is_won or probability = 100),
+  constraint crm_pipeline_stages_lost_probability check (not is_lost or probability = 0)
 );
 
 create unique index if not exists crm_pipeline_stages_position_key
@@ -400,23 +402,20 @@ begin
   if _deal.stage_id = _target.id then
     return jsonb_build_object('deal_id', _deal.id, 'stage_id', _target.id, 'unchanged', true);
   end if;
-  if _target.is_lost and _reason is null then
-    raise exception 'A reason is required when closing a deal as lost.' using errcode = '22023';
+  if _reason is not null and length(_reason) > 2000 then
+    raise exception 'Stage change reason cannot exceed 2000 characters.' using errcode = '22023';
   end if;
+  if _target.is_lost and (_reason is null or length(_reason) < 3) then
+    raise exception 'A loss reason of at least 3 characters is required.' using errcode = '22023';
+  end if;
+
+  -- The trigger reads this transaction-local value so the reason is written in
+  -- the same immutable history row as the stage transition.
+  perform set_config('tsflow.crm_deal_stage_change_reason', coalesce(_reason, ''), true);
 
   update public.crm_deals
   set stage_id = _target.id, updated_at = now()
   where id = _deal.id;
-
-  if _reason is not null then
-    update public.crm_deal_stage_history
-    set change_reason = _reason
-    where company_id = _deal.company_id and deal_id = _deal.id
-      and to_stage_id = _target.id and changed_at = (
-        select max(h.changed_at) from public.crm_deal_stage_history h
-        where h.company_id = _deal.company_id and h.deal_id = _deal.id
-      );
-  end if;
 
   return jsonb_build_object('deal_id', _deal.id, 'from_stage_id', _deal.stage_id, 'stage_id', _target.id, 'is_won', _target.is_won, 'is_lost', _target.is_lost);
 end;
@@ -428,14 +427,18 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  _reason text := nullif(btrim(coalesce(current_setting('tsflow.crm_deal_stage_change_reason', true), '')), '');
 begin
   if tg_op = 'INSERT' then
     insert into public.crm_deal_stage_history(company_id, deal_id, from_stage_id, to_stage_id, changed_by, change_reason)
     values (new.company_id, new.id, null, new.stage_id, auth.uid(), 'Deal created');
   elsif old.stage_id is distinct from new.stage_id then
     insert into public.crm_deal_stage_history(company_id, deal_id, from_stage_id, to_stage_id, changed_by, change_reason)
-    values (new.company_id, new.id, old.stage_id, new.stage_id, auth.uid(), null);
+    values (new.company_id, new.id, old.stage_id, new.stage_id, auth.uid(), _reason);
   end if;
+  -- Treat the reason as a one-shot value inside this transaction.
+  perform set_config('tsflow.crm_deal_stage_change_reason', '', true);
   return new;
 end;
 $$;
@@ -505,7 +508,13 @@ for insert to authenticated
 with check (
   created_by = auth.uid()
   and public.crm_can_manage_deal(company_id, owner_id)
-  and exists (select 1 from public.company_members m where m.company_id = crm_deals.company_id and m.user_id = crm_deals.owner_id and m.status = 'Active')
+  and exists (
+    select 1
+    from public.company_members m
+    join public.user_roles ur on ur.company_id = m.company_id and ur.user_id = m.user_id
+    where m.company_id = crm_deals.company_id and m.user_id = crm_deals.owner_id
+      and m.status = 'Active' and ur.role in ('company_admin'::public.app_role, 'staff_user'::public.app_role)
+  )
   and exists (select 1 from public.crm_pipelines p where p.id = crm_deals.pipeline_id and p.company_id = crm_deals.company_id and p.is_active)
   and exists (select 1 from public.crm_pipeline_stages s where s.id = crm_deals.stage_id and s.pipeline_id = crm_deals.pipeline_id and s.company_id = crm_deals.company_id and s.is_active and not s.is_won and not s.is_lost)
   and exists (select 1 from public.customers c where c.id = crm_deals.account_id and c.company_id = crm_deals.company_id)
@@ -517,7 +526,13 @@ for update to authenticated
 using (public.crm_can_manage_deal(company_id, owner_id))
 with check (
   public.crm_can_manage_deal(company_id, owner_id)
-  and exists (select 1 from public.company_members m where m.company_id = crm_deals.company_id and m.user_id = crm_deals.owner_id and m.status = 'Active')
+  and exists (
+    select 1
+    from public.company_members m
+    join public.user_roles ur on ur.company_id = m.company_id and ur.user_id = m.user_id
+    where m.company_id = crm_deals.company_id and m.user_id = crm_deals.owner_id
+      and m.status = 'Active' and ur.role in ('company_admin'::public.app_role, 'staff_user'::public.app_role)
+  )
   and exists (select 1 from public.customers c where c.id = crm_deals.account_id and c.company_id = crm_deals.company_id)
   and (crm_deals.contact_id is null or exists (select 1 from public.crm_contacts c where c.id = crm_deals.contact_id and c.company_id = crm_deals.company_id and c.customer_id = crm_deals.account_id and c.is_active))
 );

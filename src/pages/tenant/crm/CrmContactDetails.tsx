@@ -19,9 +19,9 @@ import { useTeam } from "@/hooks/useCompanyData";
 const emptyContacts: CrmContact[] = [];
 const emptyMembers: TeamMember[] = [];
 function dateLabel(value: string | null) {
-  if (!value) return "â€”";
+  if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "â€”" : format(date, "MMM d, yyyy Â· h:mm a");
+  return Number.isNaN(date.getTime()) ? "—" : format(date, "MMM d, yyyy · h:mm a");
 }
 
 export default function CrmContactDetails() {
@@ -68,7 +68,7 @@ export default function CrmContactDetails() {
   };
 
   if (contactsQuery.isLoading || customersQuery.isLoading) {
-    return <div className="p-10 text-sm text-muted-foreground">Loading contactâ€¦</div>;
+    return <div className="p-10 text-sm text-muted-foreground">Loading contact…</div>;
   }
   if (contactsQuery.isError || !contact) {
     return <div className="p-6"><Link to="/app/crm/contacts" className="text-sm text-primary hover:underline">Back to contacts</Link><p className="mt-4 text-sm text-muted-foreground">This contact could not be found or is not available to your account.</p></div>;
@@ -76,7 +76,7 @@ export default function CrmContactDetails() {
 
   return (
     <div>
-      <PageHeader title={contact.full_name} description={[contact.job_title, contact.department].filter(Boolean).join(" Â· ") || "Contact profile"} actions={<div className="flex gap-2"><Button asChild variant="outline" size="sm"><Link to={`/app/crm/activities?contact=${contact.id}`}>Log activity</Link></Button>{canEdit && <Button size="sm" onClick={() => setFormOpen(true)}><Pencil data-icon="inline-start" />Edit contact</Button>}</div>} />
+      <PageHeader title={contact.full_name} description={[contact.job_title, contact.department].filter(Boolean).join(" · ") || "Contact profile"} actions={<div className="flex gap-2"><Button asChild variant="outline" size="sm"><Link to={`/app/crm/activities?contact=${contact.id}`}>Log activity</Link></Button>{canEdit && <Button size="sm" onClick={() => setFormOpen(true)}><Pencil data-icon="inline-start" />Edit contact</Button>}</div>} />
       <CrmNavigation />
       <main className="flex flex-col gap-5 p-6">
         <Button asChild variant="ghost" size="sm" className="w-fit px-0"><Link to="/app/crm/contacts"><ArrowLeft data-icon="inline-start" />Back to contacts</Link></Button>
