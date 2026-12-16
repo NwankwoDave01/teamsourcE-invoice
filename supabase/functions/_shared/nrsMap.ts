@@ -58,20 +58,12 @@ export function mapNrsLineClassification(line: AnyRow): AnyRow {
   }) as AnyRow;
 }
 
-/** PRODUCT / SERVICE / MIXED derived from the explicit invoice-line item type. */
-export function deriveInvoiceKind(_invoice: AnyRow, lines: AnyRow[]): string {
-  // NRS invoice_kind is PRODUCT / SERVICE / MIXED. B2B/B2C belongs to the
-  // transaction/customer context and must never override line classification.
-  if (!Array.isArray(lines) || lines.length === 0) return "";
-  const flags = lines.map((line) => {
-    const itemType = String(line?.item_type ?? "goods").trim().toLowerCase();
-    if (itemType === "service") return "SERVICE";
-    if (itemType === "goods") return "PRODUCT";
-    return "";
-  });
-  if (flags.some((flag) => !flag)) return "";
-  const unique = Array.from(new Set(flags));
-  return unique.length === 1 ? unique[0] : "MIXED";
+/** NRS invoice_kind classifies the supplier/buyer transaction, not the line item type. */
+export function deriveInvoiceKind(invoice: AnyRow, _lines: AnyRow[]): string {
+  const explicitKind = String(invoice?.invoice_kind ?? "").trim();
+  const transactionType = String(invoice?.transaction_type ?? "").trim();
+  const value = (explicitKind || transactionType).toUpperCase();
+  return ["B2C", "B2B", "B2G", "G2B"].includes(value) ? value : "";
 }
 
 function buildAddress(source: AnyRow | null) {

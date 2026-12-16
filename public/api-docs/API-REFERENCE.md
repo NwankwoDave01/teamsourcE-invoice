@@ -112,7 +112,7 @@ The classification values above illustrate the schema shape; integrators must se
 
 - `irn` follows the NRS format: invoice number + 8-character Service ID + invoice issue date as `YYYYMMDD`, separated by hyphens.
 - `invoice_type_code` `381` is shown by the NRS resource list as Commercial Invoice.
-- `invoice_kind` is `B2B`. NRS lists B2C, B2B, B2G and G2B classifications in its changelog.
+- `invoice_kind` classifies the supplier/buyer transaction and must be one of `B2C`, `B2B`, `B2G`, or `G2B`; this historic specimen is `B2B`. It is independent of the line-level goods/service classification: goods use `hsn_code` and `product_category`, while services use `isic_code` and `service_category`.
 - The historic specimen line retains the ERP's original `hsn_code` `5913.00` mapping, quantity `1`, unit price NGN 100,000.00, and unit code `EA`. This is retained for traceability, not as a classification recommendation for service lines; use `isic_code` and `service_category` for services.
 - VAT is `7.5%` under `STANDARD_VAT`.
 - The ERP record shows a paid amount of NGN 107,500.00, zero balance due, and `payment_status` `PAID`.

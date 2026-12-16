@@ -12,7 +12,7 @@ const nrsSubmitSource = readFileSync(
 const validContext = {
   invoice: {
     number: "INV001", issue_date: "2026-12-16", due_date: "2026-12-20",
-    currency: "NGN", total: 107.5, discount_total: 0,
+    transaction_type: "B2B", currency: "NGN", total: 107.5, discount_total: 0,
   },
   company: {
     name: "Supplier Company", tin: "12345678", email: "supplier@example.com",
@@ -53,17 +53,14 @@ describe("NRS goods and service classification mapping", () => {
     expect(mapped).not.toHaveProperty("product_category");
   });
 
-  it("derives PRODUCT, SERVICE and MIXED from explicit line types", () => {
-    expect(deriveInvoiceKind({}, [{ item_type: "goods" }])).toBe("PRODUCT");
-    expect(deriveInvoiceKind({}, [{ item_type: "service" }])).toBe("SERVICE");
-    expect(deriveInvoiceKind({}, [{ item_type: "goods" }, { item_type: "service" }])).toBe("MIXED");
-  });
-
-  it("derives NRS invoice_kind from line types, not B2B transaction context", () => {
-    const b2bHeader = { invoice_kind: "B2B", transaction_type: "B2B" };
-    expect(deriveInvoiceKind(b2bHeader, [{ item_type: "goods" }])).toBe("PRODUCT");
-    expect(deriveInvoiceKind(b2bHeader, [{ item_type: "service" }])).toBe("SERVICE");
-    expect(deriveInvoiceKind(b2bHeader, [{ item_type: "goods" }, { item_type: "service" }])).toBe("MIXED");
+  it("preserves the NRS transaction kind regardless of goods/service line composition", () => {
+    const b2bHeader = { transaction_type: "B2B" };
+    expect(deriveInvoiceKind(b2bHeader, [{ item_type: "goods" }])).toBe("B2B");
+    expect(deriveInvoiceKind(b2bHeader, [{ item_type: "service" }])).toBe("B2B");
+    expect(deriveInvoiceKind(b2bHeader, [{ item_type: "goods" }, { item_type: "service" }])).toBe("B2B");
+    expect(deriveInvoiceKind({ transaction_type: "B2C" }, [{ item_type: "goods" }])).toBe("B2C");
+    expect(deriveInvoiceKind({ invoice_kind: "G2B" }, [{ item_type: "service" }])).toBe("G2B");
+    expect(deriveInvoiceKind({ transaction_type: "export" }, [{ item_type: "goods" }])).toBe("");
   });
 
   it("blocks a service line with no ISIC code or service category", () => {
@@ -83,6 +80,15 @@ describe("NRS goods and service classification mapping", () => {
     expect(issues.filter((issue) => ["ISIC_CODE_INVALID", "SERVICE_CATEGORY_INVALID", "HSN_CODE_INVALID", "PRODUCT_CATEGORY_INVALID"].includes(issue.code))).toEqual([]);
   });
 
+  it("blocks unsupported NRS transaction kinds such as export", () => {
+    const issues = validateForNrsStrict({
+      ...validContext,
+      invoice: { ...validContext.invoice, transaction_type: "export" },
+      lines: [{ description: "Rice", qty: 1, unit_price: 100, tax_rate: 7.5, tax_category: "S", unit_code: "EA", item_type: "goods", hsn_code: "1006.30", product_category: "Rice" }],
+    });
+    expect(issues.map((issue) => issue.code)).toContain("INVOICE_KIND_REQUIRED");
+  });
+
   it("requires goods classification for goods lines", () => {
     const issues = validateForNrsStrict({
       ...validContext,
@@ -97,5 +103,6 @@ describe("NRS goods and service classification mapping", () => {
     expect(nrsSubmitSource).toContain("deriveInvoiceKind(invoice, lines)");
     expect(nrsSubmitSource).toContain("service requires a four-digit NRS ISIC code");
     expect(nrsSubmitSource).toContain("goods requires an NRS HSN code");
+    expect(nrsSubmitSource).toContain("NRS invoice_kind must be B2C, B2B, B2G or G2B");
   });
 });

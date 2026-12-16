@@ -82,11 +82,11 @@ export const INVOICE_TYPE_OPTIONS: { value: "commercial" | "credit_note" | "debi
   { value: "proforma", label: "Proforma" },
 ];
 
-export const TRANSACTION_TYPE_OPTIONS: { value: "B2B" | "B2C" | "B2G" | "export"; label: string }[] = [
+export const TRANSACTION_TYPE_OPTIONS: { value: "B2B" | "B2C" | "B2G" | "G2B"; label: string }[] = [
   { value: "B2B", label: "B2B — Business to business" },
   { value: "B2C", label: "B2C — Business to consumer" },
   { value: "B2G", label: "B2G — Business to government" },
-  { value: "export", label: "Export" },
+  { value: "G2B", label: "G2B — Government to business" },
 ];
 
 export const PAYMENT_MEANS_OPTIONS: { value: string; label: string }[] = [

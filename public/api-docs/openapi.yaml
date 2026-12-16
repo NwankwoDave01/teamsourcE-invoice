@@ -1119,27 +1119,7 @@ components:
           anyOf:
           - required: [hsn_code]
           - required: [product_category]
-      oneOf:
-      - type: object
-        required: [hsn_code, product_category]
-        properties:
-          hsn_code:
-            type: string
-            maxLength: 7
-          product_category:
-            type: string
-            maxLength: 255
-      - type: object
-        required: [isic_code, service_category]
-        properties:
-          isic_code:
-            type: string
-            minLength: 4
-            maxLength: 4
-            pattern: '^\d{4}$'
-          service_category:
-            type: string
-            maxLength: 255
+      # Exactly one classification pair (goods or service) must be present.
     ValidateResponse:
       type: object
       properties:

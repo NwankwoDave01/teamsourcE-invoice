@@ -172,9 +172,9 @@ export function validateForNrsStrict({ invoice, lines, company, customer }: Stri
 
   // ---------------- invoice kind ----------------
   const kind = deriveInvoiceKind(invoice ?? {}, lines ?? []);
-  if (!["PRODUCT", "SERVICE", "MIXED"].includes(kind)) {
+  if (!["B2C", "B2B", "B2G", "G2B"].includes(kind)) {
     issues.push(e("invoice.invoice_kind", "INVOICE_KIND_REQUIRED",
-      "Invoice kind must resolve to PRODUCT, SERVICE or MIXED. Set a product category on each line."));
+      "NRS invoice_kind must be B2C, B2B, B2G or G2B. It represents the transaction relationship, not the goods/service line type."));
   }
 
   return issues;

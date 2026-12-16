@@ -241,6 +241,10 @@ function validateInput(
   if (!customer?.email) errors.push("Customer email is required");
   if (!lines.length) errors.push("At least one invoice line is required");
 
+  if (!deriveInvoiceKind(invoice, lines)) {
+    errors.push("NRS invoice_kind must be B2C, B2B, B2G or G2B. It must describe the buyer/supplier transaction, not whether lines are goods or services.");
+  }
+
   for (const [index, line] of lines.entries()) {
     const category = String(line.tax_category ?? "S").toUpperCase();
     const quantity = Number(line.qty);
