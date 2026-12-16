@@ -1,0 +1,21 @@
+{
+  "position": 0,
+  "isic_code": "6201",
+  "service_category": "Computer programming activities",
+  "discount_rate": 0,
+  "discount_amount": 0,
+  "fee_rate": 0,
+  "fee_amount": 0,
+  "invoiced_quantity": 1,
+  "line_extension_amount": 100000,
+  "item": {
+    "name": "Software development service",
+    "description": "Software development service",
+    "sellers_item_identification": "SERVICE-EXAMPLE-001"
+  },
+  "price": {
+    "price_amount": 100000,
+    "base_quantity": 1,
+    "price_unit": "EA"
+  }
+}

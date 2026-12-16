@@ -1,9 +1,9 @@
-# TS-Flow NRS System Integrator API Reference
+# TS-Flow NRS Invoice API Reference
 
-**Document version:** 1.0.0  
-**Documentation date:** 11 December 2026  
-**Integration role:** NRS System Integrator (SI) - Validate and Sign  
-**Platform:** TS-Flow E-Invoicing  
+**Document version:** 1.1.0
+**Documentation date:** 16 December 2026
+**Integration role:** NRS System Integrator (SI) - Validate, Sign and supporting invoice operations
+**Platform:** TS-Flow E-Invoicing
 **Public documentation route:** `/api-docs`
 
 ## 1. Overview
@@ -12,11 +12,20 @@ TS-Flow is a TeamSource ERP e-invoicing module integrated with the Nigeria Reven
 
 ### Scope boundary
 
-- **ERP create:** invoice creation takes place inside TS-Flow; the current SI documentation does not identify a separate NRS `Create Invoice` operation.
-- **NRS validate:** `POST /api/v1/invoice/validate`.
-- **NRS sign:** `POST /api/v1/invoice/sign`.
-- **QR and PDF:** generated and stored by TS-Flow after NRS signing succeeds.
-- **NRS download:** `GET /api/v1/invoice/download/{IRN}` is documented under the NRS Access Point Provider (APP) interface. It is not part of the TS-Flow SI validate-and-sign flow.
+The public API reference documents six NRS invoice operations:
+
+- **Validate IRN:** `POST /api/v1/invoice/irn/validate`.
+- **Validate invoice:** `POST /api/v1/invoice/validate`.
+- **Sign invoice:** `POST /api/v1/invoice/sign`.
+- **Update invoice:** `PATCH /api/v1/invoice/update/{IRN}`.
+- **Confirm invoice:** `GET /api/v1/invoice/confirm/{IRN}`.
+- **Download invoice:** `GET /api/v1/invoice/download/{IRN}`.
+
+NRS classifies the four additional operations under its Access Point Provider (APP) documentation or technical description. They are included here alongside the existing Validate Invoice and Sign Invoice operations so integrators can consult the complete endpoint set.
+
+**ERP create:** TS-Flow creates the invoice record internally. The NRS invoice submission operation documented in this workflow is `POST /api/v1/invoice/sign`; this reference does not invent a separate NRS `POST /invoice/create` endpoint.
+
+**Implementation boundary:** the routes and examples below describe direct NRS upstream endpoints. Their inclusion in this documentation does not imply that TS-Flow currently exposes a local proxy endpoint for each NRS operation.
 
 ## 2. Environments and authentication
 
@@ -29,10 +38,12 @@ All requests use HTTPS and the NRS-issued API credentials.
 
 | Header | Requirement |
 |---|---|
-| `Accept` | `application/json` |
+| `Accept` | Select `application/json` or `application/xml` for the response format supported by the operation. |
 | `x-api-key` | NRS-issued API key; required |
 | `x-api-secret` | NRS-issued API secret; required |
-| `Content-Type` | `application/json` for POST requests |
+| `Content-Type` | Match the request body format: `application/json` or `application/xml`. |
+
+NRS publishes XML and JSON representations for Update, Confirm, and Download. This reference shows the verified JSON response examples and includes XML examples where useful; use the media type selected for your integration.
 
 Credentials and taxpayer cryptographic material must remain server-side. Do not include real keys, secrets, or private key material in API documentation or browser code. Staging/Sandbox credentials must not be reused in Production.
 
@@ -62,14 +73,47 @@ The current NRS invoice/sign schema identifies the following top-level data as m
 
 ### ERP fields that are not part of the current outbound validate/sign mapper
 
-The source JSON also contains `payment_events`, `payment_summary`, party/address UUIDs, `customization_id`, `isic_code`, and `service_category`. These are preserved in the ERP export example. The current `nrs-submit` builder does not forward those properties as-is in the NRS validate/sign request. Payment status itself is mapped to the NRS field; this invoice's NRS-side payment status is `PAID`.
+The ERP may also contain `payment_events`, `payment_summary`, party/address UUIDs, and `customization_id`; these are ERP-side structures and are not copied wholesale into the NRS invoice request. The NRS line-classification properties `hsn_code`, `product_category`, `isic_code`, and `service_category` are not generic ERP-only fields: the appropriate pair must be present in each outbound invoice line according to whether the line represents a good or a service. `payment_status` is an NRS invoice field; payment-event history and payment summaries remain separate ERP records.
+
+### Goods and services invoice-line classification
+
+NRS v1.1 makes the line classification conditional:
+
+| Line represents | Required NRS line fields | NRS limit |
+|---|---|---|
+| Good | `hsn_code`, `product_category` | HSN code: 7 characters maximum; product category: 255 characters maximum |
+| Service | `isic_code`, `service_category` | ISIC code: exactly 4 digits; service category: 255 characters maximum |
+
+Do not require HSN fields on a service line or ISIC fields on a goods line. Every line still requires its quantity, line extension amount, item details, and price. The sample goods line in this ERP specimen uses the HSN/product-category pair; a service line must use the ISIC/service-category pair.
+
+Example service invoice line:
+
+```json
+{
+  "isic_code": "5610",
+  "service_category": "Restaurant and mobile food service activities",
+  "invoiced_quantity": 1,
+  "line_extension_amount": 25000,
+  "item": {
+    "name": "Catering service",
+    "description": "Catering service provided for an event"
+  },
+  "price": {
+    "price_amount": 25000,
+    "base_quantity": 1,
+    "price_unit": "EA"
+  }
+}
+```
+
+The classification values above illustrate the schema shape; integrators must select the correct current ISIC code and service category for the service actually supplied.
 
 ### Field notes
 
 - `irn` follows the NRS format: invoice number + 8-character Service ID + invoice issue date as `YYYYMMDD`, separated by hyphens.
 - `invoice_type_code` `381` is shown by the NRS resource list as Commercial Invoice.
-- `invoice_kind` is `B2B`. NRS lists B2C, B2B, B2G and G2B classifications in its changelog.
-- The line uses `hsn_code` `5913.00`, quantity `1`, unit price NGN 100,000.00, and unit code `EA`.
+- `invoice_kind` classifies the supplier/buyer transaction and must be one of `B2C`, `B2B`, `B2G`, or `G2B`; this historic specimen is `B2B`. It is independent of the line-level goods/service classification: goods use `hsn_code` and `product_category`, while services use `isic_code` and `service_category`.
+- The historic specimen line retains the ERP's original `hsn_code` `5913.00` mapping, quantity `1`, unit price NGN 100,000.00, and unit code `EA`. This is retained for traceability, not as a classification recommendation for service lines; use `isic_code` and `service_category` for services.
 - VAT is `7.5%` under `STANDARD_VAT`.
 - The ERP record shows a paid amount of NGN 107,500.00, zero balance due, and `payment_status` `PAID`.
 
@@ -79,13 +123,44 @@ The source JSON also contains `payment_events`, `payment_summary`, party/address
 
 ## 4. Invoice lifecycle API reference
 
-### 4.1 Validate invoice
+The invoice schema supports XML and JSON. The four additional operations below are direct NRS upstream endpoints. NRS publishes JSON and XML tabs for Update, Confirm, and Download; both formats are shown where useful. JSON examples are normalized to valid JSON (the published Confirm code sample contains a trailing comma).
+
+### 4.1 Validate IRN
+
+`POST /api/v1/invoice/irn/validate`
+
+Purpose: validate that the supplied invoice reference, NRS business ID, and IRN form a valid IRN combination. This is separate from validating the complete invoice payload.
+
+Request example (NRS/FIRS technical description):
+
+```json
+{
+  "invoice_reference": "INV001",
+  "business_id": "{{TEST_BUSINESS_ID}}",
+  "irn": "{{TEST_IRN}}"
+}
+```
+
+Successful response example:
+
+```json
+{
+  "code": 200,
+  "data": {
+    "ok": true
+  }
+}
+```
+
+The IRN is taxpayer-specific and follows the NRS format `invoice number-service ID-YYYYMMDD`. Use the NRS-issued Business ID and Service ID for the same taxpayer. The sample placeholders are not live Sandbox credentials or invoice records.
+
+### 4.2 Validate invoice
 
 `POST /api/v1/invoice/validate`
 
-Purpose: ask NRS to validate the invoice schema and business rules before signing. The request body is the mapped invoice JSON.
+Purpose: ask NRS to validate the full invoice schema and business rules before signing. The request body is the mapped invoice JSON.
 
-Successful response example (NRS documentation):
+Successful response example (existing NRS documentation; unchanged):
 
 ```json
 {
@@ -94,15 +169,15 @@ Successful response example (NRS documentation):
 }
 ```
 
-TS-Flow stops the signing step when validation fails or returns a non-success HTTP response. Validation failures should be corrected before proceeding.
+TS-Flow stops the signing step when validation fails or returns a non-success HTTP response. Validation issues must be corrected before proceeding.
 
-### 4.2 Sign invoice
+### 4.3 Sign invoice
 
 `POST /api/v1/invoice/sign`
 
 Purpose: submit the same validated invoice payload to NRS for cryptographic signing.
 
-Successful response recorded for this invoice (HTTP 201):
+Successful response recorded for the documented Sandbox invoice (HTTP 201; existing example unchanged):
 
 ```json
 {
@@ -115,11 +190,95 @@ Successful response recorded for this invoice (HTTP 201):
 
 TS-Flow treats an ambiguous failure after signing has started as an unknown outcome and requires reconciliation against the IRN before any retry. Do not blindly repeat a sign request after a timeout or uncertain upstream response.
 
-### 4.3 Create and download operations
+### 4.4 Update invoice payment status
 
-There is no separate NRS SI create endpoint in the current validate-and-sign integration documented here. Invoice creation occurs in TS-Flow; TS-Flow generates the IRN before validation.
+`PATCH /api/v1/invoice/update/{IRN}`
 
-NRS documents `GET /api/v1/invoice/download/{IRN}` under APP APIs. The documented response contains encrypted invoice fields (`iv_hex`, `pub`, and encrypted `data`). This operation is included in the OpenAPI reference as an APP boundary note only; TS-Flow's SI workflow generates its own visual PDF after signing and does not claim to implement the NRS APP download service.
+Purpose: update the payment status recorded against an existing invoice. The NRS endpoint page documents the XML element names `PaymentStatus`, `Amount`, and `Reference`. The NRS API changelog additionally publishes this JSON request shape.
+
+JSON request example (partial payment; from the April 2026 NRS changelog):
+
+```json
+{
+  "payment_status": "PARTIAL",
+  "reference": "payment_reference_or_note",
+  "amount": 4000
+}
+```
+
+XML request example (as shown on the NRS Update page):
+
+```xml
+<UpdateInvoice>
+  <PaymentStatus>REJECTED</PaymentStatus>
+  <Amount>4000</Amount>
+  <Reference>payment_reference_or_note</Reference>
+</UpdateInvoice>
+```
+
+Supported payment statuses are `PENDING`, `PAID`, `REJECTED`, and `PARTIAL`. Use `PARTIAL` when only part of the invoice amount has been received; include the amount for a partial payment. When the invoice is fully paid, update it to `PAID` and omit the amount. The `reference` is optional.
+
+Successful JSON response example (NRS JSON tab):
+
+```json
+{
+  "code": 200,
+  "data": {
+    "ok": true
+  }
+}
+```
+
+The XML tab returns the equivalent `<Response><code>200</code><data><ok>true</ok></data></Response>` structure.
+
+### 4.5 Confirm invoice
+
+`GET /api/v1/invoice/confirm/{IRN}`
+
+Purpose: retrieve the invoice's issue date, due date, sync date, payment status, transmission status, and delivery status. Supply the IRN in the path; no request body is required.
+
+Successful JSON response example (NRS JSON tab; the code sample is normalized by removing its trailing comma):
+
+```json
+{
+  "code": 200,
+  "data": {
+    "issue_date": "2024-05-14",
+    "due_date": "2024-06-14",
+    "sync_date": "2024-07-23",
+    "payment_status": "PENDING",
+    "transmitted": false,
+    "delivered": true
+  }
+}
+```
+
+The XML tab returns the same fields as XML elements. The NRS field table shows a different illustrative `sync_date` (2024-07-14); the response example itself uses 2024-07-23, which is the value reproduced above.
+
+Read `transmitted` and `delivered` independently. A successful HTTP response means NRS returned the status record; it does not mean the invoice has been transmitted or delivered.
+
+### 4.6 Download invoice
+
+`GET /api/v1/invoice/download/{IRN}`
+
+Purpose: retrieve the encrypted invoice representation stored by NRS. Supply the IRN in the path; no request body is required.
+
+Successful JSON response example (NRS JSON tab; the encrypted data is abbreviated in the source example):
+
+```json
+{
+  "code": 200,
+  "data": {
+    "iv_hex": "7a315656674838902736c43436763572209",
+    "pub": "g5nSzZwj4bdvw668292ypyNTA",
+    "data": "FLPzg3aMqR-Rvm7mNDXSZvYfiU0m7QgReEJjJiLncC81vj-jsGbQi4vy................"
+  }
+}
+```
+
+The XML tab exposes the equivalent fields as XML elements.
+
+This response is encrypted invoice data, not a PDF. NRS documents AES-256-CFB decryption with the returned IV and Base64URL-decoded ciphertext. Its published decryption guide derives the decryption key by concatenating the returned `pub` value with the first UUID segment of the NRS API key. Perform decryption only in a trusted server-side environment; never place the API key or derived key in browser code, logs, or public documentation.
 
 ## 5. NRS reference data API
 
@@ -158,20 +317,23 @@ The QR image is not a decorative placeholder or a QR generated from a different 
 ## 7. Integration workflow and error handling
 
 1. Create the invoice in TS-Flow and validate company/customer data.
-2. Build the NRS invoice payload using the required business ID, IRN, issue date, invoice kind/type, currencies, supplier party, tax totals, monetary totals and line items.
-3. Retrieve the current NRS reference values required by the payload.
-4. Submit the mapped payload to Validate.
-5. Only after validation succeeds, submit the same payload to Sign.
-6. On confirmed NRS signing success, generate the taxpayer QR code and persist the QR data/image and signed state.
-7. Render the invoice PDF with a visible QR and IRN.
+2. Generate the invoice reference and IRN using the correct NRS Business ID, Service ID, and invoice issue date.
+3. Call Validate IRN to check the invoice reference, business ID, and IRN combination.
+4. Build the complete NRS invoice payload, including the applicable goods or service classification pair and the required party/address fields for the invoice schema.
+5. Retrieve current NRS reference data required by the invoice payload.
+6. Submit the mapped invoice body to Validate.
+7. Only after validation succeeds, submit the same mapped body to Sign.
+8. Use Confirm to read NRS payment/transmission/delivery status, Download when an encrypted NRS invoice copy is needed, and Update when the payment status reported to NRS changes.
+9. Keep TS-Flow's own QR/PDF generation separate from the encrypted NRS Download response.
 
-For a validation failure, stop before signing and correct the returned validation issues. For authentication failures, verify the environment and the matching API key/secret pair. For timeouts or ambiguous errors after signing starts, reconcile by IRN before retrying. Never log API secrets, public/private crypto material or full taxpayer response bodies unnecessarily.
+For validation failures, stop before signing and correct the returned validation issues. For authentication failures, verify the environment and matching API key/secret pair. For timeouts or ambiguous errors after signing starts, reconcile by IRN before retrying. Never log API secrets, private cryptographic material, or full taxpayer response bodies unnecessarily.
 
 ## 8. Version history
 
 | Version | Date | Change |
 |---|---|---|
-| 1.0.0 | 11 Dec 2026 | Initial consolidated SI reference based on the current ERP invoice JSON, current TS-Flow integration source, current NRS developer documentation and matching stored Sandbox QR evidence. |
+| 1.0.0 | 11 Dec 2026 | Initial consolidated reference for invoice validation, signing, reference data, and QR/PDF evidence. |
+| 1.1.0 | 16 Dec 2026 | Added Validate IRN, Update, Confirm, and Download endpoint documentation; corrected goods/service classification requirements and NRS response examples. |
 
 ## Official references
 
@@ -179,10 +341,14 @@ For a validation failure, stop before signing and correct the returned validatio
 - Authentication: https://einvoice.nrs.gov.ng/docs/authentication
 - Environments: https://einvoice.nrs.gov.ng/docs/environments
 - IRN generation: https://einvoice.nrs.gov.ng/docs/system-integrator/generate-irn
+- Validate IRN: NRS/FIRS Technical Description, Access Point Provider section (NIBSS-hosted PDF), https://docs-ninvoicex.nibss-plc.com.ng/assets/FIRS-eInvoice-brochure.pdf
 - Invoice schema: https://einvoice.nrs.gov.ng/docs/system-integrator/invoice-schema
-- Signing: https://einvoice.nrs.gov.ng/docs/access-point-providers/sign
+- Invoice-line goods/service classification: https://einvoice.nrs.gov.ng/docs/system-integrator/invoice-schema/invoice-line?version=1.1
+- Sign invoice: https://einvoice.nrs.gov.ng/docs/access-point-providers/sign?version=1.1
+- Update invoice: https://einvoice.nrs.gov.ng/docs/access-point-providers/update?version=1.1
+- Confirm invoice: https://einvoice.nrs.gov.ng/docs/access-point-providers/confirm?version=1.1
+- Download invoice and decryption guide: https://einvoice.nrs.gov.ng/docs/access-point-providers/download?version=1.1
 - QR code generation: https://einvoice.nrs.gov.ng/docs/system-integrator/qr-code
-- Invoice download (APP): https://einvoice.nrs.gov.ng/docs/access-point-providers/download
 - Currencies: https://einvoice.nrs.gov.ng/docs/resources/get-currencies
 - Invoice types: https://einvoice.nrs.gov.ng/docs/resources/get-invoice-type
 - Payment means: https://einvoice.nrs.gov.ng/docs/resources/get-payment-means
@@ -190,4 +356,4 @@ For a validation failure, stop before signing and correct the returned validatio
 - HS/product codes: https://einvoice.nrs.gov.ng/docs/resources/get-products-codes
 - Service codes: https://einvoice.nrs.gov.ng/docs/resources/get-service-codes
 - Invoice quantity codes: https://einvoice.nrs.gov.ng/docs/resources/invoice-quantity-codes
-- API changelog: https://einvoice.nrs.gov.ng/changelog
+- API changelog (partial payments): https://einvoice.nrs.gov.ng/changelog

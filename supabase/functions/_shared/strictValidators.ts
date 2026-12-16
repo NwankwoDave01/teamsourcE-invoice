@@ -134,6 +134,21 @@ export function validateForNrsStrict({ invoice, lines, company, customer }: Stri
       issues.push(e(`${path}.unit_code`, "UNIT_INVALID", "Unit code must be a 2–3 character UN/ECE Rec 20 code."));
     }
 
+    const itemType = String(line?.item_type ?? "goods").trim().toLowerCase();
+    if (itemType === "service") {
+      const isicCode = String(line?.isic_code ?? "").trim();
+      const serviceCategory = String(line?.service_category ?? "").trim();
+      if (!/^\d{4}$/.test(isicCode)) issues.push(e(`${path}.isic_code`, "ISIC_CODE_INVALID", "Service lines require a four-digit ISIC code from the NRS services-codes resource."));
+      if (!serviceCategory || serviceCategory.length > 255) issues.push(e(`${path}.service_category`, "SERVICE_CATEGORY_INVALID", "Service category is required and must not exceed 255 characters."));
+    } else if (itemType === "goods") {
+      const hsnCode = String(line?.hsn_code ?? line?.item_classification_code ?? "").trim();
+      const productCategory = String(line?.product_category ?? "").trim();
+      if (!hsnCode || hsnCode.length > 7) issues.push(e(`${path}.hsn_code`, "HSN_CODE_INVALID", "Goods lines require an NRS HSN code of 1 to 7 characters."));
+      if (!productCategory || productCategory.length > 255) issues.push(e(`${path}.product_category`, "PRODUCT_CATEGORY_INVALID", "Product category is required and must not exceed 255 characters."));
+    } else {
+      issues.push(e(`${path}.item_type`, "ITEM_TYPE_INVALID", "Item type must be goods or service."));
+    }
+
     const short = normalizeTaxCategory(line?.tax_category);
     if (!short) {
       issues.push(e(`${path}.tax_category`, "TAX_CATEGORY_INVALID",
@@ -157,9 +172,9 @@ export function validateForNrsStrict({ invoice, lines, company, customer }: Stri
 
   // ---------------- invoice kind ----------------
   const kind = deriveInvoiceKind(invoice ?? {}, lines ?? []);
-  if (!["PRODUCT", "SERVICE", "MIXED"].includes(kind)) {
+  if (!["B2C", "B2B", "B2G", "G2B"].includes(kind)) {
     issues.push(e("invoice.invoice_kind", "INVOICE_KIND_REQUIRED",
-      "Invoice kind must resolve to PRODUCT, SERVICE or MIXED. Set a product category on each line."));
+      "NRS invoice_kind must be B2C, B2B, B2G or G2B. It represents the transaction relationship, not the goods/service line type."));
   }
 
   return issues;

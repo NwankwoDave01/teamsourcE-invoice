@@ -276,6 +276,9 @@ export function useCreateInvoice() {
         item_classification_code?: string | null;
         hsn_code?: string | null;
         product_category?: string | null;
+        item_type?: "goods" | "service";
+        isic_code?: string | null;
+        service_category?: string | null;
       }>;
     }) => {
       const subtotal = input.lines.reduce(
@@ -343,9 +346,12 @@ export function useCreateInvoice() {
             unit_code: (l.unit_code ?? "EA").toUpperCase(),
             tax_category: cat,
             tax_scheme: "VAT",
-            item_classification_code: l.item_classification_code ?? null,
-            hsn_code: l.hsn_code ?? null,
-            product_category: l.product_category ?? null,
+            item_type: l.item_type ?? "goods",
+            item_classification_code: l.item_type === "service" ? null : (l.item_classification_code ?? l.hsn_code ?? null),
+            hsn_code: l.item_type === "service" ? null : (l.hsn_code ?? null),
+            product_category: l.item_type === "service" ? null : (l.product_category ?? null),
+            isic_code: l.item_type === "service" ? (l.isic_code ?? null) : null,
+            service_category: l.item_type === "service" ? (l.service_category ?? null) : null,
           };
         }),
       );
@@ -389,6 +395,9 @@ export function useUpdateInvoice() {
         item_classification_code?: string | null;
         hsn_code?: string | null;
         product_category?: string | null;
+        item_type?: "goods" | "service";
+        isic_code?: string | null;
+        service_category?: string | null;
       }>;
     }) => {
       if (!companyId || !user) throw new Error("An active company is required.");
@@ -502,9 +511,12 @@ export function useUpdateInvoice() {
           unit_code: (l.unit_code ?? "EA").toUpperCase(),
           tax_category: cat,
           tax_scheme: "VAT",
-          item_classification_code: l.item_classification_code ?? null,
-          hsn_code: l.hsn_code ?? null,
-          product_category: l.product_category ?? null,
+          item_type: l.item_type ?? "goods",
+          item_classification_code: l.item_type === "service" ? null : (l.item_classification_code ?? l.hsn_code ?? null),
+          hsn_code: l.item_type === "service" ? null : (l.hsn_code ?? null),
+          product_category: l.item_type === "service" ? null : (l.product_category ?? null),
+          isic_code: l.item_type === "service" ? (l.isic_code ?? null) : null,
+          service_category: l.item_type === "service" ? (l.service_category ?? null) : null,
         };
       });
 

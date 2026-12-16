@@ -60,6 +60,7 @@ import {
   paymentMeansDisplayLabel,
 } from "@/lib/nrs/displayLabels";
 import type { NrsInvoicePaymentStatus } from "@/lib/nrs/paymentStatus";
+import type { NRSResource } from "@/hooks/useNrsMasterData";
 import { formatCurrency, formatNGN } from "@/lib/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
@@ -75,9 +76,12 @@ interface LineDraft {
   unit_code: string;
   tax_category: string;
   discount_amount: number;
+  item_type: "goods" | "service";
   item_classification_code: string | null;
   hsn_code: string | null;
   product_category: string | null;
+  isic_code: string | null;
+  service_category: string | null;
 }
 
 const newLine = (): LineDraft => ({
@@ -90,9 +94,12 @@ const newLine = (): LineDraft => ({
   unit_code: "EA",
   tax_category: "S",
   discount_amount: 0,
+  item_type: "goods",
   item_classification_code: null,
   hsn_code: null,
   product_category: null,
+  isic_code: null,
+  service_category: null,
 });
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -110,6 +117,75 @@ const DEFAULT_CURRENCIES = [
 ];
 
 const supportedInvoiceTypeCodes: ReadonlySet<string> = new Set(NRS_INVOICE_TYPE_CODES);
+
+type LineClassificationProps = {
+  line: LineDraft;
+  hsCodes: NRSResource[];
+  serviceCodes: NRSResource[];
+  onChange: (id: string, patch: Partial<LineDraft>) => void;
+};
+
+function LineClassificationFields({ line, hsCodes, serviceCodes, onChange }: LineClassificationProps) {
+  const [codePickerOpen, setCodePickerOpen] = useState(false);
+  const service = line.item_type === "service";
+  const options = service ? serviceCodes : hsCodes;
+  const selectedCode = service ? (line.isic_code ?? "") : (line.hsn_code ?? "");
+  return (
+    <div className="grid gap-2 rounded-md border border-border bg-muted/10 p-3 sm:grid-cols-3">
+      <div className="space-y-1">
+        <Label className="text-[10px] font-medium uppercase text-muted-foreground">NRS item type</Label>
+        <Select value={service ? "service" : "goods"} disabled={Boolean(line.product_id)} onValueChange={(value) => onChange(line.id, {
+          item_type: value === "service" ? "service" : "goods", item_classification_code: null, hsn_code: null, product_category: null, isic_code: null, service_category: null,
+        })}>
+          <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="goods">Goods</SelectItem><SelectItem value="service">Service</SelectItem></SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-[10px] font-medium uppercase text-muted-foreground">{service ? "ISIC code" : "HSN code"}</Label>
+        <Popover open={codePickerOpen} onOpenChange={setCodePickerOpen}>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="outline" role="combobox" aria-expanded={codePickerOpen}
+              disabled={Boolean(line.product_id) || options.length === 0}
+              className="h-9 w-full justify-between text-left text-xs font-mono font-normal">
+              <span className="truncate">{selectedCode ? (options.find((item) => item.code === selectedCode)?.label || selectedCode) : (options.length ? "Select NRS code" : "NRS codes not loaded")}</span>
+              <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-[320px] p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search NRS code or description..." />
+              <CommandList className="max-h-64">
+                <CommandEmpty>No NRS code found in the synchronized resource.</CommandEmpty>
+                <CommandGroup>{options.map((option) => (
+                  <CommandItem key={option.code} value={`${option.code} ${option.label}`} onSelect={() => {
+                    if (service) onChange(line.id, { isic_code: option.code, service_category: option.label || line.service_category || "" });
+                    else onChange(line.id, { hsn_code: option.code, item_classification_code: option.code, product_category: option.label || line.product_category || "" });
+                    setCodePickerOpen(false);
+                  }}>
+                    <span className="mr-2 font-mono font-medium">{option.code}</span>
+                    <span className="truncate text-muted-foreground">{option.label}</span>
+                  </CommandItem>
+                ))}</CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-[10px] font-medium uppercase text-muted-foreground">{service ? "Service category" : "Product category"}</Label>
+        <Input maxLength={255} disabled={Boolean(line.product_id)} className="h-9 text-xs"
+          value={service ? (line.service_category ?? "") : (line.product_category ?? "")}
+          onChange={(event) => service
+            ? onChange(line.id, { service_category: event.target.value })
+            : onChange(line.id, { product_category: event.target.value })}
+          placeholder="Required by NRS" />
+      </div>
+      {line.product_id && <p className="sm:col-span-3 text-[10px] text-muted-foreground">Classification is copied from the selected catalog item. Edit the item in Products to change it.</p>}
+      {!line.product_id && options.length === 0 && <p className="sm:col-span-3 text-[10px] text-amber-600">NRS master data has not loaded. Synchronize the {service ? "services-codes" : "hs-codes"} resource before selecting a code.</p>}
+    </div>
+  );
+}
 
 export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "edit" }) {
   const navigate = useNavigate();
@@ -156,6 +232,8 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
   const { data: currenciesRaw } = useNrsMasterData("currencies");
   const { data: paymentMeansRaw } = useNrsMasterData("payment-means");
   const { data: invoiceTypesRaw } = useNrsMasterData("invoice-types");
+  const { data: hsnCodesRaw } = useNrsMasterData("hs-codes");
+  const { data: serviceCodesRaw } = useNrsMasterData("services-codes");
 
   const currencies = currenciesRaw ?? [];
   const paymentMeans = paymentMeansRaw ?? [];
@@ -193,9 +271,12 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
             unit_code: l.unit_code ?? "EA",
             tax_category: l.tax_category ?? "S",
             discount_amount: Number(l.discount_amount ?? 0),
+            item_type: l.item_type === "service" ? "service" : "goods",
             item_classification_code: l.item_classification_code ?? null,
             hsn_code: l.hsn_code ?? null,
             product_category: l.product_category ?? null,
+            isic_code: l.isic_code ?? null,
+            service_category: l.service_category ?? null,
           })),
         );
       }
@@ -255,9 +336,12 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
       tax_rate: Number(p.tax_rate),
       unit_code: p.unit_code ?? "EA",
       tax_category: p.tax_category ?? "S",
-      item_classification_code: p.item_classification_code ?? null,
-      hsn_code: p.hsn_code ?? null,
-      product_category: p.product_category ?? null,
+      item_type: p.item_type === "service" ? "service" : "goods",
+      item_classification_code: p.item_type === "service" ? null : (p.item_classification_code ?? p.hsn_code ?? null),
+      hsn_code: p.item_type === "service" ? null : (p.hsn_code ?? null),
+      product_category: p.item_type === "service" ? null : (p.product_category ?? null),
+      isic_code: p.item_type === "service" ? (p.isic_code ?? null) : null,
+      service_category: p.item_type === "service" ? (p.service_category ?? null) : null,
     });
   };
 
@@ -269,6 +353,13 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
     }
     if (!lines.length || lines.some((l) => !l.description.trim() || l.qty <= 0)) {
       toast.error("Add at least one valid line item with description and quantity");
+      return;
+    }
+    const invalidServiceLine = lines.find((line) => line.item_type === "service" &&
+      (!/^\d{4}$/.test((line.isic_code ?? "").trim()) ||
+       !(line.service_category ?? "").trim() || (line.service_category ?? "").trim().length > 255));
+    if (invalidServiceLine) {
+      toast.error("Every service line requires a valid four-digit NRS ISIC code and a service category (maximum 255 characters).");
       return;
     }
 
@@ -298,9 +389,12 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
             unit_code: l.unit_code,
             tax_category: l.tax_category,
             discount_amount: l.discount_amount,
+            item_type: l.item_type,
             item_classification_code: l.item_classification_code,
             hsn_code: l.hsn_code,
             product_category: l.product_category,
+            isic_code: l.isic_code,
+            service_category: l.service_category,
           })),
         });
         toast.success("Invoice updated");
@@ -329,9 +423,12 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
             unit_code: l.unit_code,
             tax_category: l.tax_category,
             discount_amount: l.discount_amount,
+            item_type: l.item_type,
             item_classification_code: l.item_classification_code,
             hsn_code: l.hsn_code,
             product_category: l.product_category,
+            isic_code: l.isic_code,
+            service_category: l.service_category,
           })),
         });
         toast.success(status === "Draft" ? "Draft saved" : "Invoice created");
@@ -735,8 +832,10 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                           </div>
                         </div>
 
+                        <LineClassificationFields line={line} hsCodes={hsnCodesRaw ?? []} serviceCodes={serviceCodesRaw ?? []} onChange={updateLine} />
+
                         {/* Inline validation and NRS advisory banner */}
-                        {(isMissingDesc || isInvalidQty || (line.product_id && !line.item_classification_code)) && (
+                        {(isMissingDesc || isInvalidQty || (line.product_id && (line.item_type === "service" ? (!line.isic_code || !line.service_category) : (!line.hsn_code || !line.product_category)))) && (
                           <div className="flex flex-wrap items-center gap-2 pt-0.5">
                             {isMissingDesc && (
                               <span className="text-[11px] text-destructive inline-flex items-center gap-1">
@@ -748,7 +847,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                                 <AlertCircle className="h-3 w-3" /> Quantity must be greater than 0
                               </span>
                             )}
-                            {line.product_id && !line.item_classification_code && (
+                            {line.product_id && (line.item_type === "service" ? (!line.isic_code || !line.service_category) : (!line.hsn_code || !line.product_category)) && (
                               <div className="text-[10px] text-amber-600 dark:text-amber-500 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/30 rounded px-2 py-0.5 inline-flex items-center gap-1">
                                 <Info className="h-3 w-3 shrink-0" />
                                 <span>NRS schema classification required before NRS sandbox signing.</span>
@@ -862,6 +961,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                         />
                       </div>
                     </div>
+                    <LineClassificationFields line={line} hsCodes={hsnCodesRaw ?? []} serviceCodes={serviceCodesRaw ?? []} onChange={updateLine} />
                     {isInvalidQty && (
                       <p className="text-[11px] text-destructive flex items-center gap-1">
                         <AlertCircle className="h-3 w-3" /> Quantity must be greater than 0
@@ -869,7 +969,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                     )}
 
                     {/* NRS advisory banner */}
-                    {line.product_id && !line.item_classification_code && (
+                    {line.product_id && (line.item_type === "service" ? (!line.isic_code || !line.service_category) : (!line.hsn_code || !line.product_category)) && (
                       <div className="text-[10px] text-amber-600 dark:text-amber-500 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/30 rounded px-2 py-1 inline-flex items-center gap-1">
                         <Info className="h-3 w-3 shrink-0" />
                         <span>NRS schema classification required before NRS sandbox signing.</span>
