@@ -64,6 +64,7 @@ export interface CrmFieldDefinition {
   sortable?: boolean;
   isTimestamp?: boolean;
   supportsOverdue?: boolean;
+  overdueExclusionColumn?: string;
   optionsSource?: "static" | "users" | "customers" | "pipelines" | "stages" | "leads" | "contacts";
   options?: CrmSelectOption[];
 }
@@ -341,86 +342,153 @@ function toIsoDate(d: Date): string {
   return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
 }
 
+export function getDefaultTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+function getLocalDateParts(date: Date, timeZone: string): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = Number(parts.find((p) => p.type === "year")?.value);
+  const month = Number(parts.find((p) => p.type === "month")?.value);
+  const day = Number(parts.find((p) => p.type === "day")?.value);
+  return { year, month, day };
+}
+
+function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(utcDate);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+  return asUtc - Math.floor(utcDate.getTime() / 1000) * 1000;
+}
+
+function zonedBoundaryToUtcIso(
+  year: number,
+  month: number,
+  day: number,
+  endOfDay: boolean,
+  timeZone: string
+): string {
+  const hour = endOfDay ? 23 : 0;
+  const minute = endOfDay ? 59 : 0;
+  const second = endOfDay ? 59 : 0;
+  const ms = endOfDay ? 999 : 0;
+  const approxUtc = new Date(Date.UTC(year, month - 1, day, hour, minute, second, ms));
+  const offset = getTimeZoneOffsetMs(approxUtc, timeZone);
+  const exact = new Date(approxUtc.getTime() - offset);
+  return exact.toISOString();
+}
+
 export function resolveDateRange(
   operator: CrmDateOperator,
   value: unknown,
-  now = new Date()
+  now = new Date(),
+  timeZone = getDefaultTimeZone()
 ): { start?: string; end?: string; exact?: string } {
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const { year, month, day } = getLocalDateParts(now, timeZone);
+  const localTodayUtcMarker = new Date(Date.UTC(year, month - 1, day));
   const addDays = (d: Date, days: number) => {
     const copy = new Date(d);
     copy.setUTCDate(copy.getUTCDate() + days);
     return copy;
   };
-  const startOfDayIso = (d: Date) => `${toIsoDate(d)}T00:00:00.000Z`;
-  const endOfDayIso = (d: Date) => `${toIsoDate(d)}T23:59:59.999Z`;
+  const startOfDayIso = (d: Date) =>
+    zonedBoundaryToUtcIso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), false, timeZone);
+  const endOfDayIso = (d: Date) =>
+    zonedBoundaryToUtcIso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), true, timeZone);
 
   switch (operator) {
     case "today":
-      return { start: startOfDayIso(todayUtc), end: endOfDayIso(todayUtc), exact: toIsoDate(todayUtc) };
+      return { start: startOfDayIso(localTodayUtcMarker), end: endOfDayIso(localTodayUtcMarker), exact: toIsoDate(localTodayUtcMarker) };
     case "yesterday": {
-      const y = addDays(todayUtc, -1);
+      const y = addDays(localTodayUtcMarker, -1);
       return { start: startOfDayIso(y), end: endOfDayIso(y), exact: toIsoDate(y) };
     }
     case "tomorrow": {
-      const t = addDays(todayUtc, 1);
+      const t = addDays(localTodayUtcMarker, 1);
       return { start: startOfDayIso(t), end: endOfDayIso(t), exact: toIsoDate(t) };
     }
     case "this_week": {
-      const day = todayUtc.getUTCDay();
-      const diffToMon = (day + 6) % 7;
-      const mon = addDays(todayUtc, -diffToMon);
+      const dow = localTodayUtcMarker.getUTCDay();
+      const diffToMon = (dow + 6) % 7;
+      const mon = addDays(localTodayUtcMarker, -diffToMon);
       const sun = addDays(mon, 6);
       return { start: startOfDayIso(mon), end: endOfDayIso(sun) };
     }
     case "last_week": {
-      const day = todayUtc.getUTCDay();
-      const diffToMon = (day + 6) % 7;
-      const thisMon = addDays(todayUtc, -diffToMon);
+      const dow = localTodayUtcMarker.getUTCDay();
+      const diffToMon = (dow + 6) % 7;
+      const thisMon = addDays(localTodayUtcMarker, -diffToMon);
       const lastMon = addDays(thisMon, -7);
       const lastSun = addDays(thisMon, -1);
       return { start: startOfDayIso(lastMon), end: endOfDayIso(lastSun) };
     }
     case "next_week": {
-      const day = todayUtc.getUTCDay();
-      const diffToMon = (day + 6) % 7;
-      const thisMon = addDays(todayUtc, -diffToMon);
+      const dow = localTodayUtcMarker.getUTCDay();
+      const diffToMon = (dow + 6) % 7;
+      const thisMon = addDays(localTodayUtcMarker, -diffToMon);
       const nextMon = addDays(thisMon, 7);
       const nextSun = addDays(thisMon, 13);
       return { start: startOfDayIso(nextMon), end: endOfDayIso(nextSun) };
     }
     case "this_month": {
-      const first = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), 1));
-      const last = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth() + 1, 0));
+      const first = new Date(Date.UTC(year, month - 1, 1));
+      const last = new Date(Date.UTC(year, month, 0));
       return { start: startOfDayIso(first), end: endOfDayIso(last) };
     }
     case "last_month": {
-      const first = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth() - 1, 1));
-      const last = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), 0));
+      const first = new Date(Date.UTC(year, month - 2, 1));
+      const last = new Date(Date.UTC(year, month - 1, 0));
       return { start: startOfDayIso(first), end: endOfDayIso(last) };
     }
     case "next_month": {
-      const first = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth() + 1, 1));
-      const last = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth() + 2, 0));
+      const first = new Date(Date.UTC(year, month, 1));
+      const last = new Date(Date.UTC(year, month + 1, 0));
       return { start: startOfDayIso(first), end: endOfDayIso(last) };
     }
     case "is_overdue":
-      return { end: now.toISOString() };
+      return { end: now.toISOString(), exact: toIsoDate(localTodayUtcMarker) };
     case "is": {
-      const dateStr = String(value);
-      return { start: `${dateStr}T00:00:00.000Z`, end: `${dateStr}T23:59:59.999Z`, exact: dateStr };
+      const [y, m, d] = String(value).split("-").map(Number);
+      return {
+        start: zonedBoundaryToUtcIso(y, m, d, false, timeZone),
+        end: zonedBoundaryToUtcIso(y, m, d, true, timeZone),
+        exact: String(value),
+      };
     }
     case "before": {
-      const dateStr = String(value);
-      return { end: `${dateStr}T00:00:00.000Z`, exact: dateStr };
+      const [y, m, d] = String(value).split("-").map(Number);
+      return { end: zonedBoundaryToUtcIso(y, m, d, false, timeZone), exact: String(value) };
     }
     case "after": {
-      const dateStr = String(value);
-      return { start: `${dateStr}T23:59:59.999Z`, exact: dateStr };
+      const [y, m, d] = String(value).split("-").map(Number);
+      return { start: zonedBoundaryToUtcIso(y, m, d, true, timeZone), exact: String(value) };
     }
     case "between": {
       const { from, to } = value as { from: string; to: string };
-      return { start: `${from}T00:00:00.000Z`, end: `${to}T23:59:59.999Z` };
+      const [fy, fm, fd] = from.split("-").map(Number);
+      const [ty, tm, td] = to.split("-").map(Number);
+      return {
+        start: zonedBoundaryToUtcIso(fy, fm, fd, false, timeZone),
+        end: zonedBoundaryToUtcIso(ty, tm, td, true, timeZone),
+      };
     }
     default:
       return {};
@@ -430,7 +498,8 @@ export function resolveDateRange(
 function buildPostgrestOrExpression(
   condition: CrmFilterCondition,
   field: CrmFieldDefinition,
-  now: Date
+  now: Date,
+  timeZone: string
 ): string[] {
   const col = field.column;
   const val = condition.value;
@@ -483,9 +552,14 @@ function buildPostgrestOrExpression(
 
   if (field.type === "date") {
     if (condition.operator === "is_empty") return [`${col}.is.null`];
-    const range = resolveDateRange(condition.operator as CrmDateOperator, val, now);
+    const range = resolveDateRange(condition.operator as CrmDateOperator, val, now, timeZone);
     if (condition.operator === "is_overdue") {
-      return [`and(${col}.not.is.null,${col}.lt.${escapePostgrestLiteral(range.end!)})`];
+      const bound = field.isTimestamp ? range.end! : range.exact!;
+      const parts = [`${col}.not.is.null`, `${col}.lt.${escapePostgrestLiteral(bound)}`];
+      if (field.overdueExclusionColumn) {
+        parts.push(`${field.overdueExclusionColumn}.is.null`);
+      }
+      return [`and(${parts.join(",")})`];
     }
     if (condition.operator === "before") {
       const bound = field.isTimestamp ? range.end! : range.exact!;
@@ -498,10 +572,12 @@ function buildPostgrestOrExpression(
     if (!field.isTimestamp && range.exact && (condition.operator === "is" || condition.operator === "today" || condition.operator === "yesterday" || condition.operator === "tomorrow")) {
       return [`${col}.eq.${escapePostgrestLiteral(range.exact)}`];
     }
+    if (!field.isTimestamp && condition.operator === "between") {
+      const { from, to } = val as { from: string; to: string };
+      return [`and(${col}.gte.${escapePostgrestLiteral(from)},${col}.lte.${escapePostgrestLiteral(to)})`];
+    }
     if (range.start && range.end) {
-      const s = field.isTimestamp ? range.start : range.start.slice(0, 10);
-      const e = field.isTimestamp ? range.end : range.end.slice(0, 10);
-      return [`and(${col}.gte.${escapePostgrestLiteral(s)},${col}.lte.${escapePostgrestLiteral(e)})`];
+      return [`and(${col}.gte.${escapePostgrestLiteral(range.start)},${col}.lte.${escapePostgrestLiteral(range.end)})`];
     }
   }
 
@@ -538,104 +614,136 @@ export function applyCrmFilterQuery<T>(
   options?: {
     filters?: CrmFilterConfig;
     search?: string;
+    relatedSearchOrClauses?: string[];
     sort?: CrmSortConfig;
     now?: Date;
+    timeZone?: string;
   }
 ): T {
   let q: FilterableQuery = query;
   const now = options?.now ?? new Date();
+  const timeZone = options?.timeZone ?? getDefaultTimeZone();
   const search = options?.search?.trim();
 
-  if (search && definition.searchColumns.length > 0) {
+  if (search && (definition.searchColumns.length > 0 || (options?.relatedSearchOrClauses?.length ?? 0) > 0)) {
     const esc = escapeIlikeValue(search);
-    const searchExpr = definition.searchColumns
-      .map((col) => `${col}.ilike.${escapePostgrestLiteral(`%${esc}%`)}`)
-      .join(",");
-    q = q.or(searchExpr);
+    const directClauses = definition.searchColumns.map(
+      (col) => `${col}.ilike.${escapePostgrestLiteral(`%${esc}%`)}`
+    );
+    const allSearchClauses = [...directClauses, ...(options?.relatedSearchOrClauses ?? [])];
+    if (allSearchClauses.length > 0) {
+      q = q.or(allSearchClauses.join(","));
+    }
   }
 
-  const filters = options?.filters;
-  if (filters && filters.conditions.length > 0) {
+  if (options?.filters !== undefined) {
+    const filters = options.filters;
     const validation = validateFilterConfig(filters, definition.fields);
     if (validation.valid === false) {
       throw new Error(validation.errors[0] ?? "Invalid filter configuration.");
     }
 
-    if (filters.match === "any") {
-      const orParts: string[] = [];
-      for (const cond of filters.conditions) {
-        const field = definition.fields.find((f) => f.key === cond.field)!;
-        orParts.push(...buildPostgrestOrExpression(cond, field, now));
-      }
-      if (orParts.length > 0) {
+    if (filters.conditions.length > 0) {
+      if (filters.match === "any") {
+        const orParts: string[] = [];
+        for (const cond of filters.conditions) {
+          const field = definition.fields.find((f) => f.key === cond.field);
+          if (!field) throw new Error(`Unknown field "${cond.field}".`);
+          const exprs = buildPostgrestOrExpression(cond, field, now, timeZone);
+          if (exprs.length === 0) {
+            throw new Error(`Unsupported condition for "${field.label}" (${cond.operator}).`);
+          }
+          orParts.push(...exprs);
+        }
         q = q.or(orParts.join(","));
-      }
-    } else {
-      for (const cond of filters.conditions) {
-        const field = definition.fields.find((f) => f.key === cond.field)!;
-        const col = field.column;
-        const val = cond.value;
+      } else {
+        for (const cond of filters.conditions) {
+          const field = definition.fields.find((f) => f.key === cond.field);
+          if (!field) throw new Error(`Unknown field "${cond.field}".`);
+          const col = field.column;
+          const val = cond.value;
+          let compiled = false;
 
-        if (field.type === "text") {
-          const str = String(val ?? "").trim();
-          const esc = escapeIlikeValue(str);
-          switch (cond.operator) {
-            case "is": q = q.eq(col, str); break;
-            case "is_not": q = q.neq(col, str); break;
-            case "contains": q = q.ilike(col, `%${esc}%`); break;
-            case "does_not_contain": q = q.not(col, "ilike", `%${esc}%`); break;
-            case "starts_with": q = q.ilike(col, `${esc}%`); break;
-            case "ends_with": q = q.ilike(col, `%${esc}`); break;
-            case "is_empty": q = q.or(`${col}.is.null,${col}.eq.""`); break;
-            case "is_not_empty": q = q.not(col, "is", null).neq(col, ""); break;
-          }
-        } else if (field.type === "number") {
-          switch (cond.operator) {
-            case "equals": q = q.eq(col, Number(val)); break;
-            case "not_equals": q = q.neq(col, Number(val)); break;
-            case "gt": q = q.gt(col, Number(val)); break;
-            case "gte": q = q.gte(col, Number(val)); break;
-            case "lt": q = q.lt(col, Number(val)); break;
-            case "lte": q = q.lte(col, Number(val)); break;
-            case "between": {
-              const { from, to } = val as { from: number; to: number };
-              q = q.gte(col, Number(from)).lte(col, Number(to));
-              break;
+          if (field.type === "text") {
+            const str = String(val ?? "").trim();
+            const esc = escapeIlikeValue(str);
+            switch (cond.operator) {
+              case "is": q = q.eq(col, str); compiled = true; break;
+              case "is_not": q = q.neq(col, str); compiled = true; break;
+              case "contains": q = q.ilike(col, `%${esc}%`); compiled = true; break;
+              case "does_not_contain": q = q.not(col, "ilike", `%${esc}%`); compiled = true; break;
+              case "starts_with": q = q.ilike(col, `${esc}%`); compiled = true; break;
+              case "ends_with": q = q.ilike(col, `%${esc}`); compiled = true; break;
+              case "is_empty": q = q.or(`${col}.is.null,${col}.eq.""`); compiled = true; break;
+              case "is_not_empty": q = q.not(col, "is", null).neq(col, ""); compiled = true; break;
             }
-            case "is_empty": q = q.is(col, null); break;
-          }
-        } else if (field.type === "date") {
-          if (cond.operator === "is_empty") {
-            q = q.is(col, null);
-          } else {
-            const range = resolveDateRange(cond.operator as CrmDateOperator, val, now);
-            if (cond.operator === "is_overdue") {
-              q = q.not(col, "is", null).lt(col, range.end!);
-            } else if (cond.operator === "before") {
-              q = q.lt(col, field.isTimestamp ? range.end! : range.exact!);
-            } else if (cond.operator === "after") {
-              q = q.gt(col, field.isTimestamp ? range.start! : range.exact!);
-            } else if (!field.isTimestamp && range.exact && (cond.operator === "is" || cond.operator === "today" || cond.operator === "yesterday" || cond.operator === "tomorrow")) {
-              q = q.eq(col, range.exact);
-            } else if (range.start && range.end) {
-              const s = field.isTimestamp ? range.start : range.start.slice(0, 10);
-              const e = field.isTimestamp ? range.end : range.end.slice(0, 10);
-              q = q.gte(col, s).lte(col, e);
+          } else if (field.type === "number") {
+            switch (cond.operator) {
+              case "equals": q = q.eq(col, Number(val)); compiled = true; break;
+              case "not_equals": q = q.neq(col, Number(val)); compiled = true; break;
+              case "gt": q = q.gt(col, Number(val)); compiled = true; break;
+              case "gte": q = q.gte(col, Number(val)); compiled = true; break;
+              case "lt": q = q.lt(col, Number(val)); compiled = true; break;
+              case "lte": q = q.lte(col, Number(val)); compiled = true; break;
+              case "between": {
+                const { from, to } = val as { from: number; to: number };
+                q = q.gte(col, Number(from)).lte(col, Number(to));
+                compiled = true;
+                break;
+              }
+              case "is_empty": q = q.is(col, null); compiled = true; break;
             }
-          }
-        } else if (field.type === "select") {
-          switch (cond.operator) {
-            case "is": q = q.eq(col, String(val)); break;
-            case "is_not": q = q.neq(col, String(val)); break;
-            case "is_any_of": q = q.in(col, val as string[]); break;
-            case "is_none_of": {
-              const list = (val as string[]).map(escapePostgrestLiteral).join(",");
-              q = q.not(col, "in", `(${list})`);
-              break;
+          } else if (field.type === "date") {
+            if (cond.operator === "is_empty") {
+              q = q.is(col, null);
+              compiled = true;
+            } else {
+              const range = resolveDateRange(cond.operator as CrmDateOperator, val, now, timeZone);
+              if (cond.operator === "is_overdue") {
+                const bound = field.isTimestamp ? range.end! : range.exact!;
+                q = q.not(col, "is", null).lt(col, bound);
+                if (field.overdueExclusionColumn) {
+                  q = q.is(field.overdueExclusionColumn, null);
+                }
+                compiled = true;
+              } else if (cond.operator === "before") {
+                q = q.lt(col, field.isTimestamp ? range.end! : range.exact!);
+                compiled = true;
+              } else if (cond.operator === "after") {
+                q = q.gt(col, field.isTimestamp ? range.start! : range.exact!);
+                compiled = true;
+              } else if (!field.isTimestamp && range.exact && (cond.operator === "is" || cond.operator === "today" || cond.operator === "yesterday" || cond.operator === "tomorrow")) {
+                q = q.eq(col, range.exact);
+                compiled = true;
+              } else if (!field.isTimestamp && cond.operator === "between") {
+                const { from, to } = val as { from: string; to: string };
+                q = q.gte(col, from).lte(col, to);
+                compiled = true;
+              } else if (range.start && range.end) {
+                q = q.gte(col, range.start).lte(col, range.end);
+                compiled = true;
+              }
             }
+          } else if (field.type === "select") {
+            switch (cond.operator) {
+              case "is": q = q.eq(col, String(val)); compiled = true; break;
+              case "is_not": q = q.neq(col, String(val)); compiled = true; break;
+              case "is_any_of": q = q.in(col, val as string[]); compiled = true; break;
+              case "is_none_of": {
+                const list = (val as string[]).map(escapePostgrestLiteral).join(",");
+                q = q.not(col, "in", `(${list})`);
+                compiled = true;
+                break;
+              }
+            }
+          } else if (field.type === "boolean") {
+            q = q.is(col, cond.operator === "is_true");
+            compiled = true;
           }
-        } else if (field.type === "boolean") {
-          q = q.is(col, cond.operator === "is_true");
+
+          if (!compiled) {
+            throw new Error(`Unsupported condition for "${field.label}" (${cond.operator}).`);
+          }
         }
       }
     }
@@ -649,5 +757,8 @@ export function applyCrmFilterQuery<T>(
   const ascending = (requestedSort && validSortField ? requestedSort.direction : definition.defaultSort.direction) === "asc";
 
   q = q.order(sortField, { ascending });
+  if (sortField !== "id") {
+    q = q.order("id", { ascending: true });
+  }
   return q as T;
 }
