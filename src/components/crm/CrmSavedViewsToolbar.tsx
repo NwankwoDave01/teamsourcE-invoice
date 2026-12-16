@@ -131,9 +131,9 @@ export function CrmSavedViewsToolbar({
   const sortableFields = definition.fields.filter((f) => f.sortable !== false);
 
   const handleSelectView = (viewId: string) => {
-    setSelectedViewId(viewId);
     const std = definition.standardViews.find((v) => v.id === viewId);
     if (std) {
+      setSelectedViewId(viewId);
       onFiltersChange(std.buildFilters(user?.id ?? null));
       onSortChange(std.sort);
       onVisibleColumnsChange(getDefaultVisibleColumns(moduleKey));
@@ -143,8 +143,11 @@ export function CrmSavedViewsToolbar({
     const saved = savedViews.find((v) => v.id === viewId);
     if (!saved) return;
     if (saved.hasInvalidFilters) {
-      toast.warning("Saved view had invalid filter rules and was reset safely.");
+      toast.error("This saved view contains invalid filter rules and cannot be applied. Recreate or delete the view.");
+      return;
     }
+
+    setSelectedViewId(viewId);
     onFiltersChange(saved.filters);
     onSortChange(saved.sort);
     onVisibleColumnsChange(saved.columns);

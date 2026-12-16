@@ -271,7 +271,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
       },
       { key: "details", column: "details", label: "Details", type: "text", nullable: true, sortable: false },
       { key: "assigned_user_id", column: "assigned_user_id", label: "Assigned user", type: "select", nullable: true, sortable: false, optionsSource: "users" },
-      { key: "due_at", column: "due_at", label: "Due date", type: "date", nullable: true, isTimestamp: true, supportsOverdue: true, sortable: true },
+      { key: "due_at", column: "due_at", label: "Due date", type: "date", nullable: true, isTimestamp: true, supportsOverdue: true, overdueExclusionColumn: "completed_at", sortable: true },
       { key: "completed_at", column: "completed_at", label: "Completion date", type: "date", nullable: true, isTimestamp: true, sortable: true },
       { key: "lead_id", column: "lead_id", label: "Related lead", type: "select", nullable: true, sortable: false, optionsSource: "leads" },
       { key: "contact_id", column: "contact_id", label: "Related contact", type: "select", nullable: true, sortable: false, optionsSource: "contacts" },

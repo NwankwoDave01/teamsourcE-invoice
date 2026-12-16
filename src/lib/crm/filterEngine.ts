@@ -291,11 +291,18 @@ export function validateFilterConfig(
   config: CrmFilterConfig,
   fields: CrmFieldDefinition[]
 ): { valid: true } | { valid: false; errors: string[] } {
-  if (!config || config.version !== 1 || (config.match !== "all" && config.match !== "any") || !Array.isArray(config.conditions)) {
+  if (!config || typeof config !== "object" || Array.isArray(config)
+    || config.version !== 1
+    || (config.match !== "all" && config.match !== "any")
+    || !Array.isArray(config.conditions)) {
     return { valid: false, errors: ["Malformed filter configuration."] };
   }
   const errors: string[] = [];
   for (const cond of config.conditions) {
+    if (!cond || typeof cond !== "object" || Array.isArray(cond)) {
+      errors.push("Malformed filter condition.");
+      continue;
+    }
     const err = validateCondition(cond, fields);
     if (err) errors.push(err);
   }
@@ -361,6 +368,11 @@ function getLocalDateParts(date: Date, timeZone: string): { year: number; month:
   const month = Number(parts.find((p) => p.type === "month")?.value);
   const day = Number(parts.find((p) => p.type === "day")?.value);
   return { year, month, day };
+}
+
+function toDateInTimeZone(utcIso: string, timeZone: string): string {
+  const { year, month, day } = getLocalDateParts(new Date(utcIso), timeZone);
+  return `${year}-${pad2(month)}-${pad2(day)}`;
 }
 
 function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
@@ -577,7 +589,9 @@ function buildPostgrestOrExpression(
       return [`and(${col}.gte.${escapePostgrestLiteral(from)},${col}.lte.${escapePostgrestLiteral(to)})`];
     }
     if (range.start && range.end) {
-      return [`and(${col}.gte.${escapePostgrestLiteral(range.start)},${col}.lte.${escapePostgrestLiteral(range.end)})`];
+      const start = field.isTimestamp ? range.start : toDateInTimeZone(range.start, timeZone);
+      const end = field.isTimestamp ? range.end : toDateInTimeZone(range.end, timeZone);
+      return [`and(${col}.gte.${escapePostgrestLiteral(start)},${col}.lte.${escapePostgrestLiteral(end)})`];
     }
   }
 
@@ -720,7 +734,9 @@ export function applyCrmFilterQuery<T>(
                 q = q.gte(col, from).lte(col, to);
                 compiled = true;
               } else if (range.start && range.end) {
-                q = q.gte(col, range.start).lte(col, range.end);
+                const start = field.isTimestamp ? range.start : toDateInTimeZone(range.start, timeZone);
+                const end = field.isTimestamp ? range.end : toDateInTimeZone(range.end, timeZone);
+                q = q.gte(col, start).lte(col, end);
                 compiled = true;
               }
             }

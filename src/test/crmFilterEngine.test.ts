@@ -35,6 +35,10 @@ describe("CRM advanced filter engine", () => {
     expect(validateCondition({ field: "full_name", operator: "gt", value: "10" }, leadFields)).toMatch(/not supported/);
     expect(validateCondition({ field: "full_name", operator: "is_empty" }, leadFields)).toMatch(/not supported/);
     expect(validateCondition({ field: "full_name", operator: "contains", value: "   " }, leadFields)).toMatch(/Enter a value/);
+    expect(validateFilterConfig({ version: 1, match: "all", conditions: [null] } as never, leadFields)).toEqual({
+      valid: false,
+      errors: ["Malformed filter condition."],
+    });
   });
 
   it("validates numeric and date between ranges", () => {
@@ -72,7 +76,8 @@ describe("CRM advanced filter engine", () => {
     expect(calls).toContainEqual({ method: "eq", args: ["status", "Qualified"] });
     expect(calls).toContainEqual({ method: "ilike", args: ["business_name", "%Lagos%"] });
     expect(calls).toContainEqual({ method: "is", args: ["follow_up_at", null] });
-    expect(calls[calls.length - 1]).toEqual({ method: "order", args: ["full_name", { ascending: true }] });
+    expect(calls).toContainEqual({ method: "order", args: ["full_name", { ascending: true }] });
+    expect(calls[calls.length - 1]).toEqual({ method: "order", args: ["id", { ascending: true }] });
   });
 
   it("compiles ANY (OR) conditions safely into a single PostgREST .or() clause", () => {
@@ -97,10 +102,36 @@ describe("CRM advanced filter engine", () => {
     expect(resolveDateRange("today", undefined, now).exact).toBe("2026-06-17");
     expect(resolveDateRange("yesterday", undefined, now).exact).toBe("2026-06-16");
     expect(resolveDateRange("tomorrow", undefined, now).exact).toBe("2026-06-18");
-    expect(resolveDateRange("this_month", undefined, now)).toEqual({
+    expect(resolveDateRange("this_month", undefined, now, "UTC")).toEqual({
       start: "2026-06-01T00:00:00.000Z",
       end: "2026-06-30T23:59:59.999Z",
     });
+  });
+
+  it("uses local calendar-day values for DATE fields in timezone-based month filters", () => {
+    const { q, calls } = createMockQuery();
+    applyCrmFilterQuery(q, CRM_MODULE_REGISTRY.deals, {
+      filters: {
+        version: 1,
+        match: "all",
+        conditions: [{ field: "expected_close_date", operator: "this_month" }],
+      },
+      now: new Date("2026-06-17T23:30:00.000Z"),
+      timeZone: "Africa/Lagos",
+    });
+
+    expect(calls).toContainEqual({ method: "gte", args: ["expected_close_date", "2026-06-01"] });
+    expect(calls).toContainEqual({ method: "lte", args: ["expected_close_date", "2026-06-30"] });
+  });
+
+  it("excludes completed activities from overdue filters", () => {
+    const { q, calls } = createMockQuery();
+    applyCrmFilterQuery(q, CRM_MODULE_REGISTRY.activities, {
+      filters: { version: 1, match: "all", conditions: [{ field: "due_at", operator: "is_overdue" }] },
+      now: new Date("2026-06-17T12:00:00.000Z"),
+      timeZone: "UTC",
+    });
+    expect(calls).toContainEqual({ method: "is", args: ["completed_at", null] });
   });
 
   it("rejects malformed saved filter JSON and preserves locked columns & valid sort", () => {
@@ -108,6 +139,7 @@ describe("CRM advanced filter engine", () => {
     expect(parseSavedFilterConfig(null, leadFields)).toBeNull();
     expect(parseSavedFilterConfig({ version: 2, match: "all", conditions: [] }, leadFields)).toBeNull();
     expect(parseSavedFilterConfig({ version: 1, match: "all", conditions: [{ field: "evil_sql", operator: "is", value: "1" }] }, leadFields)).toBeNull();
+    expect(parseSavedFilterConfig({ version: 1, match: "all", conditions: [null] }, leadFields)).toBeNull();
 
     const valid = parseSavedFilterConfig(
       { version: 1, match: "all", conditions: [{ field: "status", operator: "is_any_of", value: ["New", "Qualified"] }] },
