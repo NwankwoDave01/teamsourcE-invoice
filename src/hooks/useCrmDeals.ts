@@ -2,6 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import type { CrmDeal, CrmDealStageHistory, CrmPipeline, CrmPipelineStage } from "@/integrations/supabase/appSchema";
+import { applyCrmFilterQuery, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
+import type { CrmListQueryOptions } from "./useCrm";
 
 export type CrmDealCreateInput = Pick<CrmDeal,
   "pipeline_id" | "stage_id" | "account_id" | "contact_id" | "title" | "description" | "amount" | "currency" | "owner_id" | "expected_close_date"
@@ -13,17 +16,16 @@ export type CrmPipelineStageCreateInput = Pick<CrmPipelineStage,
   "company_id" | "pipeline_id" | "name" | "position" | "probability" | "is_won" | "is_lost" | "is_active"
 >;
 
-export function useCrmDeals(pipelineId?: string) {
+export function useCrmDeals(pipelineId?: string, options?: CrmListQueryOptions) {
   const { companyId, user } = useAuth();
   return useQuery({
-    queryKey: ["crm-deals", companyId, user?.id, pipelineId ?? "all"],
+    queryKey: ["crm-deals", companyId, user?.id, pipelineId ?? "all", options?.search ?? "", options?.filters ?? null, options?.sort ?? null],
     enabled: Boolean(companyId && user),
     queryFn: async () => {
       if (!companyId) throw new Error("An active company is required.");
-      let query = supabase.from("crm_deals").select("*").eq("company_id", companyId)
-        .order("expected_close_date", { ascending: true, nullsFirst: false })
-        .order("created_at", { ascending: false });
-      if (pipelineId) query = query.eq("pipeline_id", pipelineId);
+      let base = supabase.from("crm_deals").select("*").eq("company_id", companyId);
+      if (pipelineId) base = base.eq("pipeline_id", pipelineId);
+      const query = applyCrmFilterQuery(base, CRM_MODULE_REGISTRY.deals, options);
       const { data, error } = await query;
       if (error) throw error;
       return (data ?? []) as CrmDeal[];

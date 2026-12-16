@@ -218,6 +218,23 @@ export type CrmDealStageHistory = {
   change_reason: string | null;
   changed_at: string;
 };
+export type CrmModuleKey = "leads" | "contacts" | "deals" | "activities";
+export type CrmSavedViewVisibility = "personal" | "shared";
+export type CrmSavedView = {
+  id: string;
+  company_id: string;
+  module_key: CrmModuleKey;
+  name: string;
+  visibility: CrmSavedViewVisibility;
+  filters: Json;
+  columns: Json;
+  sort: Json;
+  is_default: boolean;
+  created_by: string;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
 // Reporting views verified on the connected accounting backend (read-only).
 
 type Num = number | string;
@@ -234,7 +251,7 @@ type ViewDef<R> = { Row: R; Relationships: [] };
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -362,6 +379,12 @@ export type AppDatabase = Omit<Database, "public"> & {
         Row: CrmDealStageHistory;
         Insert: never;
         Update: never;
+        Relationships: [];
+      };
+      crm_saved_views: {
+        Row: CrmSavedView;
+        Insert: Omit<CrmSavedView, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
+        Update: Partial<Omit<CrmSavedView, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
         Relationships: [];
       };
     };

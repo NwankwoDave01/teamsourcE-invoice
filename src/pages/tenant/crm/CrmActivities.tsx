@@ -1,20 +1,22 @@
-﻿import { useMemo, useState } from "react";
-import { CalendarClock, Check, Clock3, Loader2, Plus, Search } from "lucide-react";
+import { useMemo, useState } from "react";
+import { CalendarClock, Check, Clock3, Loader2, Plus } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
+import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { useCustomers } from "@/hooks/useCompanyData";
+import { useCustomers, useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmActivity, useCrmActivities, useCrmContacts, useCrmLeads, useUpdateCrmActivity } from "@/hooks/useCrm";
 import type { CrmActivity, CrmContact, CrmLead } from "@/integrations/supabase/appSchema";
 import type { DBCustomer } from "@/hooks/useCompanyData";
+import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 
 const emptyActivities: CrmActivity[] = [];
 const emptyLeads: CrmLead[] = [];
@@ -33,10 +35,14 @@ export default function CrmActivities() {
   const initialContactId = searchParams.get("contact") ?? undefined;
   const [dialogOpen, setDialogOpen] = useState(Boolean(initialLeadId || initialContactId));
   const [search, setSearch] = useState("");
-  const activitiesQuery = useCrmActivities();
+  const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
+  const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.activities.defaultSort);
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(() => getDefaultVisibleColumns("activities"));
+  const activitiesQuery = useCrmActivities({ search, filters, sort });
   const leadsQuery = useCrmLeads();
   const contactsQuery = useCrmContacts();
   const customersQuery = useCustomers();
+  const teamQuery = useTeam();
   const createActivity = useCreateCrmActivity();
   const updateActivity = useUpdateCrmActivity();
   const activities = activitiesQuery.data ?? emptyActivities;
@@ -56,11 +62,13 @@ export default function CrmActivities() {
     for (const contact of contacts) names.set(`contact:${contact.id}`, contact.full_name);
     return names;
   }, [customers, contacts, leads]);
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return activities.filter((activity) => !query || [activity.subject, activity.details, activity.activity_type]
-      .some((value) => value?.toLowerCase().includes(query)));
-  }, [activities, search]);
+  const dynamicOptions = useMemo(() => ({
+    users: (teamQuery.data?.members ?? []).map((m) => ({ value: m.user_id, label: m.display_name || m.email || "Team member" })),
+    leads: leads.map((l) => ({ value: l.id, label: l.business_name || l.full_name })),
+    contacts: contacts.map((c) => ({ value: c.id, label: c.full_name })),
+    customers: customers.map((c) => ({ value: c.id, label: c.name })),
+  }), [teamQuery.data?.members, leads, contacts, customers]);
+  const filtered = activities;
 
   const saveActivity = async (input: Parameters<typeof createActivity.mutateAsync>[0]) => {
     try { await createActivity.mutateAsync(input); toast.success("Activity saved"); }
@@ -77,7 +85,22 @@ export default function CrmActivities() {
       <CrmNavigation />
       <main className="flex flex-col gap-4 p-6">
         {(activitiesQuery.isError || leadsQuery.isError || contactsQuery.isError || customersQuery.isError) && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">CRM activity data could not be loaded. Confirm your company access and CRM database connection.</p>}
-        <div className="relative"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search activities" placeholder="Search activity and follow-up history" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" /></div>
+        <Card className="p-3">
+          <CrmSavedViewsToolbar
+            moduleKey="activities"
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search activity subject or details"
+            filters={filters}
+            onFiltersChange={setFilters}
+            sort={sort}
+            onSortChange={setSort}
+            visibleColumns={visibleColumns}
+            onVisibleColumnsChange={setVisibleColumns}
+            showColumnSelector={false}
+            dynamicOptions={dynamicOptions}
+          />
+        </Card>
         <section aria-label="Activity history" className="flex flex-col gap-3">
           {activitiesQuery.isLoading ? <Card><CardContent className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity history</CardContent></Card>
             : filtered.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 p-12 text-center"><span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><Clock3 className="h-5 w-5" /></span><div><h2 className="font-medium">{activities.length ? "No activities match your search" : "No activities recorded"}</h2><p className="mt-1 text-sm text-muted-foreground">Calls, emails, meetings, notes and follow-up tasks appear here.</p></div>{!activities.length && <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button>}</CardContent></Card>
