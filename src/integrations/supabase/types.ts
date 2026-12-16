@@ -312,6 +312,9 @@ export type Database = {
           hsn_code: string | null
           id: string
           invoice_id: string
+          item_type: string
+          isic_code: string | null
+          service_category: string | null
           item_classification_code: string | null
           line_total: number
           net_amount: number | null
@@ -334,6 +337,9 @@ export type Database = {
           hsn_code?: string | null
           id?: string
           invoice_id: string
+          item_type?: string
+          isic_code?: string | null
+          service_category?: string | null
           item_classification_code?: string | null
           line_total?: number
           net_amount?: number | null
@@ -355,6 +361,9 @@ export type Database = {
           hsn_code?: string | null
           id?: string
           invoice_id?: string
+          item_type?: string
+          isic_code?: string | null
+          service_category?: string | null
           item_classification_code?: string | null
           line_total?: number
           net_amount?: number | null
@@ -564,6 +573,9 @@ export type Database = {
           created_at: string
           hsn_code: string | null
           id: string
+          item_type: string
+          isic_code: string | null
+          service_category: string | null
           item_classification_code: string | null
           name: string
           price: number
@@ -583,6 +595,9 @@ export type Database = {
           created_at?: string
           hsn_code?: string | null
           id?: string
+          item_type?: string
+          isic_code?: string | null
+          service_category?: string | null
           item_classification_code?: string | null
           name: string
           price?: number
@@ -601,6 +616,9 @@ export type Database = {
           created_at?: string
           hsn_code?: string | null
           id?: string
+          item_type?: string
+          isic_code?: string | null
+          service_category?: string | null
           item_classification_code?: string | null
           name?: string
           price?: number

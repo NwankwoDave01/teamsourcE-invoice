@@ -1,72 +1,108 @@
 openapi: 3.1.0
 info:
-  title: TS-Flow NRS System Integrator API Reference
-  version: 1.0.0
-  summary: Technical reference for TS-Flow invoice validation, signing, reference data and QR/PDF processing.
-  description: '## Scope
+  title: TS-Flow NRS Invoice API Reference
+  version: 1.1.0
+  summary: Complete TS-Flow NRS invoice reference for IRN validation, invoice validation/signing, payment updates, confirmation, downloads and reference data.
+  description: |
+    ## Scope
 
+    This reference documents the NRS invoice API operations used in an electronic-invoicing
+    lifecycle: Validate IRN, Validate Invoice, Sign Invoice, Update Invoice, Confirm Invoice,
+    and Download Invoice. NRS documents some operations under its Access Point Provider (APP)
+    interface; they are included here so integrators can consult one complete endpoint reference.
 
-    TS-Flow operates as an NRS **System Integrator (SI)** for invoice validation and signing. TS-Flow creates invoice
-    records inside the ERP, prepares an NRS invoice payload, calls NRS validation, then calls NRS signing with the
-    same mapped body. After NRS signing succeeds, TS-Flow generates and stores the QR image and downloadable PDF.
+    TS-Flow currently performs invoice validation and signing through its NRS System Integrator
+    workflow. The additional operations are documented as direct NRS upstream endpoints; their
+    inclusion does not mean TS-Flow exposes a local proxy route for each operation. TS-Flow
+    creates invoice records in its ERP. No separate NRS invoice-create endpoint is introduced
+    by this reference.
 
-
-    **Create is an ERP operation, not a separate NRS SI endpoint.** The documented NRS SI operations are Validate
-    and Sign. NRS invoice download is documented under the APP interface and is shown separately as an out-of-scope
-    reference.
-
+    After successful NRS signing, TS-Flow generates and stores the taxpayer QR image and
+    produces its own downloadable PDF. The NRS Download operation returns encrypted invoice
+    data and is not the same thing as TS-Flow's locally generated PDF.
 
     ## Verified invoice specimen
 
+    The payload examples are sourced from ERP invoice INV202600078-A66F5328-20261210
+    (issued 10 December 2026). Public examples preserve the source JSON structure while
+    redacting direct contact and Tax ID fields. The exact unredacted JSON is held separately
+    in the restricted NRS review folder.
 
-    The payload examples are sourced from ERP invoice `INV202600078-A66F5328-20261210` (issued 10 December 2026).
-    The public examples preserve the source JSON structure but redact direct contact and Tax ID fields. The exact
-    original ERP JSON is supplied separately in the restricted NRS review folder.
-
-
-    The QR image shown in the accompanying ReDoc page is the encrypted QR payload stored by TS-Flow for this same
-    IRN. The associated database record is marked Signed and records an NRS signing response of HTTP 201.
-
+    The QR image shown in ReDoc is the encrypted QR payload stored by TS-Flow for the same
+    IRN. The associated database record is marked Signed and records an NRS signing response
+    of HTTP 201.
 
     ## Source and version basis
 
-
-    NRS Developer Documentation v1.1, the NRS April 2026 API changelog, and the current TS-Flow `nrs-submit` / `nrs-sync`
-    implementation. Resource examples are short excerpts from the official NRS documentation, not hard-coded full
-    catalogues.
-
+    NRS Developer Documentation v1.1, the NRS API changelog, the NRS/FIRS technical description
+    for Validate IRN, and the current TS-Flow implementation. Resource examples are
+    non-exhaustive excerpts; retrieve the current full catalogues from NRS.
 
     ## Environments
 
+    - Sandbox: https://sandbox.einvoice.nrs.gov.ng
+    - Production: https://einvoice.nrs.gov.ng
 
-    - Sandbox: `https://sandbox.einvoice.nrs.gov.ng`
+    Sandbox and production credentials are separate.
 
-    - Production: `https://einvoice.nrs.gov.ng`
-
-
-    Sandbox and production credentials are separate.'
 servers:
 - url: https://sandbox.einvoice.nrs.gov.ng
   description: NRS Sandbox (testing)
 - url: https://einvoice.nrs.gov.ng
   description: NRS Production (live transactions)
 tags:
-- name: Invoice validation and signing
-  description: NRS System Integrator endpoints used by TS-Flow.
+- name: Invoice operations
+  description: NRS invoice lifecycle endpoints, including IRN validation, invoice validation, signing, update, confirmation and download.
 - name: Reference data
   description: NRS master-data resources used to populate standardized invoice fields.
-- name: APP reference - outside the TS-Flow SI workflow
-  description: NRS APP capability documented for boundary clarification only; not implemented in the TS-Flow SI
-    workflow.
 paths:
+  /api/v1/invoice/irn/validate:
+    post:
+      operationId: validateIrn
+      tags:
+      - Invoice operations
+      summary: Validate an IRN
+      description: Validates the integrity of the computed IRN using the invoice reference, NRS business ID, and IRN. The example Business ID is a dummy UUID and must be replaced with the taxpayer's NRS-issued ID. This is
+        separate from POST /api/v1/invoice/validate, which validates the full invoice payload.
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceIrnValidationRequest'
+            example:
+              invoice_reference: INV001
+              business_id: "00000000-0000-4000-8000-000000000000"
+              irn: INV001-94ND90NR-20240611
+      responses:
+        '200':
+          description: IRN validation passed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NrsOkResponse'
+              example:
+                code: 200
+                data:
+                  ok: true
+        '400':
+          description: Invalid request or IRN/business identifier combination. NRS does not publish one fixed error body for all validation failures.
+        '401':
+          description: Missing or invalid NRS API credentials.
+        5XX:
+          description: NRS or upstream service error.
   /api/v1/invoice/validate:
     post:
+      operationId: validateInvoice
       tags:
-      - Invoice validation and signing
+      - Invoice operations
       summary: Validate an invoice
       description: Validates the invoice JSON against the NRS schema and business rules. TS-Flow calls this operation
         before signing. The same mapped invoice body is then sent to the signing operation.
-      security: &id001
+      security:
       - NRSApiKey: []
         NRSApiSecret: []
       requestBody:
@@ -98,12 +134,15 @@ paths:
           description: Upstream or service error. Do not continue to signing if validation is unsuccessful.
   /api/v1/invoice/sign:
     post:
+      operationId: signInvoice
       tags:
-      - Invoice validation and signing
+      - Invoice operations
       summary: Sign a validated invoice
       description: Submits the same invoice JSON object that passed validation for NRS cryptographic signing. TS-Flow
         generates the taxpayer QR image and downloadable PDF locally after NRS confirms signing.
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       requestBody:
         required: true
         content:
@@ -132,12 +171,181 @@ paths:
         5XX:
           description: Signing outcome may be indeterminate. Reconcile the IRN with NRS before retrying; do not
             blindly resubmit.
+  /api/v1/invoice/update/{IRN}:
+    patch:
+      operationId: updateInvoicePaymentStatus
+      tags:
+      - Invoice operations
+      summary: Update invoice payment status
+      description: Updates payment status for an existing invoice. NRS documents XML elements PaymentStatus, Amount, and
+        Reference. NRS's April 2026 changelog also publishes the JSON request shape and partial-payment rules.
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
+      parameters:
+      - name: IRN
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 80
+        description: Invoice Reference Number of the invoice to update.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceUpdateRequest'
+            example:
+              payment_status: PARTIAL
+              reference: payment_reference_or_note
+              amount: 4000
+          application/xml:
+            schema:
+              type: string
+              description: XML UpdateInvoice request body as shown in the NRS endpoint documentation.
+            example: |
+              <UpdateInvoice>
+                <PaymentStatus>REJECTED</PaymentStatus>
+                <Amount>4000</Amount>
+                <Reference>payment_reference_or_note</Reference>
+              </UpdateInvoice>
+      responses:
+        '200':
+          description: Update request accepted. NRS publishes the same successful response in JSON and XML formats.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NrsOkResponse'
+              example:
+                code: 200
+                data:
+                  ok: true
+            application/xml:
+              schema:
+                type: string
+              example: |
+                <Response>
+                  <code>200</code>
+                  <data>
+                    <ok>true</ok>
+                  </data>
+                </Response>
+        '401':
+          description: Missing or invalid NRS API credentials.
+        5XX:
+          description: NRS or upstream service error.
+  /api/v1/invoice/confirm/{IRN}:
+    get:
+      operationId: confirmInvoice
+      tags:
+      - Invoice operations
+      summary: Confirm invoice status
+      description: Retrieves invoice issue date, due date, sync date, payment status, transmission state, and delivery state.
+        No request body is required.
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
+      parameters:
+      - name: IRN
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 80
+        description: Invoice Reference Number to confirm.
+      responses:
+        '200':
+          description: Invoice status retrieved. NRS publishes JSON and XML response formats.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceConfirmResponse'
+              example:
+                code: 200
+                data:
+                  issue_date: '2024-05-14'
+                  due_date: '2024-06-14'
+                  sync_date: '2024-07-23'
+                  payment_status: PENDING
+                  transmitted: false
+                  delivered: true
+            application/xml:
+              schema:
+                type: string
+              example: |
+                <Response>
+                  <code>200</code>
+                  <data>
+                    <issue_date>2024-05-14</issue_date>
+                    <due_date>2024-06-14</due_date>
+                    <sync_date>2024-07-23</sync_date>
+                    <payment_status>PENDING</payment_status>
+                    <transmitted>false</transmitted>
+                    <delivered>true</delivered>
+                  </data>
+                </Response>
+        '401':
+          description: Missing or invalid NRS API credentials.
+        5XX:
+          description: NRS or upstream service error.
+  /api/v1/invoice/download/{IRN}:
+    get:
+      operationId: downloadInvoice
+      tags:
+      - Invoice operations
+      summary: Download an invoice
+      description: Downloads the encrypted invoice representation stored by NRS. This response is encrypted invoice data,
+        not a PDF. NRS documents the download operation under its APP API pages.
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
+      parameters:
+      - name: IRN
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 80
+        description: Invoice Reference Number to download.
+      responses:
+        '200':
+          description: Encrypted NRS invoice data. The encrypted data example is abbreviated as shown in the NRS documentation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDownloadResponse'
+              example:
+                code: 200
+                data:
+                  iv_hex: "7a315656674838902736c43436763572209"
+                  pub: "g5nSzZwj4bdvw668292ypyNTA"
+                  data: "FLPzg3aMqR-Rvm7mNDXSZvYfiU0m7QgReEJjJiLncC81vj-jsGbQi4vy................"
+            application/xml:
+              schema:
+                type: string
+              example: |
+                <Response>
+                  <code>200</code>
+                  <data>
+                    <iv_hex>7a315656674838902736c43436763572209</iv_hex>
+                    <pub>g5nSzZwj4bdvw668292ypyNTA</pub>
+                    <data>FLPzg3aMqR-Rvm7mNDXSZvYfiU0m7QgReEJjJiLncC81vj-jsGbQi4vy................</data>
+                  </data>
+                </Response>
+        '401':
+          description: Missing or invalid NRS API credentials.
+        5XX:
+          description: NRS or upstream service error.
   /api/v1/invoice/resources/currencies:
     get:
+      operationId: getInvoiceCurrencies
       tags:
       - Reference data
       summary: Get currencies
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: NRS currency resource list. The example is a non-exhaustive excerpt of representative currency entries.
@@ -276,10 +484,13 @@ paths:
           description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/invoice-types:
     get:
+      operationId: getInvoiceTypes
       tags:
       - Reference data
       summary: Get invoice types
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: Invoice type codes and labels.
@@ -332,13 +543,16 @@ paths:
           description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/payment_means:
     get:
+      operationId: getPaymentMeansUnderscorePath
       tags:
       - Reference data
       summary: Get payment means (NRS published path)
       description: This underscore form is the path currently shown in the NRS public documentation. The current
         TS-Flow nrs-sync source uses the hyphenated path shown in the following compatibility operation. Confirm
         the accepted path with NRS before changing the ERP integration.
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: NRS payment means list.
@@ -375,12 +589,15 @@ paths:
           description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/payment-means:
     get:
+      operationId: getPaymentMeansHyphenPath
       tags:
       - Reference data
       summary: Get payment means (current TS-Flow path)
       description: This is the exact path currently called by the deployed TS-Flow reference synchronizer. NRS public
         documentation displays the underscore variant.
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: Observed resource format excerpt.
@@ -393,10 +610,13 @@ paths:
           description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/tax-categories:
     get:
+      operationId: getTaxCategories
       tags:
       - Reference data
       summary: Get tax categories
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: NRS tax category codes and descriptions.
@@ -459,10 +679,13 @@ paths:
           description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/hs-codes:
     get:
+      operationId: getHsCodes
       tags:
       - Reference data
       summary: Get Harmonized System product codes
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: NRS product classification resource. The response below is a short excerpt.
@@ -495,10 +718,13 @@ paths:
           description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/services-codes:
     get:
+      operationId: getServicesCodes
       tags:
       - Reference data
       summary: Get service classification codes
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: NRS service classification resource. The response below is a short excerpt.
@@ -535,13 +761,16 @@ paths:
           description: Missing or invalid NRS API credentials.
   /api/v1/invoice/resources/invoice-quantity-codes:
     get:
+      operationId: getInvoiceQuantityCodes
       tags:
       - Reference data
       summary: Get invoice quantity codes
       description: Official NRS resource introduced in the April 2026 changelog to standardize price_unit values
         (for example EA, KGM and LTR). This endpoint is documented for completeness; it is not included in the current
         TS-Flow nrs-sync endpoint list.
-      security: *id001
+      security:
+      - NRSApiKey: []
+        NRSApiSecret: []
       responses:
         '200':
           description: Official NRS quantity-code resource. Example excerpt.
@@ -583,40 +812,6 @@ paths:
                 description: gram per cubic centimetre
         '401':
           description: Missing or invalid NRS API credentials.
-  /api/v1/invoice/download/{IRN}:
-    get:
-      tags:
-      - APP reference - outside the TS-Flow SI workflow
-      summary: Download an invoice (NRS APP operation)
-      description: NRS documents this operation under Access Point Provider (APP) APIs, not the System Integrator
-        validate-and-sign flow implemented by TS-Flow. Included to clarify the NRS download terminology; TS-Flow
-        creates its own PDF locally after SI signing.
-      security: *id001
-      parameters:
-      - name: IRN
-        in: path
-        required: true
-        schema:
-          type: string
-          maxLength: 80
-        description: Invoice Reference Number.
-      responses:
-        '200':
-          description: NRS APP download response containing encrypted invoice fields such as iv_hex, pub and data.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AppInvoiceDownloadResponse'
-              example:
-                code: 200
-                data:
-                  iv_hex: <NRS response IV>
-                  pub: <NRS public value>
-                  data: <encrypted invoice payload>
-        '401':
-          description: Missing or invalid NRS API credentials.
-        '404':
-          description: Invoice IRN was not found or is not available for APP download.
 components:
   securitySchemes:
     NRSApiKey:
@@ -840,9 +1035,8 @@ components:
           type: number
     InvoiceLine:
       type: object
+      description: Each invoice line must contain the goods classification pair or the service classification pair. The classification pair depends on what is being invoiced.
       required:
-      - hsn_code
-      - product_category
       - invoiced_quantity
       - line_extension_amount
       - item
@@ -852,8 +1046,25 @@ components:
           type: integer
         hsn_code:
           type: string
+          minLength: 1
+          maxLength: 7
+          description: Mandatory when the line represents a good.
         product_category:
           type: string
+          minLength: 1
+          maxLength: 255
+          description: Mandatory when the line represents a good.
+        isic_code:
+          type: string
+          minLength: 4
+          maxLength: 4
+          pattern: '^\d{4}$'
+          description: Mandatory when the line represents a service; four-digit ISIC code.
+        service_category:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Mandatory when the line represents a service.
         discount_rate:
           type: number
         discount_amount:
@@ -891,6 +1102,44 @@ components:
               type: number
             price_unit:
               type: string
+      oneOf:
+      - title: Goods line
+        required:
+        - hsn_code
+        - product_category
+        not:
+          anyOf:
+          - required: [isic_code]
+          - required: [service_category]
+      - title: Service line
+        required:
+        - isic_code
+        - service_category
+        not:
+          anyOf:
+          - required: [hsn_code]
+          - required: [product_category]
+      oneOf:
+      - type: object
+        required: [hsn_code, product_category]
+        properties:
+          hsn_code:
+            type: string
+            maxLength: 7
+          product_category:
+            type: string
+            maxLength: 255
+      - type: object
+        required: [isic_code, service_category]
+        properties:
+          isic_code:
+            type: string
+            minLength: 4
+            maxLength: 4
+            pattern: '^\d{4}$'
+          service_category:
+            type: string
+            maxLength: 255
     ValidateResponse:
       type: object
       properties:
@@ -970,15 +1219,108 @@ components:
           code: { type: string }
           name: { type: string }
           description: { type: string }
-    AppInvoiceDownloadResponse:
+    InvoiceIrnValidationRequest:
+      type: object
+      additionalProperties: false
+      required: [invoice_reference, business_id, irn]
+      properties:
+        invoice_reference:
+          type: string
+          description: Taxpayer's invoice reference from the originating ERP.
+        business_id:
+          type: string
+          format: uuid
+          description: NRS-registered business identifier associated with the IRN.
+        irn:
+          type: string
+          maxLength: 80
+          description: Invoice Reference Number being validated.
+    NrsOkResponse:
       type: object
       required: [code, data]
       properties:
-        code: { type: integer }
+        code:
+          type: integer
+          example: 200
+        data:
+          type: object
+          required: [ok]
+          properties:
+            ok:
+              type: boolean
+              example: true
+    InvoiceUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [payment_status]
+      properties:
+        payment_status:
+          type: string
+          enum: [PENDING, PAID, REJECTED, PARTIAL]
+        reference:
+          type: string
+          description: Optional payment reference or note.
+        amount:
+          type: number
+          exclusiveMinimum: 0
+          description: Required for PARTIAL. Omit when updating the status to PAID.
+      allOf:
+      - if:
+          properties:
+            payment_status:
+              const: PARTIAL
+          required: [payment_status]
+        then:
+          required: [amount]
+          properties:
+            amount:
+              type: number
+              exclusiveMinimum: 0
+    InvoiceConfirmResponse:
+      type: object
+      required: [code, data]
+      properties:
+        code:
+          type: integer
+          example: 200
+        data:
+          type: object
+          required: [issue_date, due_date, sync_date, payment_status, transmitted, delivered]
+          properties:
+            issue_date:
+              type: string
+              format: date
+            due_date:
+              type: string
+              format: date
+            sync_date:
+              type: string
+              format: date
+            payment_status:
+              type: string
+              enum: [PENDING, PAID, REJECTED, PARTIAL]
+            transmitted:
+              type: boolean
+            delivered:
+              type: boolean
+    InvoiceDownloadResponse:
+      type: object
+      required: [code, data]
+      properties:
+        code:
+          type: integer
+          example: 200
         data:
           type: object
           required: [iv_hex, pub, data]
           properties:
-            iv_hex: { type: string }
-            pub: { type: string }
-            data: { type: string }
+            iv_hex:
+              type: string
+              example: "7a315656674838902736c43436763572209"
+            pub:
+              type: string
+              example: "g5nSzZwj4bdvw668292ypyNTA"
+            data:
+              type: string
+              description: Base64URL-encoded encrypted invoice data. The NRS example is intentionally abbreviated.
+              example: "FLPzg3aMqR-Rvm7mNDXSZvYfiU0m7QgReEJjJiLncC81vj-jsGbQi4vy................"

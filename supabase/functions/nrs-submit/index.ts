@@ -3,6 +3,7 @@ import forge from "npm:node-forge@1.3.1";
 import QRCode from "npm:qrcode@1.5.4";
 import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
 import { toNrsPaymentStatus } from "../_shared/nrsPaymentStatus.ts";
+import { deriveInvoiceKind, mapNrsLineClassification } from "../_shared/nrsMap.ts";
 import {
   createNrsMonetaryTotals,
   validateNrsInvoiceAmounts,
@@ -268,6 +269,21 @@ function validateInput(
     if (!String(line.description ?? "").trim()) {
       errors.push(`Line ${index + 1}: description is required`);
     }
+
+    const itemType = String(line.item_type ?? "goods").trim().toLowerCase();
+    if (itemType === "service") {
+      const isicCode = String(line.isic_code ?? "").trim();
+      const serviceCategory = String(line.service_category ?? "").trim();
+      if (!/^\d{4}$/.test(isicCode)) errors.push(`Line ${index + 1}: service requires a four-digit NRS ISIC code`);
+      if (!serviceCategory || serviceCategory.length > 255) errors.push(`Line ${index + 1}: service_category is required and must not exceed 255 characters`);
+    } else if (itemType === "goods") {
+      const hsnCode = String(line.hsn_code ?? line.item_classification_code ?? "").trim();
+      const productCategory = String(line.product_category ?? "").trim();
+      if (!hsnCode || hsnCode.length > 7) errors.push(`Line ${index + 1}: goods requires an NRS HSN code of 1 to 7 characters`);
+      if (!productCategory || productCategory.length > 255) errors.push(`Line ${index + 1}: product_category is required and must not exceed 255 characters`);
+    } else {
+      errors.push(`Line ${index + 1}: item_type must be goods or service`);
+    }
   }
 
   errors.push(...validateNrsInvoiceAmounts(invoice, lines));
@@ -306,26 +322,9 @@ function buildPayload(
         position:
           line.position ?? index,
 
-        // NRS requires HSN in ####.## format.
-        hsn_code: (() => {
-          const stored = String(
-            line.hsn_code ?? line.item_classification_code ?? "",
-          ).trim();
-          if (/^\d{4}\.\d{2}$/.test(stored)) return stored;
-          if (/^\d{4}$/.test(stored)) return stored + ".00";
-          if (/rice/i.test(String(line.description ?? ""))) return "1006.30";
-          return undefined;
-        })(),
+        // Exactly one classification pair is emitted for each line type.
+        ...mapNrsLineClassification(line),
 
-        // NRS requires product_category on each invoice line.
-        product_category: (() => {
-          const stored = String(line.product_category ?? "").trim();
-          if (/rice/i.test(String(line.description ?? "")) &&
-              /growing of rice/i.test(stored)) {
-            return "Cereals; rice";
-          }
-          return stored || line.description;
-        })(),
 
         discount_rate:
           quantity * unitPrice
@@ -505,10 +504,7 @@ function buildPayload(
 
     invoice_type_code: invoiceTypeCode,
 
-    invoice_kind:
-      invoice.invoice_kind ??
-      invoice.transaction_type ??
-      "B2B",
+    invoice_kind: deriveInvoiceKind(invoice, lines),
 
     payment_status:
       toNrsPaymentStatus(invoice.nrs_payment_status),

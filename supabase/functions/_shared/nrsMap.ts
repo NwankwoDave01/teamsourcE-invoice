@@ -40,17 +40,36 @@ export function omitEmpty(value: unknown): unknown {
   return value === null || value === undefined || value === "" ? undefined : value;
 }
 
-/** PRODUCT / SERVICE / MIXED derived from the line classification data we hold. */
-export function deriveInvoiceKind(invoice: AnyRow, lines: AnyRow[]): string {
-  const explicit = typeof invoice?.invoice_kind === "string" ? invoice.invoice_kind.trim().toUpperCase() : "";
-  if (explicit) return explicit;
-  if (!lines || lines.length === 0) return "";
-  const flags = lines.map((l) => {
-    const cat = String(l?.product_category ?? "").trim().toUpperCase();
-    if (cat === "SERVICE") return "SERVICE";
-    if (cat === "PRODUCT") return "PRODUCT";
-    return l?.hsn_code || l?.item_classification_code ? "PRODUCT" : "SERVICE";
+/** Map an ERP line to exactly one of the NRS goods/service classification shapes. */
+export function mapNrsLineClassification(line: AnyRow): AnyRow {
+  const itemType = String(line?.item_type ?? "goods").trim().toLowerCase();
+  if (itemType === "service") {
+    return omitEmpty({
+      isic_code: line?.isic_code ?? null,
+      service_category: line?.service_category ?? null,
+    }) as AnyRow;
+  }
+  return omitEmpty({
+    hsn_code: (() => {
+      const value = String(line?.hsn_code ?? line?.item_classification_code ?? "").trim();
+      return /^\d{4}$/.test(value) ? `${value}.00` : value || null;
+    })(),
+    product_category: line?.product_category ?? null,
+  }) as AnyRow;
+}
+
+/** PRODUCT / SERVICE / MIXED derived from the explicit invoice-line item type. */
+export function deriveInvoiceKind(_invoice: AnyRow, lines: AnyRow[]): string {
+  // NRS invoice_kind is PRODUCT / SERVICE / MIXED. B2B/B2C belongs to the
+  // transaction/customer context and must never override line classification.
+  if (!Array.isArray(lines) || lines.length === 0) return "";
+  const flags = lines.map((line) => {
+    const itemType = String(line?.item_type ?? "goods").trim().toLowerCase();
+    if (itemType === "service") return "SERVICE";
+    if (itemType === "goods") return "PRODUCT";
+    return "";
   });
+  if (flags.some((flag) => !flag)) return "";
   const unique = Array.from(new Set(flags));
   return unique.length === 1 ? unique[0] : "MIXED";
 }
@@ -116,8 +135,7 @@ export function mapLine(line: AnyRow, index: number, currency: string): MappedLi
     taxableAmount: taxable,
     taxAmount,
     nrs: omitEmpty({
-      hsn_code: line?.hsn_code ?? line?.item_classification_code ?? null,
-      product_category: line?.product_category ?? null,
+      ...mapNrsLineClassification(line),
       discount_rate: gross > 0 ? round2((discount / gross) * 100) : 0,
       discount_amount: discount,
       fee_rate: 0,

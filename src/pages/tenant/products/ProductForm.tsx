@@ -77,39 +77,6 @@ const DEFAULT_TAX_CATEGORIES: {
   { code: "O", label: "Out of Scope (0%)" },
 ];
 
-const DEFAULT_CLASSIFICATIONS = [
-  {
-    code: "1006.30",
-    label: "1006.30 - Rice, semi-milled or wholly milled",
-    metadata: null as Record<string, unknown> | null,
-  },
-  {
-    code: "2106.90",
-    label: "2106.90 - Food preparations, n.e.s.",
-    metadata: null as Record<string, unknown> | null,
-  },
-  {
-    code: "8517.12",
-    label: "8517.12 - Telephones for cellular networks",
-    metadata: null as Record<string, unknown> | null,
-  },
-  {
-    code: "8471.30",
-    label: "8471.30 - Portable automatic data processing machines",
-    metadata: null as Record<string, unknown> | null,
-  },
-  {
-    code: "9983.11",
-    label: "9983.11 - Management consulting services",
-    metadata: null as Record<string, unknown> | null,
-  },
-  {
-    code: "9983.13",
-    label: "9983.13 - Information technology consulting services",
-    metadata: null as Record<string, unknown> | null,
-  },
-];
-
 interface ProductFormProps {
   mode: "create" | "edit";
 }
@@ -174,13 +141,13 @@ export default function ProductForm({ mode }: ProductFormProps) {
   const [unitCode, setUnitCode] = useState<string>("EA");
   const [taxCategory, setTaxCategory] =
     useState<ValidTaxCategory>("S");
-  const [classificationCode, setClassificationCode] =
-    useState<string>("");
-  const [openClassification, setOpenClassification] =
-    useState(false);
+  const [itemType, setItemType] = useState<"goods" | "service">("goods");
+  const [classificationCode, setClassificationCode] = useState<string>("");
+  const [openClassification, setOpenClassification] = useState(false);
   const [hsnCode, setHsnCode] = useState<string>("");
-  const [productCategory, setProductCategory] =
-    useState<string>("");
+  const [productCategory, setProductCategory] = useState<string>("");
+  const [isicCode, setIsicCode] = useState<string>("");
+  const [serviceCategory, setServiceCategory] = useState<string>("");
 
   const { data: unitCodesRaw } =
     useNrsMasterData("unit-codes");
@@ -233,16 +200,11 @@ export default function ProductForm({ mode }: ProductFormProps) {
       : DEFAULT_TAX_CATEGORIES;
   }, [taxCategoriesRaw]);
 
-  const classificationOptions = useMemo(() => {
-    const combined = [
-      ...(hsCodesRaw ?? []),
-      ...(serviceCodesRaw ?? []),
-    ];
-
-    return combined.length > 0
-      ? combined
-      : DEFAULT_CLASSIFICATIONS;
-  }, [hsCodesRaw, serviceCodesRaw]);
+  // NRS goods and service classifications are distinct resources. Never mix them.
+  const classificationOptions = useMemo(
+    () => itemType === "service" ? (serviceCodesRaw ?? []) : (hsCodesRaw ?? []),
+    [itemType, hsCodesRaw, serviceCodesRaw],
+  );
 
   useEffect(() => {
     if (!existing) {
@@ -259,11 +221,15 @@ export default function ProductForm({ mode }: ProductFormProps) {
     setPrice(Number(existing.price));
     setActive(existing.active);
     setUnitCode(ex.unit_code ?? "EA");
-    setClassificationCode(
-      ex.item_classification_code ?? "",
-    );
-    setHsnCode(ex.hsn_code ?? "");
+    const existingItemType = ex.item_type === "service" ? "service" : "goods";
+    setItemType(existingItemType);
+    setClassificationCode(existingItemType === "service"
+      ? (ex.isic_code ?? "")
+      : (ex.hsn_code ?? ex.item_classification_code ?? ""));
+    setHsnCode(ex.hsn_code ?? ex.item_classification_code ?? "");
     setProductCategory(ex.product_category ?? "");
+    setIsicCode(ex.isic_code ?? "");
+    setServiceCategory(ex.service_category ?? "");
 
     const existingTaxCategory =
       normalizeTaxCategory(ex.tax_category);
@@ -318,6 +284,22 @@ export default function ProductForm({ mode }: ProductFormProps) {
       return;
     }
 
+    if (itemType === "service") {
+      if (!/^\d{4}$/.test(isicCode.trim())) {
+        toast.error("Service items require a valid four-digit ISIC code from the NRS service-codes resource.");
+        return;
+      }
+      if (!serviceCategory.trim() || serviceCategory.trim().length > 255) {
+        toast.error("Service category is required and must not exceed 255 characters.");
+        return;
+      }
+    } else {
+      if (hsnCode.trim().length > 7 || productCategory.trim().length > 255) {
+        toast.error("Goods HSN code must not exceed 7 characters and product category must not exceed 255 characters.");
+        return;
+      }
+    }
+
     try {
       const productData = {
         name: trimmedName,
@@ -330,11 +312,12 @@ export default function ProductForm({ mode }: ProductFormProps) {
         active,
         unit_code: normalizedUnitCode,
         tax_category: normalizedTaxCategory,
-        item_classification_code:
-          classificationCode.trim() || null,
-        hsn_code: hsnCode.trim() || null,
-        product_category:
-          productCategory.trim() || null,
+        item_type: itemType,
+        item_classification_code: itemType === "goods" ? (hsnCode.trim() || null) : null,
+        hsn_code: itemType === "goods" ? (hsnCode.trim() || null) : null,
+        product_category: itemType === "goods" ? (productCategory.trim() || null) : null,
+        isic_code: itemType === "service" ? isicCode.trim() : null,
+        service_category: itemType === "service" ? serviceCategory.trim() : null,
       };
 
       if (isEdit && id) {
@@ -507,163 +490,77 @@ export default function ProductForm({ mode }: ProductFormProps) {
                 </Select>
               </Field>
 
-              <Field label="Item classification (HS / CPC)">
-                <Popover
-                  open={openClassification}
-                  onOpenChange={setOpenClassification}
-                >
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      role="combobox"
-                      aria-expanded={
-                        openClassification
-                      }
-                      className="h-10 w-full justify-between animate-none font-mono text-left font-normal"
-                    >
-                      <span className="truncate">
-                        {classificationCode
-                          ? classificationOptions.find(
-                              (o) =>
-                                o.code ===
-                                classificationCode,
-                            )?.label ||
-                            classificationCode
-                          : "Select classification code..."}
-                      </span>
+              <Field label="NRS item type" required>
+                <Select value={itemType} onValueChange={(value) => {
+                  const nextItemType = value === "service" ? "service" : "goods";
+                  setItemType(nextItemType);
+                  setClassificationCode("");
+                  setHsnCode("");
+                  setProductCategory("");
+                  setIsicCode("");
+                  setServiceCategory("");
+                }}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="goods">Goods</SelectItem>
+                    <SelectItem value="service">Service</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldHint>Choose the classification route required by NRS.</FieldHint>
+              </Field>
 
+              <Field label={itemType === "service" ? "NRS ISIC code" : "NRS HSN code"} required>
+                <Popover open={openClassification} onOpenChange={setOpenClassification}>
+                  <PopoverTrigger asChild>
+                    <Button variant="outline" role="combobox" aria-expanded={openClassification}
+                      className="h-10 w-full justify-between animate-none font-mono text-left font-normal">
+                      <span className="truncate">{classificationCode || (itemType === "service" ? "Select four-digit ISIC code..." : "Select HSN code...")}</span>
                       <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                     </Button>
                   </PopoverTrigger>
-
-                  <PopoverContent
-                    className="w-[350px] p-0"
-                    align="start"
-                  >
+                  <PopoverContent className="w-[350px] p-0" align="start">
                     <Command>
-                      <CommandInput
-                        placeholder="Search code or description..."
-                      />
-
+                      <CommandInput placeholder="Search NRS code or description..." />
                       <CommandList className="max-h-[250px]">
-                        <CommandEmpty>
-                          No classification found.
-                        </CommandEmpty>
-
+                        <CommandEmpty>No NRS code found. Check that master data has synchronized.</CommandEmpty>
                         <CommandGroup>
-                          {classificationOptions.map(
-                            (option) => (
-                              <CommandItem
-                                key={option.code}
-                                value={`${option.code} ${option.label}`}
-                                onSelect={() => {
-                                  setClassificationCode(
-                                    option.code,
-                                  );
-
-                                  setHsnCode(
-                                    option.code,
-                                  );
-
-                                  setProductCategory(
-                                    option.label,
-                                  );
-
-                                  setOpenClassification(
-                                    false,
-                                  );
-
-                                  /*
-                                   * Classification metadata is
-                                   * optional enrichment only.
-                                   *
-                                   * Never allow arbitrary NRS
-                                   * metadata such as
-                                   * LOCAL_SALES_TAX to overwrite
-                                   * our application's S/Z/E/O
-                                   * tax-category contract.
-                                   */
-                                  if (option.metadata) {
-                                    const metadata =
-                                      option.metadata as Record<
-                                        string,
-                                        unknown
-                                      >;
-
-                                    const taxCategoryValue =
-                                      metadata.tax_category ??
-                                      metadata.tax_code ??
-                                      metadata.default_tax_code ??
-                                      metadata.default_tax_category;
-
-                                    const normalizedMetadataCategory =
-                                      normalizeTaxCategory(
-                                        taxCategoryValue,
-                                      );
-
-                                    if (
-                                      normalizedMetadataCategory
-                                    ) {
-                                      setTaxCategory(
-                                        normalizedMetadataCategory,
-                                      );
-                                    }
-
-                                    /*
-                                     * Only accept sane numeric tax
-                                     * rates from metadata.
-                                     */
-                                    const taxRateValue =
-                                      metadata.tax_rate ??
-                                      metadata.default_tax_rate;
-
-                                    const normalizedMetadataRate =
-                                      normalizeTaxRate(
-                                        taxRateValue,
-                                      );
-
-                                    if (
-                                      normalizedMetadataRate !==
-                                      null
-                                    ) {
-                                      setTaxRate(
-                                        normalizedMetadataRate,
-                                      );
-                                    }
-                                  }
-                                }}
-                                className="text-xs"
-                              >
-                                <Check
-                                  className={cn(
-                                    "mr-2 h-4 w-4",
-                                    classificationCode ===
-                                      option.code
-                                      ? "opacity-100"
-                                      : "opacity-0",
-                                  )}
-                                />
-
-                                <span className="mr-1.5 font-mono font-medium">
-                                  {option.code}
-                                </span>
-
-                                <span className="truncate text-muted-foreground">
-                                  {option.label}
-                                </span>
-                              </CommandItem>
-                            ),
-                          )}
+                          {classificationOptions.map((option) => (
+                            <CommandItem key={option.code} value={`${option.code} ${option.label}`} onSelect={() => {
+                              setClassificationCode(option.code);
+                              if (itemType === "service") {
+                                setIsicCode(option.code);
+                                setServiceCategory(option.label);
+                              } else {
+                                setHsnCode(option.code);
+                                setProductCategory(option.label);
+                              }
+                              setOpenClassification(false);
+                              if (option.metadata) {
+                                const metadata = option.metadata as Record<string, unknown>;
+                                const normalizedMetadataCategory = normalizeTaxCategory(metadata.tax_category ?? metadata.tax_code ?? metadata.default_tax_code ?? metadata.default_tax_category);
+                                if (normalizedMetadataCategory) setTaxCategory(normalizedMetadataCategory);
+                                const normalizedMetadataRate = normalizeTaxRate(metadata.tax_rate ?? metadata.default_tax_rate);
+                                if (normalizedMetadataRate !== null) setTaxRate(normalizedMetadataRate);
+                              }
+                            }} className="text-xs">
+                              <Check className={cn("mr-2 h-4 w-4", classificationCode === option.code ? "opacity-100" : "opacity-0")} />
+                              <span className="mr-1.5 font-mono font-medium">{option.code}</span>
+                              <span className="truncate text-muted-foreground">{option.label}</span>
+                            </CommandItem>
+                          ))}
                         </CommandGroup>
                       </CommandList>
                     </Command>
                   </PopoverContent>
                 </Popover>
+                <FieldHint>{itemType === "service" ? "Choose from the NRS services-codes resource. ISIC must contain exactly four digits." : "Choose from the NRS hs-codes resource."}</FieldHint>
+              </Field>
 
-                <FieldHint>
-                  HS or CPC code used for NRS item
-                  classification.
-                </FieldHint>
+              <Field label={itemType === "service" ? "Service category" : "Product category"} required>
+                <Input maxLength={255} value={itemType === "service" ? serviceCategory : productCategory}
+                  onChange={(e) => itemType === "service" ? setServiceCategory(e.target.value) : setProductCategory(e.target.value)}
+                  placeholder={itemType === "service" ? "Describe the service category" : "Describe the goods category"} />
+                <FieldHint>Required by NRS; maximum 255 characters.</FieldHint>
               </Field>
             </div>
           </SectionCard>
