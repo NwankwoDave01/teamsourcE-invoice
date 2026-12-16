@@ -1,0 +1,360 @@
+import type { CrmModuleKey } from "@/integrations/supabase/appSchema";
+import {
+  createEmptyFilterConfig,
+  type CrmModuleDefinition,
+} from "./filterEngine";
+
+export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
+  leads: {
+    moduleKey: "leads",
+    label: "Leads",
+    searchColumns: ["full_name", "business_name", "email", "phone", "tin", "source"],
+    defaultSort: { field: "created_at", direction: "desc" },
+    fields: [
+      { key: "full_name", column: "full_name", label: "Name", type: "text", nullable: false, sortable: true },
+      { key: "business_name", column: "business_name", label: "Business name", type: "text", nullable: true, sortable: true },
+      { key: "email", column: "email", label: "Email", type: "text", nullable: true, sortable: true },
+      { key: "phone", column: "phone", label: "Phone", type: "text", nullable: true, sortable: true },
+      { key: "tin", column: "tin", label: "TIN", type: "text", nullable: true, sortable: true },
+      { key: "source", column: "source", label: "Source", type: "text", nullable: false, sortable: true },
+      {
+        key: "status",
+        column: "status",
+        label: "Status",
+        type: "select",
+        nullable: false,
+        sortable: true,
+        optionsSource: "static",
+        options: [
+          { value: "New", label: "New" },
+          { value: "Contacted", label: "Contacted" },
+          { value: "Qualified", label: "Qualified" },
+          { value: "Unqualified", label: "Unqualified" },
+          { value: "Converted", label: "Converted" },
+        ],
+      },
+      { key: "assigned_user_id", column: "assigned_user_id", label: "Assigned user", type: "select", nullable: true, sortable: false, optionsSource: "users" },
+      { key: "follow_up_at", column: "follow_up_at", label: "Follow-up date", type: "date", nullable: true, isTimestamp: true, supportsOverdue: true, sortable: true },
+      { key: "created_at", column: "created_at", label: "Created date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+      { key: "updated_at", column: "updated_at", label: "Modified date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+    ],
+    columns: [
+      { key: "full_name", label: "Lead", locked: true, defaultVisible: true },
+      { key: "business_name", label: "Business", defaultVisible: true },
+      { key: "contact", label: "Contact", defaultVisible: true },
+      { key: "source", label: "Source", defaultVisible: true },
+      { key: "assigned_user_id", label: "Owner", defaultVisible: true },
+      { key: "status", label: "Status", defaultVisible: true },
+      { key: "follow_up_at", label: "Follow-up", defaultVisible: false },
+      { key: "created_at", label: "Created", defaultVisible: false },
+    ],
+    standardViews: [
+      {
+        id: "std:leads:all",
+        name: "All Records",
+        description: "Every lead accessible in this company",
+        buildFilters: () => createEmptyFilterConfig(),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:leads:mine",
+        name: "My Records",
+        description: "Leads assigned to you",
+        buildFilters: (userId) =>
+          userId
+            ? { version: 1, match: "all", conditions: [{ id: "std-mine", field: "assigned_user_id", operator: "is", value: userId }] }
+            : createEmptyFilterConfig(),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:leads:recent",
+        name: "Recently Created",
+        description: "Leads created this month",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-recent", field: "created_at", operator: "this_month" }],
+        }),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:leads:modified",
+        name: "Recently Modified",
+        description: "Leads updated this week",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-mod", field: "updated_at", operator: "this_week" }],
+        }),
+        sort: { field: "updated_at", direction: "desc" },
+      },
+    ],
+  },
+
+  contacts: {
+    moduleKey: "contacts",
+    label: "Contacts",
+    searchColumns: ["full_name", "job_title", "department", "email", "phone"],
+    defaultSort: { field: "full_name", direction: "asc" },
+    fields: [
+      { key: "full_name", column: "full_name", label: "Full name", type: "text", nullable: false, sortable: true },
+      { key: "job_title", column: "job_title", label: "Job title", type: "text", nullable: true, sortable: true },
+      { key: "department", column: "department", label: "Department", type: "text", nullable: true, sortable: true },
+      { key: "email", column: "email", label: "Email", type: "text", nullable: true, sortable: true },
+      { key: "phone", column: "phone", label: "Phone", type: "text", nullable: true, sortable: true },
+      { key: "customer_id", column: "customer_id", label: "Account / Customer", type: "select", nullable: false, sortable: false, optionsSource: "customers" },
+      { key: "assigned_user_id", column: "assigned_user_id", label: "Assigned user", type: "select", nullable: true, sortable: false, optionsSource: "users" },
+      { key: "is_primary", column: "is_primary", label: "Primary contact", type: "boolean", nullable: false, sortable: true },
+      { key: "is_active", column: "is_active", label: "Active status", type: "boolean", nullable: false, sortable: true },
+      { key: "created_at", column: "created_at", label: "Created date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+      { key: "updated_at", column: "updated_at", label: "Modified date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+    ],
+    columns: [
+      { key: "full_name", label: "Contact", locked: true, defaultVisible: true },
+      { key: "customer_id", label: "Account", defaultVisible: true },
+      { key: "job_title", label: "Role / Department", defaultVisible: true },
+      { key: "contact_info", label: "Email & Phone", defaultVisible: true },
+      { key: "assigned_user_id", label: "Owner", defaultVisible: true },
+      { key: "is_active", label: "Status", defaultVisible: true },
+      { key: "created_at", label: "Created", defaultVisible: false },
+    ],
+    standardViews: [
+      {
+        id: "std:contacts:all",
+        name: "All Records",
+        description: "Every contact in this company",
+        buildFilters: () => createEmptyFilterConfig(),
+        sort: { field: "full_name", direction: "asc" },
+      },
+      {
+        id: "std:contacts:mine",
+        name: "My Records",
+        description: "Contacts assigned to you",
+        buildFilters: (userId) =>
+          userId
+            ? { version: 1, match: "all", conditions: [{ id: "std-mine", field: "assigned_user_id", operator: "is", value: userId }] }
+            : createEmptyFilterConfig(),
+        sort: { field: "full_name", direction: "asc" },
+      },
+      {
+        id: "std:contacts:recent",
+        name: "Recently Created",
+        description: "Contacts created this month",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-recent", field: "created_at", operator: "this_month" }],
+        }),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:contacts:modified",
+        name: "Recently Modified",
+        description: "Contacts updated this week",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-mod", field: "updated_at", operator: "this_week" }],
+        }),
+        sort: { field: "updated_at", direction: "desc" },
+      },
+    ],
+  },
+
+  deals: {
+    moduleKey: "deals",
+    label: "Deals",
+    searchColumns: ["title", "description", "currency"],
+    defaultSort: { field: "expected_close_date", direction: "asc" },
+    fields: [
+      { key: "title", column: "title", label: "Deal title", type: "text", nullable: false, sortable: true },
+      { key: "description", column: "description", label: "Description", type: "text", nullable: true, sortable: false },
+      { key: "amount", column: "amount", label: "Amount", type: "number", nullable: false, sortable: true },
+      {
+        key: "currency",
+        column: "currency",
+        label: "Currency",
+        type: "select",
+        nullable: false,
+        sortable: true,
+        optionsSource: "static",
+        options: [
+          { value: "NGN", label: "NGN" },
+          { value: "USD", label: "USD" },
+          { value: "GBP", label: "GBP" },
+          { value: "EUR", label: "EUR" },
+        ],
+      },
+      { key: "pipeline_id", column: "pipeline_id", label: "Pipeline", type: "select", nullable: false, sortable: false, optionsSource: "pipelines" },
+      { key: "stage_id", column: "stage_id", label: "Stage", type: "select", nullable: false, sortable: false, optionsSource: "stages" },
+      { key: "account_id", column: "account_id", label: "Account / Customer", type: "select", nullable: false, sortable: false, optionsSource: "customers" },
+      { key: "contact_id", column: "contact_id", label: "Contact", type: "select", nullable: true, sortable: false, optionsSource: "contacts" },
+      { key: "owner_id", column: "owner_id", label: "Owner", type: "select", nullable: false, sortable: false, optionsSource: "users" },
+      { key: "expected_close_date", column: "expected_close_date", label: "Expected close date", type: "date", nullable: true, isTimestamp: false, supportsOverdue: true, sortable: true },
+      { key: "created_at", column: "created_at", label: "Created date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+      { key: "updated_at", column: "updated_at", label: "Modified date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+    ],
+    columns: [
+      { key: "title", label: "Deal", locked: true, defaultVisible: true },
+      { key: "account_id", label: "Account", defaultVisible: true },
+      { key: "stage_id", label: "Stage", defaultVisible: true },
+      { key: "amount", label: "Amount", defaultVisible: true },
+      { key: "expected_close_date", label: "Expected close", defaultVisible: true },
+      { key: "owner_id", label: "Owner", defaultVisible: true },
+      { key: "created_at", label: "Created", defaultVisible: false },
+    ],
+    standardViews: [
+      {
+        id: "std:deals:all",
+        name: "All Records",
+        description: "Every deal in this company",
+        buildFilters: () => createEmptyFilterConfig(),
+        sort: { field: "expected_close_date", direction: "asc" },
+      },
+      {
+        id: "std:deals:mine",
+        name: "My Records",
+        description: "Deals owned by you",
+        buildFilters: (userId) =>
+          userId
+            ? { version: 1, match: "all", conditions: [{ id: "std-mine", field: "owner_id", operator: "is", value: userId }] }
+            : createEmptyFilterConfig(),
+        sort: { field: "expected_close_date", direction: "asc" },
+      },
+      {
+        id: "std:deals:recent",
+        name: "Recently Created",
+        description: "Deals created this month",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-recent", field: "created_at", operator: "this_month" }],
+        }),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:deals:modified",
+        name: "Recently Modified",
+        description: "Deals updated this week",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-mod", field: "updated_at", operator: "this_week" }],
+        }),
+        sort: { field: "updated_at", direction: "desc" },
+      },
+    ],
+  },
+
+  activities: {
+    moduleKey: "activities",
+    label: "Activities",
+    searchColumns: ["subject", "details"],
+    defaultSort: { field: "created_at", direction: "desc" },
+    fields: [
+      { key: "subject", column: "subject", label: "Subject", type: "text", nullable: false, sortable: true },
+      {
+        key: "activity_type",
+        column: "activity_type",
+        label: "Activity type",
+        type: "select",
+        nullable: false,
+        sortable: true,
+        optionsSource: "static",
+        options: [
+          { value: "Call", label: "Call" },
+          { value: "Email", label: "Email" },
+          { value: "Meeting", label: "Meeting" },
+          { value: "Note", label: "Note" },
+          { value: "Task", label: "Task" },
+        ],
+      },
+      { key: "details", column: "details", label: "Details", type: "text", nullable: true, sortable: false },
+      { key: "assigned_user_id", column: "assigned_user_id", label: "Assigned user", type: "select", nullable: true, sortable: false, optionsSource: "users" },
+      { key: "due_at", column: "due_at", label: "Due date", type: "date", nullable: true, isTimestamp: true, supportsOverdue: true, overdueExclusionColumn: "completed_at", sortable: true },
+      { key: "completed_at", column: "completed_at", label: "Completion date", type: "date", nullable: true, isTimestamp: true, sortable: true },
+      { key: "lead_id", column: "lead_id", label: "Related lead", type: "select", nullable: true, sortable: false, optionsSource: "leads" },
+      { key: "contact_id", column: "contact_id", label: "Related contact", type: "select", nullable: true, sortable: false, optionsSource: "contacts" },
+      { key: "customer_id", column: "customer_id", label: "Related account", type: "select", nullable: true, sortable: false, optionsSource: "customers" },
+      { key: "created_at", column: "created_at", label: "Created date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+      { key: "updated_at", column: "updated_at", label: "Modified date", type: "date", nullable: false, isTimestamp: true, sortable: true },
+    ],
+    columns: [
+      { key: "subject", label: "Subject", locked: true, defaultVisible: true },
+      { key: "activity_type", label: "Type", defaultVisible: true },
+      { key: "record", label: "Related record", defaultVisible: true },
+      { key: "due_at", label: "Due", defaultVisible: true },
+      { key: "completed_at", label: "Status", defaultVisible: true },
+      { key: "created_at", label: "Created", defaultVisible: false },
+    ],
+    standardViews: [
+      {
+        id: "std:activities:all",
+        name: "All Records",
+        description: "Every activity in this company",
+        buildFilters: () => createEmptyFilterConfig(),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:activities:mine",
+        name: "My Records",
+        description: "Activities assigned to you",
+        buildFilters: (userId) =>
+          userId
+            ? { version: 1, match: "all", conditions: [{ id: "std-mine", field: "assigned_user_id", operator: "is", value: userId }] }
+            : createEmptyFilterConfig(),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:activities:recent",
+        name: "Recently Created",
+        description: "Activities created this month",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-recent", field: "created_at", operator: "this_month" }],
+        }),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:activities:modified",
+        name: "Recently Modified",
+        description: "Activities updated this week",
+        buildFilters: () => ({
+          version: 1,
+          match: "all",
+          conditions: [{ id: "std-mod", field: "updated_at", operator: "this_week" }],
+        }),
+        sort: { field: "updated_at", direction: "desc" },
+      },
+    ],
+  },
+};
+
+export function getDefaultVisibleColumns(moduleKey: CrmModuleKey): string[] {
+  return CRM_MODULE_REGISTRY[moduleKey].columns
+    .filter((c) => c.defaultVisible !== false)
+    .map((c) => c.key);
+}
+
+export function sanitizeColumnsForModule(moduleKey: CrmModuleKey, raw: unknown): string[] {
+  const def = CRM_MODULE_REGISTRY[moduleKey];
+  const allowed = new Set(def.columns.map((c) => c.key));
+  const locked = def.columns.filter((c) => c.locked).map((c) => c.key);
+  if (!Array.isArray(raw)) return getDefaultVisibleColumns(moduleKey);
+  const picked = raw.filter((c): c is string => typeof c === "string" && allowed.has(c));
+  const merged = Array.from(new Set([...locked, ...picked]));
+  return merged.length > 0 ? merged : getDefaultVisibleColumns(moduleKey);
+}
+
+export function sanitizeSortForModule(moduleKey: CrmModuleKey, raw: unknown): { field: string; direction: "asc" | "desc" } {
+  const def = CRM_MODULE_REGISTRY[moduleKey];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return def.defaultSort;
+  const { field, direction } = raw as { field?: unknown; direction?: unknown };
+  const validField = def.fields.find((f) => f.key === field && f.sortable !== false);
+  if (!validField) return def.defaultSort;
+  return {
+    field: validField.key,
+    direction: direction === "asc" || direction === "desc" ? direction : def.defaultSort.direction,
+  };
+}

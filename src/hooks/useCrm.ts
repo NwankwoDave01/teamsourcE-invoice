@@ -1,7 +1,15 @@
-﻿import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import type { CrmActivity, CrmContact, CrmLead } from "@/integrations/supabase/appSchema";
+import { applyCrmFilterQuery, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
+
+export interface CrmListQueryOptions {
+  search?: string;
+  filters?: CrmFilterConfig;
+  sort?: CrmSortConfig;
+}
 
 export type CrmLeadInput = Pick<CrmLead,
   "full_name" | "business_name" | "email" | "phone" | "tin" | "source" | "assigned_user_id" | "status" | "notes" | "follow_up_at"
@@ -13,17 +21,18 @@ export type CrmActivityInput = Pick<CrmActivity,
   "lead_id" | "customer_id" | "contact_id" | "assigned_user_id" | "activity_type" | "subject" | "details" | "due_at" | "completed_at"
 >;
 
-export function useCrmLeads() {
+export function useCrmLeads(options?: CrmListQueryOptions) {
   const { companyId, user } = useAuth();
   return useQuery({
-    queryKey: ["crm-leads", companyId, user?.id],
+    queryKey: ["crm-leads", companyId, user?.id, options?.search ?? "", options?.filters ?? null, options?.sort ?? null],
     enabled: Boolean(companyId && user),
     queryFn: async () => {
       if (!companyId) throw new Error("An active company is required.");
-      const { data, error } = await supabase.from("crm_leads").select("*")
-        .eq("company_id", companyId).order("created_at", { ascending: false });
+      const base = supabase.from("crm_leads").select("*").eq("company_id", companyId);
+      const query = applyCrmFilterQuery(base, CRM_MODULE_REGISTRY.leads, options);
+      const { data, error } = await query;
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []) as CrmLead[];
     },
   });
 }
@@ -61,17 +70,18 @@ export function useUpdateCrmLead() {
   });
 }
 
-export function useCrmContacts() {
+export function useCrmContacts(options?: CrmListQueryOptions) {
   const { companyId, user } = useAuth();
   return useQuery({
-    queryKey: ["crm-contacts", companyId, user?.id],
+    queryKey: ["crm-contacts", companyId, user?.id, options?.search ?? "", options?.filters ?? null, options?.sort ?? null],
     enabled: Boolean(companyId && user),
     queryFn: async () => {
       if (!companyId) throw new Error("An active company is required.");
-      const { data, error } = await supabase.from("crm_contacts").select("*")
-        .eq("company_id", companyId).order("full_name", { ascending: true });
+      const base = supabase.from("crm_contacts").select("*").eq("company_id", companyId);
+      const query = applyCrmFilterQuery(base, CRM_MODULE_REGISTRY.contacts, options);
+      const { data, error } = await query;
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []) as CrmContact[];
     },
   });
 }
@@ -109,17 +119,18 @@ export function useUpdateCrmContact() {
   });
 }
 
-export function useCrmActivities() {
+export function useCrmActivities(options?: CrmListQueryOptions) {
   const { companyId, user } = useAuth();
   return useQuery({
-    queryKey: ["crm-activities", companyId, user?.id],
+    queryKey: ["crm-activities", companyId, user?.id, options?.search ?? "", options?.filters ?? null, options?.sort ?? null],
     enabled: Boolean(companyId && user),
     queryFn: async () => {
       if (!companyId) throw new Error("An active company is required.");
-      const { data, error } = await supabase.from("crm_activities").select("*")
-        .eq("company_id", companyId).order("created_at", { ascending: false });
+      const base = supabase.from("crm_activities").select("*").eq("company_id", companyId);
+      const query = applyCrmFilterQuery(base, CRM_MODULE_REGISTRY.activities, options);
+      const { data, error } = await query;
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []) as CrmActivity[];
     },
   });
 }

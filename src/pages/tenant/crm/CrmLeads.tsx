@@ -1,16 +1,16 @@
-﻿import { useMemo, useState } from "react";
-import { ArrowRight, CalendarClock, Loader2, Pencil, Plus, Search, UsersRound } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowRight, CalendarClock, Loader2, Pencil, Plus, UsersRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
+import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { LeadConversionDialog } from "@/components/crm/LeadConversionDialog";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCustomers, useTeam, type DBCustomer } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmLead, useCrmLeads, useUpdateCrmLead } from "@/hooks/useCrm";
@@ -18,6 +18,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import type { CrmLead, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import type { CrmLeadInput } from "@/hooks/useCrm";
 import type { TeamMember } from "@/lib/tenantAdmin";
+import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 
 const emptyLeads: CrmLead[] = [];
 const emptyMembers: TeamMember[] = [];
@@ -37,18 +39,22 @@ function statusVariant(status: CrmLeadStatus) {
 
 export default function CrmLeads() {
   const { user, roles } = useAuth();
-  const leadsQuery = useCrmLeads();
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<CrmLeadStatus | "All">("All");
+  const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
+  const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.leads.defaultSort);
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(() => getDefaultVisibleColumns("leads"));
+  const [page, setPage] = useState(0);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingLead, setEditingLead] = useState<CrmLead | null>(null);
+  const [convertingLead, setConvertingLead] = useState<CrmLead | null>(null);
+
+  const leadsQuery = useCrmLeads({ search, filters, sort });
   const customersQuery = useCustomers();
   const teamQuery = useTeam();
   const createLead = useCreateCrmLead();
   const updateLead = useUpdateCrmLead();
   const convertLead = useConvertCrmLead();
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CrmLeadStatus | "All">("All");
-  const [page, setPage] = useState(0);
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingLead, setEditingLead] = useState<CrmLead | null>(null);
-  const [convertingLead, setConvertingLead] = useState<CrmLead | null>(null);
 
   const leads = leadsQuery.data ?? emptyLeads;
   const customers = customersQuery.data ?? emptyCustomers;
@@ -59,16 +65,14 @@ export default function CrmLeads() {
   const canEditLead = (lead: CrmLead) => canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id);
   const canConvertLead = (lead: CrmLead) => !isFinanceOfficer && (canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
+  const dynamicOptions = useMemo(() => ({
+    users: members.map((m) => ({ value: m.user_id, label: m.display_name || m.email || "Team member" })),
+  }), [members]);
 
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return leads.filter((lead) => {
-      const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
-      const matchesSearch = !query || [lead.full_name, lead.business_name, lead.email, lead.phone, lead.tin]
-        .some((value) => value?.toLowerCase().includes(query));
-      return matchesStatus && matchesSearch;
-    });
-  }, [leads, search, statusFilter]);
+    if (statusFilter === "All") return leads;
+    return leads.filter((lead) => lead.status === statusFilter);
+  }, [leads, statusFilter]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount - 1);
   const pageLeads = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
@@ -101,15 +105,26 @@ export default function CrmLeads() {
       <CrmNavigation />
       <main className="flex flex-col gap-4 p-6">
         {leadsQuery.isError && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">Leads could not be loaded. Confirm the CRM migration is installed and your company access is active.</p>}
-        <Card className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center">
-          <div className="relative min-w-0 flex-1">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input aria-label="Search leads" placeholder="Search contact, business, email or phone" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} className="pl-9" />
+        <Card className="space-y-3 p-3">
+          <CrmSavedViewsToolbar
+            moduleKey="leads"
+            search={search}
+            onSearchChange={(v) => { setSearch(v); setPage(0); }}
+            searchPlaceholder="Search contact, business, email, phone or TIN"
+            filters={filters}
+            onFiltersChange={(next) => { setFilters(next); setPage(0); }}
+            sort={sort}
+            onSortChange={(next) => { setSort(next); setPage(0); }}
+            visibleColumns={visibleColumns}
+            onVisibleColumnsChange={setVisibleColumns}
+            dynamicOptions={dynamicOptions}
+          />
+          <div className="flex items-center justify-end">
+            <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value as CrmLeadStatus | "All"); setPage(0); }}>
+              <SelectTrigger aria-label="Filter by lead status" className="w-full sm:w-44"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectGroup>{statuses.map((status) => <SelectItem key={status} value={status}>{status === "All" ? "All statuses" : status}</SelectItem>)}</SelectGroup></SelectContent>
+            </Select>
           </div>
-          <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value as CrmLeadStatus | "All"); setPage(0); }}>
-            <SelectTrigger aria-label="Filter by lead status" className="w-full sm:w-44"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectGroup>{statuses.map((status) => <SelectItem key={status} value={status}>{status === "All" ? "All statuses" : status}</SelectItem>)}</SelectGroup></SelectContent>
-          </Select>
         </Card>
         <Card className="overflow-hidden">
           {leadsQuery.isLoading ? (
@@ -125,20 +140,30 @@ export default function CrmLeads() {
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[820px] text-sm">
                   <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                    <tr><th scope="col" className="px-5 py-3 font-medium">Lead</th><th scope="col" className="px-5 py-3 font-medium">Source</th><th scope="col" className="px-5 py-3 font-medium">Created</th><th scope="col" className="px-5 py-3 font-medium">Owner</th><th scope="col" className="px-5 py-3 font-medium">Next follow-up</th><th scope="col" className="px-5 py-3 font-medium">Status</th><th scope="col" className="px-5 py-3 text-right font-medium">Actions</th></tr>
+                    <tr>
+                      <th scope="col" className="px-5 py-3 font-medium">Lead</th>
+                      {visibleColumns.includes("source") && <th scope="col" className="px-5 py-3 font-medium">Source</th>}
+                      {visibleColumns.includes("created_at") && <th scope="col" className="px-5 py-3 font-medium">Created</th>}
+                      {visibleColumns.includes("assigned_user_id") && <th scope="col" className="px-5 py-3 font-medium">Owner</th>}
+                      {visibleColumns.includes("follow_up_at") && <th scope="col" className="px-5 py-3 font-medium">Next follow-up</th>}
+                      {visibleColumns.includes("status") && <th scope="col" className="px-5 py-3 font-medium">Status</th>}
+                      <th scope="col" className="px-5 py-3 text-right font-medium">Actions</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {pageLeads.map((lead) => (
                       <tr key={lead.id} className="border-b border-border last:border-0 hover:bg-muted/20">
                         <td className="max-w-64 px-5 py-3">
-                          <p className="truncate font-medium">{lead.business_name || lead.full_name}</p>
-                          <p className="mt-1 truncate text-xs text-muted-foreground">{[lead.full_name, lead.email, lead.phone].filter(Boolean).join(" · ")}</p>
+                          <p className="truncate font-medium">{visibleColumns.includes("business_name") ? (lead.business_name || lead.full_name) : lead.full_name}</p>
+                          {visibleColumns.includes("contact") && (
+                            <p className="mt-1 truncate text-xs text-muted-foreground">{[lead.full_name, lead.email, lead.phone].filter(Boolean).join(" · ")}</p>
+                          )}
                         </td>
-                        <td className="px-5 py-3 text-muted-foreground">{lead.source}</td>
-                        <td className="whitespace-nowrap px-5 py-3 text-muted-foreground">{dateLabel(lead.created_at)}</td>
-                        <td className="px-5 py-3 text-muted-foreground">{lead.assigned_user_id ? memberNames.get(lead.assigned_user_id) ?? (lead.assigned_user_id === user?.id ? "Me" : "Team member") : "Unassigned"}</td>
-                        <td className="px-5 py-3 text-muted-foreground">{lead.follow_up_at ? <span className="inline-flex items-center gap-1.5"><CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />{dateLabel(lead.follow_up_at)}</span> : "—"}</td>
-                        <td className="px-5 py-3"><Badge variant={statusVariant(lead.status)}>{lead.status}</Badge></td>
+                        {visibleColumns.includes("source") && <td className="px-5 py-3 text-muted-foreground">{lead.source}</td>}
+                        {visibleColumns.includes("created_at") && <td className="whitespace-nowrap px-5 py-3 text-muted-foreground">{dateLabel(lead.created_at)}</td>}
+                        {visibleColumns.includes("assigned_user_id") && <td className="px-5 py-3 text-muted-foreground">{lead.assigned_user_id ? memberNames.get(lead.assigned_user_id) ?? (lead.assigned_user_id === user?.id ? "Me" : "Team member") : "Unassigned"}</td>}
+                        {visibleColumns.includes("follow_up_at") && <td className="px-5 py-3 text-muted-foreground">{lead.follow_up_at ? <span className="inline-flex items-center gap-1.5"><CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />{dateLabel(lead.follow_up_at)}</span> : "—"}</td>}
+                        {visibleColumns.includes("status") && <td className="px-5 py-3"><Badge variant={statusVariant(lead.status)}>{lead.status}</Badge></td>}
                         <td className="px-5 py-3">
                           <div className="flex justify-end gap-2">
                             {lead.status !== "Converted" && canEditLead(lead) && <Button variant="ghost" size="sm" onClick={() => openEdit(lead)} aria-label={`Edit ${lead.business_name || lead.full_name}`}><Pencil data-icon="inline-start" />Edit</Button>}
