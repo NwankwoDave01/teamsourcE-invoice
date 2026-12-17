@@ -1,4 +1,4 @@
-﻿{
+{
   "accounting_cost": "200000",
   "accounting_customer_party": {
     "business_description": null,
@@ -37,7 +37,7 @@
     "tin": "REDACTED"
   },
   "actual_delivery_date": "2026-12-18",
-  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
+  "business_id": "{{BUSINESS_ID}}",
   "buyer_reference": "Gibadi",
   "customization_id": null,
   "document_currency_code": "NGN",

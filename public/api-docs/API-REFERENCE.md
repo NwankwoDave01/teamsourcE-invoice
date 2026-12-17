@@ -309,7 +309,7 @@ The documented Sandbox specimen is invoice `INV2026000105-A66F5328-20261217` (ER
 - Invoice total: NGN 215,000.00
 - Payment status: `Pending`; amount paid NGN 0.00; balance due NGN 215,000.00
 
-The QR image previously published for the December 10 specimen is not evidence for this December 17 invoice and must not be reused. A matching QR image for this IRN should be published only after its stored payload and generated image have been independently compared. The NRS Download response remains encrypted invoice data, not a PDF.
+The QR image displayed in the public documentation is the PNG image stored in TS-Flow for this exact signed invoice IRN. It is served as a static documentation asset and is not the encrypted QR payload or a QR image from the earlier December 10 specimen. The NRS Download response remains encrypted invoice data, not a PDF.
 ## 7. Integration workflow and error handling
 
 1. Create the invoice in TS-Flow and validate company/customer data.
