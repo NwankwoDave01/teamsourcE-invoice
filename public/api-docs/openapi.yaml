@@ -368,23 +368,23 @@ paths:
                 rounding: 0
                 code: CAD
                 name_plural: Canadian dollars
-              - symbol: â‚¬
+              - symbol: €
                 name: Euro
-                symbol_native: â‚¬
+                symbol_native: €
                 decimal_digits: 2
                 rounding: 0
                 code: EUR
                 name_plural: euros
               - symbol: AED
                 name: United Arab Emirates Dirham
-                symbol_native: Ø¯.Ø¥.â€
+                symbol_native: د.إ.‏
                 decimal_digits: 2
                 rounding: 0
                 code: AED
                 name_plural: UAE dirhams
               - symbol: Af
                 name: Afghan Afghani
-                symbol_native: Ø‹
+                symbol_native: ؋
                 decimal_digits: 0
                 rounding: 0
                 code: AFN
@@ -395,10 +395,10 @@ paths:
                 decimal_digits: 0
                 rounding: 0
                 code: ALL
-                name_plural: Albanian lekÃ«
+                name_plural: Albanian lekë
               - symbol: AMD
                 name: Armenian Dram
-                symbol_native: Õ¤Ö€.
+                symbol_native: դր.
                 decimal_digits: 0
                 rounding: 0
                 code: AMD
@@ -419,7 +419,7 @@ paths:
                 name_plural: Australian dollars
               - symbol: man.
                 name: Azerbaijani Manat
-                symbol_native: Ð¼Ð°Ð½.
+                symbol_native: ман.
                 decimal_digits: 2
                 rounding: 0
                 code: AZN
@@ -433,21 +433,21 @@ paths:
                 name_plural: Bosnia-Herzegovina convertible marks
               - symbol: Tk
                 name: Bangladeshi Taka
-                symbol_native: à§³
+                symbol_native: ৳
                 decimal_digits: 2
                 rounding: 0
                 code: BDT
                 name_plural: Bangladeshi takas
               - symbol: BGN
                 name: Bulgarian Lev
-                symbol_native: Ð»Ð².
+                symbol_native: лв.
                 decimal_digits: 2
                 rounding: 0
                 code: BGN
                 name_plural: Bulgarian leva
               - symbol: BD
                 name: Bahraini Dinar
-                symbol_native: Ø¯.Ø¨.â€
+                symbol_native: د.ب.‏
                 decimal_digits: 3
                 rounding: 0
                 code: BHD
@@ -1257,19 +1257,35 @@ components:
               example: true
     InvoiceUpdateRequest:
       type: object
-      additionalProperties: false
-      required: [payment_status]
-      properties:
-        payment_status:
-          type: string
-          enum: [PENDING, PAID, REJECTED, PARTIAL]
-        reference:
-          type: string
-          description: Optional payment reference or note.
-        amount:
-          type: number
-          exclusiveMinimum: 0
-          description: Required for PARTIAL. Omit when updating the status to PAID.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [payment_status, amount]
+          properties:
+            payment_status:
+              type: string
+              const: PARTIAL
+            reference:
+              type: string
+              description: Optional payment reference or note.
+            amount:
+              type: number
+              exclusiveMinimum: 0
+              description: Required for partial payment.
+        - type: object
+          additionalProperties: false
+          required: [payment_status]
+          properties:
+            payment_status:
+              type: string
+              enum: [PENDING, PAID, REJECTED]
+            reference:
+              type: string
+              description: Optional payment reference or note.
+            amount:
+              type: number
+              exclusiveMinimum: 0
+              description: Optional positive amount.
     InvoiceConfirmResponse:
       type: object
       required: [code, data]
