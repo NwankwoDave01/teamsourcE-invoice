@@ -37,7 +37,7 @@
     "tin": "REDACTED"
   },
   "actual_delivery_date": "2026-12-18",
-  "business_id": "{{BUSINESS_ID}}",
+  "business_id": "00000000-0000-4000-8000-000000000000",
   "buyer_reference": "Gibadi",
   "customization_id": null,
   "document_currency_code": "NGN",

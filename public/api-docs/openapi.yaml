@@ -73,7 +73,7 @@ paths:
               $ref: '#/components/schemas/InvoiceIrnValidationRequest'
             example:
               invoice_reference: INV-2026-000105
-              business_id: "{{BUSINESS_ID}}"
+              business_id: "00000000-0000-4000-8000-000000000000"
               irn: INV2026000105-A66F5328-20261217
       responses:
         '200':
@@ -1114,11 +1114,15 @@ components:
             minLength: 1
         not:
           anyOf:
-          - properties:
+          - required:
+            - isic_code
+            properties:
               isic_code:
                 type: string
                 minLength: 1
-          - properties:
+          - required:
+            - service_category
+            properties:
               service_category:
                 type: string
                 minLength: 1
@@ -1135,11 +1139,15 @@ components:
             minLength: 1
         not:
           anyOf:
-          - properties:
+          - required:
+            - hsn_code
+            properties:
               hsn_code:
                 type: string
                 minLength: 1
-          - properties:
+          - required:
+            - product_category
+            properties:
               product_category:
                 type: string
                 minLength: 1
