@@ -1,4 +1,4 @@
-﻿openapi: 3.1.0
+openapi: 3.1.0
 info:
   title: TS-Flow NRS Invoice API Reference
   version: 1.2.0
@@ -24,13 +24,13 @@ info:
     ## Verified invoice specimen
 
     The payload examples are sourced from ERP invoice INV2026000105-A66F5328-20261217
-    (issued 10 December 2026). Public examples preserve the source JSON structure while
-    redacting direct contact and Tax ID fields. The exact unredacted JSON is held separately
-    in the restricted NRS review folder.
+    (issued 17 December 2026). Public examples preserve the source JSON structure while
+    redacting direct contact details, taxpayer identifiers, street addresses, and internal
+    UUIDs. The supplied ERP export is the source for the mapped invoice example.
 
-    The QR image shown in ReDoc is the encrypted QR payload stored by TS-Flow for the same
-    IRN. The associated database record is marked Signed and records an NRS signing response
-    of HTTP 201.
+    The associated development database record is marked Signed and records an NRS signing
+    response of HTTP 201. No QR image is included in this reference because a matching image
+    for this IRN has not yet been independently verified.
 
     ## Source and version basis
 
@@ -377,7 +377,7 @@ paths:
                 name_plural: euros
               - symbol: AED
                 name: United Arab Emirates Dirham
-                symbol_native: Ø¯.Ø¥.â€
+                symbol_native: Ø¯.Ø¥.â€
                 decimal_digits: 2
                 rounding: 0
                 code: AED
@@ -447,7 +447,7 @@ paths:
                 name_plural: Bulgarian leva
               - symbol: BD
                 name: Bahraini Dinar
-                symbol_native: Ø¯.Ø¨.â€
+                symbol_native: Ø¯.Ø¨.â€
                 decimal_digits: 3
                 rounding: 0
                 code: BHD
@@ -1270,18 +1270,6 @@ components:
           type: number
           exclusiveMinimum: 0
           description: Required for PARTIAL. Omit when updating the status to PAID.
-      allOf:
-      - if:
-          properties:
-            payment_status:
-              const: PARTIAL
-          required: [payment_status]
-        then:
-          required: [amount]
-          properties:
-            amount:
-              type: number
-              exclusiveMinimum: 0
     InvoiceConfirmResponse:
       type: object
       required: [code, data]

@@ -1,4 +1,4 @@
-﻿# TS-Flow NRS Invoice API Reference
+# TS-Flow NRS Invoice API Reference
 
 **Document version:** 1.2.0
 **Documentation date:** 17 December 2026
@@ -86,33 +86,32 @@ NRS v1.1 makes the line classification conditional:
 
 Do not require HSN fields on a service line or ISIC fields on a goods line. Every line still requires its quantity, line extension amount, item details, and price. The current specimen is a service line using ISIC `6311` and service category `Data processing, hosting and related activities`. Empty `hsn_code` and `product_category` keys are retained because they are present in the ERP export; they are not treated as an active goods classification.
 
-Example service invoice line:
+Service invoice line from the signed Sandbox specimen:
 
 ```json
 {
-  "isic_code": "5610",
-  "service_category": "Restaurant and mobile food service activities",
+  "isic_code": "6311",
+  "service_category": "Data processing, hosting and related activities",
   "invoiced_quantity": 1,
-  "line_extension_amount": 25000,
+  "line_extension_amount": 200000,
   "item": {
-    "name": "Catering service",
-    "description": "Catering service provided for an event"
+    "name": "E-invoicing",
+    "description": "E-invoicing"
   },
   "price": {
-    "price_amount": 25000,
+    "price_amount": 200000,
     "base_quantity": 1,
-    "price_unit": "EA"
+    "price_unit": "HUR"
   }
 }
 ```
 
-The classification values above illustrate the schema shape; integrators must select the correct current ISIC code and service category for the service actually supplied.
-
+These values match the service line in the published signed Sandbox specimen. Integrators must still select the correct ISIC code and service category for the service actually supplied.
 ### Field notes
 
 - `irn` follows the NRS format: invoice number + 8-character Service ID + invoice issue date as `YYYYMMDD`, separated by hyphens.
 - `invoice_type_code` `381` is shown by the NRS resource list as Commercial Invoice.
-- `invoice_kind` classifies the supplier/buyer transaction and must be one of `B2C`, `B2B`, `B2G`, or `G2B`; this historic specimen is `B2B`. It is independent of the line-level goods/service classification: goods use `hsn_code` and `product_category`, while services use `isic_code` and `service_category`.
+- `invoice_kind` classifies the supplier/buyer transaction and must be one of `B2C`, `B2B`, `B2G`, or `G2B`; this specimen is `B2B`. It is independent of the line-level goods/service classification: goods use `hsn_code` and `product_category`, while services use `isic_code` and `service_category`.
 - The current specimen is a service invoice line: ISIC code `6311`, service category `Data processing, hosting and related activities`, quantity `1`, unit price NGN 200,000.00, and unit code `HUR`. The ERP export also contains empty `hsn_code` and `product_category` keys; the OpenAPI schema permits these empty unused fields while still requiring a non-empty classification pair for the applicable line type.
 - VAT is `7.5%` under `STANDARD_VAT`.
 - The ERP record shows `payment_status` `PENDING`, amount paid NGN 0.00, and balance due NGN 215,000.00.
