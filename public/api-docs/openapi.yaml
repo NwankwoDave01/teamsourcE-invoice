@@ -28,9 +28,7 @@ info:
     redacting direct contact details, taxpayer identifiers, street addresses, and internal
     UUIDs. The supplied ERP export is the source for the mapped invoice example.
 
-    The associated development database record is marked Signed and records an NRS signing
-    response of HTTP 201. No QR image is included in this reference because a matching image
-    for this IRN has not yet been independently verified.
+    The associated development database record is marked Signed and records an NRS signing response of HTTP 201. The matching taxpayer QR image for this IRN is included in the public API documentation evidence section.
 
     ## Source and version basis
 

@@ -86,7 +86,7 @@ export function validateForNrsStrict({ invoice, lines, company, customer }: Stri
   const number = String(invoice?.number ?? "").trim();
   if (!number) {
     issues.push(e("invoice.number", "REQUIRED", "Invoice number is required."));
-  } else if (!/^[A-Za-z0-9]+$/.test(number)) {
+  } else if (!/^[A-Za-z0-9-]+$/.test(number)) {
     issues.push(e("invoice.number", "NUMBER_INVALID",
       `Invoice number "${number}" must be alphanumeric only (no spaces, slashes or dashes) to build a valid IRN.`));
   }
