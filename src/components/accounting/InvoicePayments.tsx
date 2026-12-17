@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Loader2, Plus, RotateCcw } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { Link } from "react-router-dom";
+import { useInvoiceAccountingPosting } from "@/hooks/useInvoiceAccountingPosting";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -53,6 +55,9 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceTotal, curren
   const canPay = Boolean(companyId && (roles.includes("company_admin") || roles.includes("finance_officer")));
   const canSetUpBank = Boolean(companyId && roles.includes("company_admin"));
   const eligible = invoiceStatus === "Signed" || invoiceStatus === "Confirmed";
+  const postingQuery = useInvoiceAccountingPosting(invoiceId);
+  const ledgerPosted = postingQuery.data?.hasPostedJournal === true;
+  const postingQueue = postingQuery.data?.queue;
   const historyQuery = useQuery({
     queryKey: paymentHistoryKey(companyId, invoiceId),
     enabled: Boolean(companyId && canPay),
@@ -111,6 +116,7 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceTotal, curren
       queryClient.invalidateQueries({ queryKey: paymentHistoryKey(companyId, invoiceId) }),
       queryClient.invalidateQueries({ queryKey: ["accounting-report", "accounting_receivables_aging", companyId] }),
       queryClient.invalidateQueries({ queryKey: ["accounting-journals", companyId] }),
+      queryClient.invalidateQueries({ queryKey: ["accounting", "invoice-posting", companyId, invoiceId] }),
       queryClient.invalidateQueries({ queryKey: ["accounting-report"] }),
     ]);
   };
@@ -120,6 +126,7 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceTotal, curren
       if (!companyId) throw new Error("An active company is required.");
       if (!canPay) throw new Error("You do not have permission to record invoice payments.");
       if (!eligible) throw new Error("Payments can be recorded only for Signed or Confirmed invoices.");
+      if (!ledgerPosted) throw new Error("The invoice must have a posted accounting journal before a customer payment can be recorded.");
       if (!settingsQuery.data?.base_currency || settingsQuery.data.base_currency.toUpperCase() !== currency.toUpperCase()) {
         throw new Error("Invoice payments must use the company’s configured base currency.");
       }
@@ -221,6 +228,16 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceTotal, curren
           {settingsQuery.isError && <p role="alert" className="mt-4 text-sm text-destructive">Company payment settings could not be loaded. Payment entry is unavailable until refreshed.</p>}
 
           {!eligible && <p className="mt-4 text-sm text-muted-foreground">Payment entry is available after the invoice is Signed or Confirmed and posted to accounting.</p>}
+          {eligible && postingQuery.isLoading && <p className="mt-4 flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Verifying the posted invoice journal…</p>}
+          {eligible && postingQuery.isError && <p role="alert" className="mt-4 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">The accounting ledger status cannot be verified. Payment entry is locked until the status can be confirmed. Refresh this invoice before recording a receipt.</p>}
+          {eligible && !postingQuery.isLoading && !postingQuery.isError && !ledgerPosted && <div role="alert" className="mt-4 rounded-md border border-amber-300/60 bg-amber-50/50 p-3 text-sm dark:bg-amber-950/20">
+            <p className="font-medium">Payment entry is locked until the invoice journal is posted.</p>
+            {postingQueue?.last_error && <p className="mt-1 text-muted-foreground">Posting error: {postingQueue.last_error}</p>}
+            {postingQueue?.status === "queued" || postingQueue?.status === "processing"
+              ? <p className="mt-1 text-muted-foreground">Accounting posting is still in progress. Return when the journal is posted.</p>
+              : <p className="mt-1 text-muted-foreground">Resolve the accounting posting issue in the status panel before recording a customer receipt.</p>}
+            {postingQueue?.last_error?.toLowerCase().includes("insufficient stock") && <Button asChild size="sm" variant="outline" className="mt-3"><Link to={"/app/accounting/inventory-openings?invoiceId=" + invoiceId}>Review inventory opening</Link></Button>}
+          </div>}
           {eligible && settingsQuery.data && baseCurrency && !paymentCurrencyReady && <p role="alert" className="mt-4 text-sm text-muted-foreground">Payments are currently supported in the company base currency ({baseCurrency}); this invoice uses {currency}.</p>}
           {eligible && !bankQuery.isLoading && !bankQuery.isError && paymentCurrencyReady && activeAccounts.length === 0 && <div className="mt-4 flex flex-col items-start gap-2 rounded-md border border-amber-300/60 bg-amber-50/50 p-3 text-sm dark:bg-amber-950/20">
             <p className="font-medium">No active bank or cash account is configured.</p>
@@ -237,7 +254,7 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceTotal, curren
             <div className="flex gap-2 sm:col-span-2"><Button type="submit" size="sm" disabled={bankSetupMutation.isPending}>{bankSetupMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save account</Button><Button type="button" size="sm" variant="outline" onClick={() => setSetupOpen(false)}>Cancel</Button></div>
           </form>}
 
-          {eligible && !historyQuery.isError && !bankQuery.isLoading && !bankQuery.isError && !settingsQuery.isLoading && !settingsQuery.isError && paymentCurrencyReady && activeAccounts.length > 0 && new PreciseDecimal(summary.outstandingBalance).gt(0) && <form className="mt-5 grid gap-3 rounded-md border border-border p-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); setErrorMessage(null); paymentMutation.mutate(); }}>
+          {eligible && ledgerPosted && !historyQuery.isError && !postingQuery.isError && !bankQuery.isLoading && !bankQuery.isError && !settingsQuery.isLoading && !settingsQuery.isError && paymentCurrencyReady && activeAccounts.length > 0 && new PreciseDecimal(summary.outstandingBalance).gt(0) && <form className="mt-5 grid gap-3 rounded-md border border-border p-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); setErrorMessage(null); paymentMutation.mutate(); }}>
             <h3 className="text-sm font-semibold sm:col-span-2">Record a payment</h3>
             <div className="space-y-1.5"><Label htmlFor="payment-amount">Amount</Label><Input id="payment-amount" type="text" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required aria-describedby="payment-balance-hint"/><p id="payment-balance-hint" className="text-xs text-muted-foreground">Outstanding: {formatCurrency(summary.outstandingBalance, currency, decimalPlaces)} · Up to {decimalPlaces} decimal places</p></div>
             <div className="space-y-1.5"><Label htmlFor="payment-date">Payment date</Label><Input id="payment-date" type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} required /></div>

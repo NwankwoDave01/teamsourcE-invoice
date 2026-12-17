@@ -20,6 +20,43 @@ export type AccountingInvoicePostingQueueRow = {
   updated_at: string;
 };
 
+export type AccountingInventoryLocation = {
+  id: string;
+  company_id: string;
+  location_code: string;
+  location_name: string;
+  address: Json;
+  is_active: boolean;
+  is_default: boolean;
+  created_at: string;
+};
+
+export type AccountingInventoryOpening = {
+  id: string;
+  company_id: string;
+  effective_date: string;
+  currency: string;
+  description: string;
+  status: "draft" | "approved" | "posted" | "voided";
+  journal_id: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  posted_at: string | null;
+  created_at: string;
+};
+
+export type AccountingInventoryOpeningLine = {
+  id: string;
+  company_id: string;
+  opening_id: string;
+  product_id: string;
+  location_id: string;
+  quantity: Num;
+  unit_cost: Num;
+  line_value: Num;
+  created_at: string;
+};
+
 export type AccountingChartAccount = {
   id: string;
   company_id: string;
@@ -87,6 +124,8 @@ export type AccountingJournalEntry = {
   posted_by?: string | null;
   reversal_of_journal_id?: string | null;
   entry_number?: string | null;
+  source_module?: string | null;
+  source_record_id?: string | null;
 };
 
 export type AccountingJournalLine = {
@@ -251,7 +290,7 @@ type ViewDef<R> = { Row: R; Relationships: [] };
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "accounting_inventory_locations" | "accounting_inventory_openings" | "accounting_inventory_opening_lines"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -327,6 +366,9 @@ export type AppDatabase = Omit<Database, "public"> & {
         Update: never;
         Relationships: [];
       };
+      accounting_inventory_locations: { Row: AccountingInventoryLocation; Insert: never; Update: never; Relationships: [] };
+      accounting_inventory_openings: { Row: AccountingInventoryOpening; Insert: never; Update: never; Relationships: [] };
+      accounting_inventory_opening_lines: { Row: AccountingInventoryOpeningLine; Insert: never; Update: never; Relationships: [] };
       accounting_fiscal_years: { Row: AccountingFiscalYear; Insert: never; Update: never; Relationships: [] };
       accounting_periods: { Row: AccountingPeriod; Insert: never; Update: never; Relationships: [] };
       accounting_journal_entries: { Row: AccountingJournalEntry; Insert: never; Update: never; Relationships: [] };
@@ -429,6 +471,18 @@ export type AppDatabase = Omit<Database, "public"> & {
       accounting_retry_invoice_posting: {
         Args: { p_company_id: string; p_invoice_id: string };
         Returns: Json;
+      };
+      accounting_create_inventory_opening: {
+        Args: { p_company_id: string; p_effective_date: string; p_description: string; p_lines: Json };
+        Returns: string;
+      };
+      accounting_approve_inventory_opening: {
+        Args: { p_company_id: string; p_opening_id: string };
+        Returns: undefined;
+      };
+      accounting_post_inventory_opening: {
+        Args: { p_company_id: string; p_opening_id: string };
+        Returns: string;
       };
       accounting_create_account: {
         Args: {

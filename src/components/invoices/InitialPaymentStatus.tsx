@@ -11,7 +11,7 @@ type Props = {
 export function InitialPaymentStatus({ value, onChange }: Props) {
   return (
     <div className="space-y-1.5">
-      <Label htmlFor="nrs-payment-status">Payment status</Label>
+      <Label htmlFor="nrs-payment-status">NRS payment status</Label>
       <Select value={value} onValueChange={(status) => onChange(status as NrsInvoicePaymentStatus)}>
         <SelectTrigger id="nrs-payment-status"><SelectValue /></SelectTrigger>
         <SelectContent>
@@ -21,7 +21,7 @@ export function InitialPaymentStatus({ value, onChange }: Props) {
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        This value is sent to NRS and does not create an accounting payment. Paid invoices remain flagged for reconciliation until a confirmed payment and posted journal match the invoice.
+        This is the payment declaration sent to NRS only. It does not record money received, create an accounting receipt, or post a journal. Keep it Pending unless the NRS invoice should be declared Paid. Record the actual customer receipt separately in the invoice Payments section after the invoice posts to the ledger.
       </p>
       <p className="text-xs text-muted-foreground">PARTIAL requires an amount in the NRS payment-status update flow and is not available during invoice creation.</p>
     </div>

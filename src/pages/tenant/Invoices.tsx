@@ -736,7 +736,13 @@ export default function Invoices() {
                         <td className="px-3 py-4">
                           <div className="flex flex-wrap gap-1.5">
                             <StatusBadge status={inv.status} />
-                            <PaymentStatusBadge status={(inv as { payment_status?: string | null }).payment_status} />
+                            <span title="Internal accounting receipt status" className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px]">
+                              <span className="text-muted-foreground">Accounting</span>
+                              <PaymentStatusBadge status={(inv as { payment_status?: string | null }).payment_status} />
+                            </span>
+                            <span title="Payment declaration sent to NRS" className="rounded-full border border-border px-2 py-0.5 text-[11px]">
+                              NRS: {(inv as { nrs_payment_status?: string | null }).nrs_payment_status ?? "PENDING"}
+                            </span>
                             <SubmissionBadge
                               status={(inv as { submission_status?: string | null }).submission_status}
                               showUnknown

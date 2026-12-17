@@ -40,6 +40,7 @@ import AuditLogs from "./pages/tenant/AuditLogs";
 import ChartOfAccounts from "./pages/tenant/ChartOfAccounts";
 import AccountingSetup from "./pages/tenant/AccountingSetup";
 import AccountingReports from "./pages/tenant/AccountingReports";
+import AccountingInventoryOpenings from "./pages/tenant/AccountingInventoryOpenings";
 import JournalEntries from "./pages/tenant/JournalEntries";
 import JournalComposer from "./pages/tenant/JournalComposer";
 import JournalDetail from "./pages/tenant/JournalDetail";
@@ -122,6 +123,7 @@ const App = () => (
             <Route path="accounting/reports" element={<AccountingReports />} />
             <Route path="accounting/chart-of-accounts" element={<ChartOfAccounts />} />
             <Route path="accounting/setup" element={<AccountingSetup />} />
+            <Route path="accounting/inventory-openings" element={<AccountingInventoryOpenings />} />
             <Route path="accounting/journals" element={<JournalEntries />} />
             <Route path="accounting/journals/new" element={<JournalComposer />} />
             <Route path="accounting/journals/:journalId/edit" element={<JournalComposer />} />

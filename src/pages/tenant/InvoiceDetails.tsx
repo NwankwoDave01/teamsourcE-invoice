@@ -263,8 +263,11 @@ export default function InvoiceDetails() {
                 <h2 className="text-xl font-semibold">{invoice.number}</h2>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <StatusBadge status={invoice.status} />
-                  <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
-                  <span className="rounded-full border px-2.5 py-0.5 text-xs">NRS payment: {(invoice as { nrs_payment_status?: string }).nrs_payment_status ?? "PENDING"}</span>
+                  <span title="Internal accounting receipt status" className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs">
+                    <span className="text-muted-foreground">Accounting:</span>
+                    <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
+                  </span>
+                  <span title="Payment declaration sent to NRS" className="rounded-full border px-2.5 py-0.5 text-xs">NRS: {(invoice as { nrs_payment_status?: string }).nrs_payment_status ?? "PENDING"}</span>
                   <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
                 </div>
               </div>

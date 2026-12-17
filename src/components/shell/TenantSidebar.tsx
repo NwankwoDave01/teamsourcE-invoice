@@ -71,6 +71,7 @@ const admin = [
 const accounting = [
   { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen },
   { title: "Accounting setup", url: "/app/accounting/setup", icon: Settings },
+  { title: "Inventory openings", url: "/app/accounting/inventory-openings", icon: PackagePlus },
   { title: "Journal entries", url: "/app/accounting/journals", icon: FileText },
   { title: "Financial reports", url: "/app/accounting/reports", icon: BarChart3 },
 ];

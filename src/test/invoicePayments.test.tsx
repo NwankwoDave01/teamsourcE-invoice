@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InvoicePayments } from "@/components/accounting/InvoicePayments";
+import { MemoryRouter } from "react-router-dom";
 
 const mocks = vi.hoisted(() => ({
   roles: ["finance_officer"] as string[],
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   record: vi.fn(),
   reverse: vi.fn(),
   createBank: vi.fn(),
+  posting: { hasPostedJournal: true, queue: { status: "posted", attempts: 0, journal_id: "journal-1", last_error: null } } as { hasPostedJournal: boolean; queue: { status: string; attempts: number; journal_id: string | null; last_error: string | null } | null },
 }));
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ companyId: mocks.companyId, roles: mocks.roles }) }));
@@ -23,12 +25,13 @@ vi.mock("@/lib/accounting/payments", () => ({
   createBankAccount: mocks.createBank,
 }));
 vi.mock("@/lib/accounting/operations", () => ({ getAccountingSettings: async () => ({ base_currency: "NGN" }) }));
+vi.mock("@/hooks/useInvoiceAccountingPosting", () => ({ useInvoiceAccountingPosting: () => ({ data: mocks.posting, isLoading: false, isError: false }) }));
 
 function renderPayments() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const view = render(<QueryClientProvider client={queryClient}>
+  const view = render(<MemoryRouter><QueryClientProvider client={queryClient}>
     <InvoicePayments invoiceId="invoice-1" invoiceStatus="Confirmed" invoiceTotal="100" currency="NGN" />
-  </QueryClientProvider>);
+  </QueryClientProvider></MemoryRouter>);
   return { ...view, queryClient };
 }
 
@@ -40,6 +43,7 @@ describe("invoice payment workflow", () => {
     mocks.bankAccounts = [{ id: "bank-1", account_name: "Main account", institution_name: null, account_number_masked: null, currency: "NGN", gl_account_id: "gl-1" }];
     mocks.record.mockReset().mockResolvedValue({ payment_id: "payment-1", payment_number: "PAY-1", journal_id: "journal-1", invoice_id: "invoice-1", amount_paid: 100, payment_status: "Paid", outstanding_balance: 0 });
     mocks.reverse.mockReset().mockResolvedValue({ payment_id: "payment-1", status: "refunded", reversal_journal_id: "journal-2" });
+    mocks.posting = { hasPostedJournal: true, queue: { status: "posted", attempts: 0, journal_id: "journal-1", last_error: null } };
   });
 
   it("hides payment controls from unauthorized roles", () => {
@@ -85,6 +89,15 @@ describe("invoice payment workflow", () => {
     fireEvent.submit(form!);
     expect(await screen.findByRole("alert")).toHaveTextContent("Enter a reversal date and a reason of at least 3 characters.");
     expect(mocks.reverse).not.toHaveBeenCalled();
+  });
+
+  it("blocks payment entry until an invoice journal is posted", async () => {
+    mocks.posting = { hasPostedJournal: false, queue: { status: "failed", attempts: 4, journal_id: null, last_error: "Insufficient stock for Safety Wear (SKU ATF001)" } };
+    renderPayments();
+    expect(await screen.findByText(/Payment entry is locked until the invoice journal is posted/i)).toBeInTheDocument();
+    expect(screen.getByText(/Insufficient stock for Safety Wear/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Record payment" })).not.toBeInTheDocument();
+    expect(mocks.record).not.toHaveBeenCalled();
   });
 
   it("records a valid allocation through the RPC and invalidates related reads", async () => {

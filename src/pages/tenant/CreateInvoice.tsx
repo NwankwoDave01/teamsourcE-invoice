@@ -256,7 +256,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
       setTransactionType(sourceInvoice.transaction_type ?? "B2B");
       setSupplyDate(sourceInvoice.supply_date ?? "");
       setPaymentMeansCode(sourceInvoice.payment_means_code ?? "");
-      setNrsPaymentStatus(sourceInvoice.nrs_payment_status ?? "PENDING");
+      setNrsPaymentStatus(isEditing ? sourceInvoice.nrs_payment_status ?? "PENDING" : "PENDING");
       setCurrency(sourceInvoice.currency ?? "NGN");
 
       if (sourceInvoice.lines && sourceInvoice.lines.length > 0) {

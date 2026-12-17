@@ -8,7 +8,7 @@ describe("initial NRS invoice payment status", () => {
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
     render(<InitialPaymentStatus value="PENDING" onChange={onChange} />);
 
-    expect(screen.getByText("Payment status")).toBeInTheDocument();
+    expect(screen.getByText("NRS payment status")).toBeInTheDocument();
     const trigger = screen.getByRole("combobox");
     expect(trigger).toHaveTextContent("Pending");
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
@@ -17,7 +17,7 @@ describe("initial NRS invoice payment status", () => {
     expect(screen.getByRole("option", { name: "Paid" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Rejected" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Partial" })).toBeNull();
-    expect(screen.getByText(/does not create an accounting payment/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not record money received/i)).toBeInTheDocument();
     expect(screen.getByText(/PARTIAL requires an amount/i)).toBeInTheDocument();
   });
 });
