@@ -1,7 +1,7 @@
-# TS-Flow NRS Invoice API Reference
+﻿# TS-Flow NRS Invoice API Reference
 
-**Document version:** 1.1.0
-**Documentation date:** 16 December 2026
+**Document version:** 1.2.0
+**Documentation date:** 17 December 2026
 **Integration role:** NRS System Integrator (SI) - Validate, Sign and supporting invoice operations
 **Platform:** TS-Flow E-Invoicing
 **Public documentation route:** `/api-docs`
@@ -49,7 +49,7 @@ Credentials and taxpayer cryptographic material must remain server-side. Do not 
 
 ## 3. ERP invoice payload and NRS schema mapping
 
-The primary example is the exact ERP invoice supplied for this documentation: **IRN `INV202600078-A66F5328-20261210`**, issued **2026-12-10**. The public sample preserves the ERP file's original top-level field names and nesting; only direct contact and taxpayer identifiers are redacted. The exact unredacted JSON is retained separately in `nrs-review-only/source/` and is not intended for public hosting.
+The primary example is the ERP invoice supplied for this documentation: **IRN `INV2026000105-A66F5328-20261217`**, issued **2026-12-17**. The public sample preserves the ERP file's original top-level field names and nesting; only direct contact and taxpayer identifiers are redacted. The exact unredacted JSON is retained in the source upload; the public sample redacts taxpayer contact details, taxpayer IDs, street addresses, and internal UUIDs.
 
 ### NRS mandatory fields
 
@@ -58,15 +58,15 @@ The current NRS invoice/sign schema identifies the following top-level data as m
 | NRS field (TS-Flow JSON) | Value from ERP invoice | Purpose |
 |---|---|---|
 | `business_id` | `57d0935f-5328-4476-9fbf-100c616e4358` | NRS-registered business identifier |
-| `irn` | `INV202600078-A66F5328-20261210` | Unique invoice reference number |
-| `issue_date` | `2026-12-10` | Invoice issue date |
+| `irn` | `INV2026000105-A66F5328-20261217` | Unique invoice reference number |
+| `issue_date` | `2026-12-17` | Invoice issue date |
 | `invoice_type_code` | `381` | NRS invoice type code (381 = Commercial Invoice) |
 | `invoice_kind` | `B2B` | Transaction classification |
 | `document_currency_code` | `NGN` | Invoice currency |
 | `tax_currency_code` | `NGN` | Tax currency |
 | `accounting_supplier_party` | TeamSource Institute | Seller details |
-| `tax_total` | NGN 7,500.00 | Tax totals and category breakdown |
-| `legal_monetary_total` | NGN 107,500.00 payable | Invoice monetary totals |
+| `tax_total` | NGN 15,000.00 | Tax totals and category breakdown |
+| `legal_monetary_total` | NGN 215,000.00 payable | Invoice monetary totals |
 | `invoice_line` | 1 line item | Line-level goods/services details |
 
 `accounting_customer_party`, `due_date`, `payment_status`, `payment_means`, `actual_delivery_date`, and other fields are included in the supplied invoice. The NRS page identifies the customer party as optional in the published sign field table; TS-Flow includes it for this B2B transaction.
@@ -84,7 +84,7 @@ NRS v1.1 makes the line classification conditional:
 | Good | `hsn_code`, `product_category` | HSN code: 7 characters maximum; product category: 255 characters maximum |
 | Service | `isic_code`, `service_category` | ISIC code: exactly 4 digits; service category: 255 characters maximum |
 
-Do not require HSN fields on a service line or ISIC fields on a goods line. Every line still requires its quantity, line extension amount, item details, and price. The sample goods line in this ERP specimen uses the HSN/product-category pair; a service line must use the ISIC/service-category pair.
+Do not require HSN fields on a service line or ISIC fields on a goods line. Every line still requires its quantity, line extension amount, item details, and price. The current specimen is a service line using ISIC `6311` and service category `Data processing, hosting and related activities`. Empty `hsn_code` and `product_category` keys are retained because they are present in the ERP export; they are not treated as an active goods classification.
 
 Example service invoice line:
 
@@ -113,9 +113,9 @@ The classification values above illustrate the schema shape; integrators must se
 - `irn` follows the NRS format: invoice number + 8-character Service ID + invoice issue date as `YYYYMMDD`, separated by hyphens.
 - `invoice_type_code` `381` is shown by the NRS resource list as Commercial Invoice.
 - `invoice_kind` classifies the supplier/buyer transaction and must be one of `B2C`, `B2B`, `B2G`, or `G2B`; this historic specimen is `B2B`. It is independent of the line-level goods/service classification: goods use `hsn_code` and `product_category`, while services use `isic_code` and `service_category`.
-- The historic specimen line retains the ERP's original `hsn_code` `5913.00` mapping, quantity `1`, unit price NGN 100,000.00, and unit code `EA`. This is retained for traceability, not as a classification recommendation for service lines; use `isic_code` and `service_category` for services.
+- The current specimen is a service invoice line: ISIC code `6311`, service category `Data processing, hosting and related activities`, quantity `1`, unit price NGN 200,000.00, and unit code `HUR`. The ERP export also contains empty `hsn_code` and `product_category` keys; the OpenAPI schema permits these empty unused fields while still requiring a non-empty classification pair for the applicable line type.
 - VAT is `7.5%` under `STANDARD_VAT`.
-- The ERP record shows a paid amount of NGN 107,500.00, zero balance due, and `payment_status` `PAID`.
+- The ERP record shows `payment_status` `PENDING`, amount paid NGN 0.00, and balance due NGN 215,000.00.
 
 ### Request example used by the API reference
 
@@ -177,7 +177,7 @@ TS-Flow stops the signing step when validation fails or returns a non-success HT
 
 Purpose: submit the same validated invoice payload to NRS for cryptographic signing.
 
-Successful response recorded for the documented Sandbox invoice (HTTP 201; existing example unchanged):
+Successful response recorded for the documented Sandbox invoice `INV2026000105-A66F5328-20261217` (HTTP 201):
 
 ```json
 {
@@ -299,21 +299,18 @@ NRS added `GET /api/v1/invoice/resources/invoice-quantity-codes` in its April 20
 
 The response examples in ReDoc are excerpts from the official NRS resource pages. Reference catalogues change; integrators should retrieve the full current list from the relevant resource endpoint instead of treating example entries as exhaustive.
 
-## 6. Signed invoice QR and PDF verification
+## 6. Signed invoice and PDF verification
 
-NRS QR generation guidance requires the taxpayer's public key and certificate from the NRS dashboard. The signing workflow prepares an object containing the IRN with a Unix timestamp suffix and the certificate, encrypts it with the taxpayer public key using RSAES-PKCS1-v1_5, Base64-encodes the encrypted bytes, and renders that Base64 value as the QR code.
-
-TS-Flow performs this QR generation after NRS confirms signing. The QR displayed in the ReDoc page and the NRS review visual specimen was regenerated from the exact encrypted QR payload stored for invoice `INV202600078-A66F5328-20261210`. A read-only database check confirmed:
+The documented Sandbox specimen is invoice `INV2026000105-A66F5328-20261217` (ERP invoice `INV-2026-000105`). A read-only check of the development TS-Flow database recorded:
 
 - Invoice status: `Signed`
 - Submission status: `signed`
 - NRS signing response: HTTP `201`, `data.ok = true`
-- NRS signing timestamp: `2026-12-10 10:48:53.664 UTC`
-- Stored encrypted QR payload: present
-- Generated image decodes to the same stored encrypted payload
+- NRS signing timestamp: `2026-12-17 08:42:28 UTC`
+- Invoice total: NGN 215,000.00
+- Payment status: `Pending`; amount paid NGN 0.00; balance due NGN 215,000.00
 
-The QR image is not a decorative placeholder or a QR generated from a different invoice. The one-page visual evidence specimen is generated from the ERP JSON supplied for this IRN and the corresponding stored QR artifact.
-
+The QR image previously published for the December 10 specimen is not evidence for this December 17 invoice and must not be reused. A matching QR image for this IRN should be published only after its stored payload and generated image have been independently compared. The NRS Download response remains encrypted invoice data, not a PDF.
 ## 7. Integration workflow and error handling
 
 1. Create the invoice in TS-Flow and validate company/customer data.
@@ -334,6 +331,7 @@ For validation failures, stop before signing and correct the returned validation
 |---|---|---|
 | 1.0.0 | 11 Dec 2026 | Initial consolidated reference for invoice validation, signing, reference data, and QR/PDF evidence. |
 | 1.1.0 | 16 Dec 2026 | Added Validate IRN, Update, Confirm, and Download endpoint documentation; corrected goods/service classification requirements and NRS response examples. |
+| 1.2.0 | 17 Dec 2026 | Replaced the invoice specimen with the signed Sandbox service invoice; aligned service-line schema with ERP empty unused classification fields; corrected payment and QR evidence. |
 
 ## Official references
 

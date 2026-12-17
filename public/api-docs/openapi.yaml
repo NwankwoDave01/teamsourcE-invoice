@@ -1,7 +1,7 @@
-openapi: 3.1.0
+﻿openapi: 3.1.0
 info:
   title: TS-Flow NRS Invoice API Reference
-  version: 1.1.0
+  version: 1.2.0
   summary: Complete TS-Flow NRS invoice reference for IRN validation, invoice validation/signing, payment updates, confirmation, downloads and reference data.
   description: |
     ## Scope
@@ -23,7 +23,7 @@ info:
 
     ## Verified invoice specimen
 
-    The payload examples are sourced from ERP invoice INV202600078-A66F5328-20261210
+    The payload examples are sourced from ERP invoice INV2026000105-A66F5328-20261217
     (issued 10 December 2026). Public examples preserve the source JSON structure while
     redacting direct contact and Tax ID fields. The exact unredacted JSON is held separately
     in the restricted NRS review folder.
@@ -113,7 +113,7 @@ paths:
               $ref: '#/components/schemas/NrsInvoiceRequest'
             examples:
               mappedFromErpInvoice:
-                summary: Mapped from ERP invoice INV202600078
+                summary: Mapped from ERP invoice INV-2026-000105
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '200':
@@ -155,7 +155,7 @@ paths:
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '201':
-          description: Observed successful Sandbox response for invoice INV202600078.
+          description: Observed successful Sandbox response for invoice INV-2026-000105.
           content:
             application/json:
               schema:
@@ -368,23 +368,23 @@ paths:
                 rounding: 0
                 code: CAD
                 name_plural: Canadian dollars
-              - symbol: €
+              - symbol: â‚¬
                 name: Euro
-                symbol_native: €
+                symbol_native: â‚¬
                 decimal_digits: 2
                 rounding: 0
                 code: EUR
                 name_plural: euros
               - symbol: AED
                 name: United Arab Emirates Dirham
-                symbol_native: د.إ.‏
+                symbol_native: Ø¯.Ø¥.â€
                 decimal_digits: 2
                 rounding: 0
                 code: AED
                 name_plural: UAE dirhams
               - symbol: Af
                 name: Afghan Afghani
-                symbol_native: ؋
+                symbol_native: Ø‹
                 decimal_digits: 0
                 rounding: 0
                 code: AFN
@@ -395,10 +395,10 @@ paths:
                 decimal_digits: 0
                 rounding: 0
                 code: ALL
-                name_plural: Albanian lekë
+                name_plural: Albanian lekÃ«
               - symbol: AMD
                 name: Armenian Dram
-                symbol_native: դր.
+                symbol_native: Õ¤Ö€.
                 decimal_digits: 0
                 rounding: 0
                 code: AMD
@@ -419,7 +419,7 @@ paths:
                 name_plural: Australian dollars
               - symbol: man.
                 name: Azerbaijani Manat
-                symbol_native: ман.
+                symbol_native: Ð¼Ð°Ð½.
                 decimal_digits: 2
                 rounding: 0
                 code: AZN
@@ -433,21 +433,21 @@ paths:
                 name_plural: Bosnia-Herzegovina convertible marks
               - symbol: Tk
                 name: Bangladeshi Taka
-                symbol_native: ৳
+                symbol_native: à§³
                 decimal_digits: 2
                 rounding: 0
                 code: BDT
                 name_plural: Bangladeshi takas
               - symbol: BGN
                 name: Bulgarian Lev
-                symbol_native: лв.
+                symbol_native: Ð»Ð².
                 decimal_digits: 2
                 rounding: 0
                 code: BGN
                 name_plural: Bulgarian leva
               - symbol: BD
                 name: Bahraini Dinar
-                symbol_native: د.ب.‏
+                symbol_native: Ø¯.Ø¨.â€
                 decimal_digits: 3
                 rounding: 0
                 code: BHD
@@ -983,7 +983,7 @@ components:
           type: string
         payment_due_date:
           type: string
-          format: date
+          description: Due date as an ISO date or ISO 8601 timestamp; the ERP export supplies a UTC timestamp.
     TaxTotal:
       type: object
       required:
@@ -1046,12 +1046,12 @@ components:
           type: integer
         hsn_code:
           type: string
-          minLength: 1
+          minLength: 0
           maxLength: 7
           description: Mandatory when the line represents a good.
         product_category:
           type: string
-          minLength: 1
+          minLength: 0
           maxLength: 255
           description: Mandatory when the line represents a good.
         isic_code:
@@ -1107,19 +1107,45 @@ components:
         required:
         - hsn_code
         - product_category
+        properties:
+          hsn_code:
+            type: string
+            minLength: 1
+          product_category:
+            type: string
+            minLength: 1
         not:
           anyOf:
-          - required: [isic_code]
-          - required: [service_category]
+          - properties:
+              isic_code:
+                type: string
+                minLength: 1
+          - properties:
+              service_category:
+                type: string
+                minLength: 1
       - title: Service line
         required:
         - isic_code
         - service_category
+        properties:
+          isic_code:
+            type: string
+            pattern: '^\d{4}$'
+          service_category:
+            type: string
+            minLength: 1
         not:
           anyOf:
-          - required: [hsn_code]
-          - required: [product_category]
-      # Exactly one classification pair (goods or service) must be present.
+          - properties:
+              hsn_code:
+                type: string
+                minLength: 1
+          - properties:
+              product_category:
+                type: string
+                minLength: 1
+      # Empty strings in the unused classification pair are accepted for ERP mapper compatibility.
     ValidateResponse:
       type: object
       properties:

@@ -1,95 +1,110 @@
-{
-  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
-  "irn": "INV202600078-A66F5328-20261210",
-  "issue_date": "2026-12-10",
-  "due_date": "2027-01-09",
-  "invoice_type_code": "381",
-  "invoice_kind": "B2B",
-  "payment_status": "PAID",
-  "tax_point_date": "2026-12-10",
-  "document_currency_code": "NGN",
-  "tax_currency_code": "NGN",
-  "accounting_cost": "100000",
-  "buyer_reference": "Gibadi",
-  "accounting_supplier_party": {
-    "party_name": "Teamsource Institute",
-    "tin": "[REDACTED_TAX_ID]",
-    "email": "[REDACTED_EMAIL]",
-    "telephone": "[REDACTED_PHONE]",
-    "business_description": "Other",
-    "postal_address": {
-      "street_name": "[REDACTED_STREET_ADDRESS]",
-      "city_name": "Lagos",
-      "postal_zone": "100001",
-      "lga": null,
-      "state": "Lagos",
-      "country": "NG"
-    }
-  },
+﻿{
+  "accounting_cost": "200000",
   "accounting_customer_party": {
-    "party_name": "Gibadi",
-    "tin": "[REDACTED_TAX_ID]",
-    "email": "[REDACTED_EMAIL]",
-    "telephone": "[REDACTED_PHONE]",
     "business_description": null,
+    "email": "redacted@example.invalid",
+    "id": "00000000-0000-4000-8000-000000000000",
+    "party_name": "Gibadi",
     "postal_address": {
-      "street_name": "[REDACTED_STREET_ADDRESS]",
       "city_name": "Lagos",
+      "country": "NG",
+      "id": "00000000-0000-4000-8000-000000000000",
+      "lga": "REDACTED",
       "postal_zone": "100001",
-      "lga": "ikeja",
       "state": "Lagos",
-      "country": "NG"
-    }
+      "street_name": "REDACTED"
+    },
+    "postal_address_id": "00000000-0000-4000-8000-000000000000",
+    "telephone": "REDACTED",
+    "tin": "REDACTED"
   },
-  "actual_delivery_date": "2026-12-10",
-  "payment_means": [
+  "accounting_supplier_party": {
+    "business_description": "Other",
+    "email": "redacted@example.invalid",
+    "id": "00000000-0000-4000-8000-000000000000",
+    "party_name": "Teamsource Institute",
+    "postal_address": {
+      "city_name": "Lagos",
+      "country": "NG",
+      "id": "00000000-0000-4000-8000-000000000000",
+      "lga": null,
+      "postal_zone": "100001",
+      "state": "Lagos",
+      "street_name": "REDACTED"
+    },
+    "postal_address_id": "00000000-0000-4000-8000-000000000000",
+    "telephone": "REDACTED",
+    "tin": "REDACTED"
+  },
+  "actual_delivery_date": "2026-12-18",
+  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
+  "buyer_reference": "Gibadi",
+  "customization_id": null,
+  "document_currency_code": "NGN",
+  "due_date": "2027-01-16",
+  "invoice_kind": "B2B",
+  "invoice_line": [
     {
-      "payment_means_code": "10",
-      "payment_due_date": "2027-01-09"
+      "discount_amount": 0,
+      "discount_rate": 0,
+      "fee_amount": 0,
+      "fee_rate": 0,
+      "hsn_code": "",
+      "invoiced_quantity": 1,
+      "isic_code": "6311",
+      "item": {
+        "description": "E-invoicing",
+        "name": "E-invoicing",
+        "sellers_item_identification": "REDACTED"
+      },
+      "line_extension_amount": 200000,
+      "price": {
+        "base_quantity": 1,
+        "price_amount": 200000,
+        "price_unit": "HUR"
+      },
+      "product_category": "",
+      "service_category": "Data processing, hosting and related activities"
     }
   ],
+  "invoice_type_code": "381",
+  "irn": "INV2026000105-A66F5328-20261217",
+  "issue_date": "2026-12-17",
+  "issue_time": null,
+  "legal_monetary_total": {
+    "line_extension_amount": 200000,
+    "payable_amount": 215000,
+    "tax_exclusive_amount": 200000,
+    "tax_inclusive_amount": 215000
+  },
+  "payment_means": [
+    {
+      "payment_due_date": "2027-01-16T00:00:00Z",
+      "payment_means_code": "30"
+    }
+  ],
+  "payment_status": "PENDING",
+  "payment_summary": {
+    "balance_due": 215000,
+    "payment_count": 0,
+    "total_paid": 0
+  },
+  "tax_currency_code": "NGN",
+  "tax_point_date": "2026-12-18",
   "tax_total": [
     {
-      "tax_amount": 7500,
+      "tax_amount": 15000,
       "tax_subtotal": [
         {
-          "taxable_amount": 100000,
-          "tax_amount": 7500,
+          "TaxCategoryPercent": 7.5,
+          "tax_amount": 15000,
           "tax_category": {
             "id": "STANDARD_VAT",
             "percent": 7.5
-          }
+          },
+          "taxable_amount": 200000
         }
       ]
-    }
-  ],
-  "legal_monetary_total": {
-    "line_extension_amount": 100000,
-    "payable_amount": 107500,
-    "tax_exclusive_amount": 100000,
-    "tax_inclusive_amount": 107500
-  },
-  "invoice_line": [
-    {
-      "position": 0,
-      "hsn_code": "5913.00",
-      "product_category": "Motion picture, video and television programme distribution activities",
-      "discount_rate": 0,
-      "discount_amount": 0,
-      "fee_rate": 0,
-      "fee_amount": 0,
-      "invoiced_quantity": 1,
-      "line_extension_amount": 100000,
-      "item": {
-        "name": "Marketing",
-        "description": "Marketing",
-        "sellers_item_identification": "[REDACTED_ITEM_ID]"
-      },
-      "price": {
-        "base_quantity": 1,
-        "price_amount": 100000,
-        "price_unit": "EA"
-      }
     }
   ]
 }

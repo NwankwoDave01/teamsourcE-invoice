@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -13,7 +13,7 @@ h1{font-size:30px;line-height:1.2;margin:10px 0 8px;letter-spacing:-.02em}.lead{
 .meta{display:flex;gap:9px;flex-wrap:wrap}.pill{border:1px solid #52749a;border-radius:99px;padding:5px 10px;font-size:12px;color:#eaf3ff}
 .evidence{max-width:1180px;margin:-1px auto 0;padding:22px 24px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr 170px;gap:24px;align-items:center}
 .evidence h2{font-size:17px;margin:0 0 6px;color:var(--navy)}.evidence p{margin:4px 0;color:var(--muted);font-size:13px}.status{font-weight:700;color:#137747}
-.qr{width:160px;height:160px;border:1px solid var(--line);padding:7px;background:white;border-radius:8px;justify-self:end}.qr img{width:100%;height:100%;image-rendering:pixelated}
+
 .notice{max-width:1180px;margin:16px auto 0;padding:0 24px;color:#59687a;font-size:12px}
 redoc{display:block}footer{border-top:1px solid var(--line);padding:18px 24px;color:#718096;text-align:center;font-size:12px}
 @media(max-width:650px){.hero{padding:28px 20px}.evidence{grid-template-columns:1fr;padding:18px 20px}.qr{justify-self:start;width:150px;height:150px}.notice{padding:0 20px}h1{font-size:25px}}
@@ -21,9 +21,9 @@ redoc{display:block}footer{border-top:1px solid var(--line);padding:18px 24px;co
 <script defer src="/api-docs/assets/redoc.standalone.js"></script>
 </head>
 <body>
-<header class="hero"><div class="brand">TeamSource · TS-Flow E-Invoicing</div><h1>NRS System Integrator API Reference</h1><p class="lead">Invoice payload requirements, NRS validation and signing operations, reference data, integration workflow and signed QR verification.</p><div class="meta"><span class="pill">OpenAPI 3.1.0</span><span class="pill">Document v1.0.0</span><span class="pill">Updated 11 December 2026</span><span class="pill">NRS SI - Validate &amp; Sign</span></div></header>
-<section class="evidence"><div><h2>Verified Sandbox signing evidence</h2><p><strong>Invoice IRN:</strong> INV202600078-A66F5328-20261210</p><p><strong>ERP status:</strong> <span class="status">Signed</span> · <strong>NRS response:</strong> HTTP 201 (`data.ok = true`)</p><p><strong>Signing time:</strong> 10 December 2026, 10:48:53 UTC</p><p>The QR shown here is generated from the encrypted QR payload stored for this exact IRN in TS-Flow. It is not a stock image or a code from another invoice.</p></div><div class="qr"><img src="/api-docs/assets/verified-qr-inv202600078.png" alt="Actual encrypted NRS QR code stored for invoice INV202600078-A66F5328-20261210"></div></section>
+<header class="hero"><div class="brand">TeamSource Â· TS-Flow E-Invoicing</div><h1>NRS System Integrator API Reference</h1><p class="lead">Invoice payload requirements, NRS validation and signing operations, reference data, integration workflow and signed invoice evidence.</p><div class="meta"><span class="pill">OpenAPI 3.1.0</span><span class="pill">Document v1.2.0</span><span class="pill">Updated 17 December 2026</span><span class="pill">NRS SI - Validate &amp; Sign</span></div></header>
+<section class="evidence"><div><h2>Verified Sandbox signing evidence</h2><p><strong>Invoice IRN:</strong> INV2026000105-A66F5328-20261217</p><p><strong>ERP invoice:</strong> INV-2026-000105 · <strong>ERP status:</strong> <span class="status">Signed</span></p><p><strong>NRS response:</strong> HTTP 201 (<code>data.ok = true</code>)</p><p><strong>Signing time:</strong> 17 December 2026, 08:42:28 UTC</p><p><strong>Payment status:</strong> Pending · <strong>Invoice total:</strong> NGN 215,000.00</p><p>Textual signing evidence is shown here. No QR image is displayed because a matching image for this IRN has not yet been independently verified.</p></div></section>
 <div class="notice">Sandbox verification specimen. Public examples redact supplier/customer Tax IDs, contact details and street addresses. The unredacted source JSON and visual evidence PDF are kept in the restricted NRS review folder and must not be deployed publicly.</div>
 <redoc spec-url="/api-docs/openapi.yaml" hide-download-button></redoc>
-<footer>TeamSource · TS-Flow E-Invoicing · Technical integration reference · NRS API documentation and implementation notes are linked within this document.</footer>
+<footer>TeamSource Â· TS-Flow E-Invoicing Â· Technical integration reference Â· NRS API documentation and implementation notes are linked within this document.</footer>
 </body></html>
