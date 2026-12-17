@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TS-Flow NRS Invoice API Reference
-  version: 1.1.0
+  version: 1.2.0
   summary: Complete TS-Flow NRS invoice reference for IRN validation, invoice validation/signing, payment updates, confirmation, downloads and reference data.
   description: |
     ## Scope
@@ -23,14 +23,12 @@ info:
 
     ## Verified invoice specimen
 
-    The payload examples are sourced from ERP invoice INV202600078-A66F5328-20261210
-    (issued 10 December 2026). Public examples preserve the source JSON structure while
-    redacting direct contact and Tax ID fields. The exact unredacted JSON is held separately
-    in the restricted NRS review folder.
+    The payload examples are sourced from ERP invoice INV2026000105-A66F5328-20261217
+    (issued 17 December 2026). Public examples preserve the source JSON structure while
+    redacting direct contact details, taxpayer identifiers, street addresses, and internal
+    UUIDs. The supplied ERP export is the source for the mapped invoice example.
 
-    The QR image shown in ReDoc is the encrypted QR payload stored by TS-Flow for the same
-    IRN. The associated database record is marked Signed and records an NRS signing response
-    of HTTP 201.
+    The associated development database record is marked Signed and records an NRS signing response of HTTP 201. The matching taxpayer QR image for this IRN is included in the public API documentation evidence section.
 
     ## Source and version basis
 
@@ -74,9 +72,9 @@ paths:
             schema:
               $ref: '#/components/schemas/InvoiceIrnValidationRequest'
             example:
-              invoice_reference: INV001
+              invoice_reference: INV-2026-000105
               business_id: "00000000-0000-4000-8000-000000000000"
-              irn: INV001-94ND90NR-20240611
+              irn: INV2026000105-A66F5328-20261217
       responses:
         '200':
           description: IRN validation passed.
@@ -113,7 +111,7 @@ paths:
               $ref: '#/components/schemas/NrsInvoiceRequest'
             examples:
               mappedFromErpInvoice:
-                summary: Mapped from ERP invoice INV202600078
+                summary: Mapped from ERP invoice INV-2026-000105
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '200':
@@ -155,7 +153,7 @@ paths:
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '201':
-          description: Observed successful Sandbox response for invoice INV202600078.
+          description: Observed successful Sandbox response for invoice INV-2026-000105.
           content:
             application/json:
               schema:
@@ -983,7 +981,7 @@ components:
           type: string
         payment_due_date:
           type: string
-          format: date
+          description: Due date as an ISO date or ISO 8601 timestamp; the ERP export supplies a UTC timestamp.
     TaxTotal:
       type: object
       required:
@@ -1046,12 +1044,12 @@ components:
           type: integer
         hsn_code:
           type: string
-          minLength: 1
+          minLength: 0
           maxLength: 7
           description: Mandatory when the line represents a good.
         product_category:
           type: string
-          minLength: 1
+          minLength: 0
           maxLength: 255
           description: Mandatory when the line represents a good.
         isic_code:
@@ -1107,19 +1105,53 @@ components:
         required:
         - hsn_code
         - product_category
+        properties:
+          hsn_code:
+            type: string
+            minLength: 1
+          product_category:
+            type: string
+            minLength: 1
         not:
           anyOf:
-          - required: [isic_code]
-          - required: [service_category]
+          - required:
+            - isic_code
+            properties:
+              isic_code:
+                type: string
+                minLength: 1
+          - required:
+            - service_category
+            properties:
+              service_category:
+                type: string
+                minLength: 1
       - title: Service line
         required:
         - isic_code
         - service_category
+        properties:
+          isic_code:
+            type: string
+            pattern: '^\d{4}$'
+          service_category:
+            type: string
+            minLength: 1
         not:
           anyOf:
-          - required: [hsn_code]
-          - required: [product_category]
-      # Exactly one classification pair (goods or service) must be present.
+          - required:
+            - hsn_code
+            properties:
+              hsn_code:
+                type: string
+                minLength: 1
+          - required:
+            - product_category
+            properties:
+              product_category:
+                type: string
+                minLength: 1
+      # Empty strings in the unused classification pair are accepted for ERP mapper compatibility.
     ValidateResponse:
       type: object
       properties:
@@ -1231,31 +1263,35 @@ components:
               example: true
     InvoiceUpdateRequest:
       type: object
-      additionalProperties: false
-      required: [payment_status]
-      properties:
-        payment_status:
-          type: string
-          enum: [PENDING, PAID, REJECTED, PARTIAL]
-        reference:
-          type: string
-          description: Optional payment reference or note.
-        amount:
-          type: number
-          exclusiveMinimum: 0
-          description: Required for PARTIAL. Omit when updating the status to PAID.
-      allOf:
-      - if:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [payment_status, amount]
           properties:
             payment_status:
+              type: string
               const: PARTIAL
-          required: [payment_status]
-        then:
-          required: [amount]
-          properties:
+            reference:
+              type: string
+              description: Optional payment reference or note.
             amount:
               type: number
               exclusiveMinimum: 0
+              description: Required for partial payment.
+        - type: object
+          additionalProperties: false
+          required: [payment_status]
+          properties:
+            payment_status:
+              type: string
+              enum: [PENDING, PAID, REJECTED]
+            reference:
+              type: string
+              description: Optional payment reference or note.
+            amount:
+              type: number
+              exclusiveMinimum: 0
+              description: Optional positive amount.
     InvoiceConfirmResponse:
       type: object
       required: [code, data]
