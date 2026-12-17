@@ -74,9 +74,9 @@ paths:
             schema:
               $ref: '#/components/schemas/InvoiceIrnValidationRequest'
             example:
-              invoice_reference: INV001
-              business_id: "00000000-0000-4000-8000-000000000000"
-              irn: INV001-94ND90NR-20240611
+              invoice_reference: INV-2026-000105
+              business_id: "{{BUSINESS_ID}}"
+              irn: INV2026000105-A66F5328-20261217
       responses:
         '200':
           description: IRN validation passed.

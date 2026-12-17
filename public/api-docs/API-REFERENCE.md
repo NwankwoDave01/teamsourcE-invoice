@@ -57,7 +57,7 @@ The current NRS invoice/sign schema identifies the following top-level data as m
 
 | NRS field (TS-Flow JSON) | Value from ERP invoice | Purpose |
 |---|---|---|
-| `business_id` | `57d0935f-5328-4476-9fbf-100c616e4358` | NRS-registered business identifier |
+| `business_id` | `{{BUSINESS_ID}}` | NRS-registered business identifier |
 | `irn` | `INV2026000105-A66F5328-20261217` | Unique invoice reference number |
 | `issue_date` | `2026-12-17` | Invoice issue date |
 | `invoice_type_code` | `381` | NRS invoice type code (381 = Commercial Invoice) |
@@ -134,9 +134,9 @@ Request example (NRS/FIRS technical description):
 
 ```json
 {
-  "invoice_reference": "INV001",
-  "business_id": "{{TEST_BUSINESS_ID}}",
-  "irn": "{{TEST_IRN}}"
+  "invoice_reference": "INV-2026-000105",
+  "business_id": "{{BUSINESS_ID}}",
+  "irn": "INV2026000105-A66F5328-20261217"
 }
 ```
 
