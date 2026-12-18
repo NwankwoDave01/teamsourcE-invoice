@@ -171,6 +171,7 @@ export default function CrmLeads() {
                           <div className="flex justify-end gap-2">
                             {lead.status !== "Converted" && canEditLead(lead) && <Button variant="ghost" size="sm" onClick={() => openEdit(lead)} aria-label={`Edit ${lead.business_name || lead.full_name}`}><Pencil data-icon="inline-start" />Edit</Button>}
                             {canConvertLead(lead) && lead.status !== "Converted" && lead.status !== "Unqualified" && <Button variant="outline" size="sm" onClick={() => setConvertingLead(lead)}>Convert <ArrowRight data-icon="inline-end" /></Button>}
+                            <Button asChild variant="ghost" size="sm"><Link to={`/app/crm/leads/${lead.id}`}>Details</Link></Button>
                             <Button asChild variant="ghost" size="sm"><Link to={`/app/crm/activities?lead=${encodeURIComponent(lead.id)}`}>Activity</Link></Button>
                           </div>
                         </td>

@@ -139,6 +139,7 @@ export type CrmActivity = {
   lead_id: string | null;
   customer_id: string | null;
   contact_id: string | null;
+  deal_id: string | null;
   assigned_user_id: string | null;
   activity_type: CrmActivityType;
   subject: string;
@@ -238,8 +239,25 @@ export type CrmActivitySearchRow = CrmActivity & {
   lead_name: string | null;
   contact_name: string | null;
   customer_name: string | null;
+  deal_title: string | null;
 };
 export type CrmDealSearchRow = CrmDeal & { account_name: string | null; contact_name: string | null };
+export type CrmDealTimelineRow = {
+  event_id: string;
+  event_type: "activity" | "stage_change";
+  company_id: string;
+  deal_id: string;
+  occurred_at: string;
+  actor_id: string | null;
+  activity_type: CrmActivityType | null;
+  subject: string | null;
+  details: string | null;
+  due_at: string | null;
+  completed_at: string | null;
+  from_stage_id: string | null;
+  to_stage_id: string | null;
+  change_reason: string | null;
+};
 export type CrmModuleKey = "leads" | "contacts" | "deals" | "activities";
 export type CrmSavedViewVisibility = "personal" | "shared";
 export type CrmSavedView = {
@@ -422,6 +440,7 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_contacts_search: ViewDef<CrmContactSearchRow>;
       crm_activities_search: ViewDef<CrmActivitySearchRow>;
       crm_deals_search: ViewDef<CrmDealSearchRow>;
+      crm_deal_timeline: ViewDef<CrmDealTimelineRow>;
     };
     Functions: Database["public"]["Functions"] & {
       crm_convert_lead: {

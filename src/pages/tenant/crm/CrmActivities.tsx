@@ -97,14 +97,17 @@ export default function CrmActivities() {
           {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity history</CardContent></Card>
             : activities.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 p-12 text-center"><span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><Clock3 className="h-5 w-5" /></span><div><h2 className="font-medium">{totalCount ? "No activities match your search" : "No activities recorded"}</h2><p className="mt-1 text-sm text-muted-foreground">Calls, emails, meetings, notes and follow-up tasks appear here.</p></div>{!totalCount && <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button>}</CardContent></Card>
               : activities.map((activity) => {
-                const relatedName = activity.lead_id
-                  ? activity.lead_business_name || activity.lead_name || "Lead"
-                  : activity.contact_id ? activity.contact_name || "Contact" : activity.customer_name || "Customer account";
+                const relatedName = activity.deal_id
+                  ? activity.deal_title || "Deal"
+                  : activity.lead_id ? activity.lead_business_name || activity.lead_name || "Lead"
+                    : activity.contact_id ? activity.contact_name || "Contact" : activity.customer_name || "Customer account";
                 const isOpen = !activity.completed_at;
                 const canComplete = isCompanyAdmin
                   || (isStaffUser && activity.assigned_user_id === user?.id)
                   || (isFinanceOfficer && activity.created_by === user?.id);
-                const relatedUrl = activity.lead_id ? "/app/crm/leads" : activity.contact_id ? `/app/crm/contacts/${activity.contact_id}` : "/app/customers";
+                const relatedUrl = activity.deal_id ? `/app/crm/deals/${activity.deal_id}`
+                  : activity.lead_id ? `/app/crm/leads/${activity.lead_id}`
+                    : activity.contact_id ? `/app/crm/contacts/${activity.contact_id}` : "/app/customers";
                 return <Card key={activity.id}><CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6"><div className="flex min-w-0 gap-3"><span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"><Clock3 className="h-4 w-4" /></span><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="font-medium">{activity.subject}</h2><Badge variant="outline">{activity.activity_type}</Badge>{isOpen ? <Badge variant="secondary">Open</Badge> : <Badge variant="outline">Completed</Badge>}</div><p className="mt-1 text-sm text-muted-foreground">{activity.details || "No additional details."}</p><p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1.5"><CalendarClock className="h-3.5 w-3.5" />{activity.due_at ? activityDate(activity.due_at) : `Logged ${activityDate(activity.created_at)}`}</span><Link className="font-medium text-primary hover:underline" to={relatedUrl}>{relatedName}</Link></p></div></div>{isOpen && canComplete && <Button className="shrink-0 self-start" size="sm" variant="outline" disabled={updateActivity.isPending} onClick={() => void markComplete(activity.id)}>{updateActivity.isPending ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Check data-icon="inline-start" />}Mark complete</Button>}</CardContent></Card>;
               })}
         </section>
