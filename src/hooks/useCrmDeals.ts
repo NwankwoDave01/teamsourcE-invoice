@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import type { CrmDeal, CrmDealStageHistory, CrmPipeline, CrmPipelineStage } from "@/integrations/supabase/appSchema";
+import type { CrmDeal, CrmDealStageHistory, CrmPipeline, CrmPipelineStage, CrmPipelineBoardPreference, CrmPipelineStageRequirement, CrmDealStageAgeingMetric, CrmPipelineStageChecklistItem, CrmStageRequiredField } from "@/integrations/supabase/appSchema";
 import { applyCrmFilterQuery, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
 import type { CrmListQueryOptions } from "./useCrm";
@@ -99,6 +99,7 @@ export function useCreateCrmDeal() {
       queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-history", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-date-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-ageing-metrics", companyId] });
     },
   });
 }
@@ -142,11 +143,12 @@ export function useMoveCrmDealStage() {
   const { companyId } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ dealId, stageId, reason }: { dealId: string; stageId: string; reason?: string }) => {
+    mutationFn: async ({ dealId, stageId, reason, completedChecklistKeys }: { dealId: string; stageId: string; reason?: string; completedChecklistKeys?: string[] }) => {
       const { data, error } = await supabase.rpc("crm_move_deal_stage", {
         p_deal_id: dealId,
         p_stage_id: stageId,
         p_change_reason: reason ?? null,
+        p_completed_checklist_keys: completedChecklistKeys ?? [],
       });
       if (error) throw error;
       return data;
@@ -158,6 +160,7 @@ export function useMoveCrmDealStage() {
       queryClient.invalidateQueries({ queryKey: ["crm-deal-timeline", companyId, variables.dealId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-date-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-ageing-metrics", companyId] });
     },
   });
 }
@@ -239,6 +242,89 @@ export function useUpdateCrmPipelineStage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stages", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
+    },
+  });
+}
+
+export function useCrmPipelineBoardPreferences(pipelineId?: string) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-pipeline-board-preferences", companyId, user?.id, pipelineId ?? ""],
+    enabled: Boolean(companyId && user && pipelineId),
+    queryFn: async (): Promise<CrmPipelineBoardPreference | null> => {
+      if (!companyId || !user || !pipelineId) return null;
+      const { data, error } = await supabase.from("crm_pipeline_board_preferences")
+        .select("*").eq("company_id", companyId).eq("pipeline_id", pipelineId).eq("user_id", user.id).maybeSingle();
+      if (error) throw error;
+      return data as CrmPipelineBoardPreference | null;
+    },
+  });
+}
+
+export function useSaveCrmPipelineBoardPreferences() {
+  const { companyId, user } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ pipelineId, cardFields }: { pipelineId: string; cardFields: CrmPipelineBoardPreference["card_fields"] }) => {
+      if (!companyId || !user) throw new Error("Authentication and an active company are required.");
+      const { data, error } = await supabase.from("crm_pipeline_board_preferences")
+        .upsert({ company_id: companyId, pipeline_id: pipelineId, user_id: user.id, card_fields: cardFields, updated_at: new Date().toISOString() }, { onConflict: "company_id,pipeline_id,user_id" })
+        .select("*").single();
+      if (error) throw error;
+      return data as CrmPipelineBoardPreference;
+    },
+    onSuccess: (_data, variables) => queryClient.invalidateQueries({ queryKey: ["crm-pipeline-board-preferences", companyId, user?.id, variables.pipelineId] }),
+  });
+}
+
+export function useCrmPipelineStageRequirements(pipelineId?: string) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-pipeline-stage-requirements", companyId, user?.id, pipelineId ?? ""],
+    enabled: Boolean(companyId && user && pipelineId),
+    queryFn: async (): Promise<CrmPipelineStageRequirement[]> => {
+      if (!companyId || !pipelineId) return [];
+      const { data, error } = await supabase.from("crm_pipeline_stage_requirements")
+        .select("*").eq("company_id", companyId).eq("pipeline_id", pipelineId);
+      if (error) throw error;
+      return (data ?? []) as CrmPipelineStageRequirement[];
+    },
+  });
+}
+
+export function useSaveCrmPipelineStageRequirements() {
+  const { companyId, user } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ pipelineId, stageId, requiredFields, checklistItems }: {
+      pipelineId: string;
+      stageId: string;
+      requiredFields: CrmStageRequiredField[];
+      checklistItems: CrmPipelineStageChecklistItem[];
+    }) => {
+      if (!companyId || !user) throw new Error("Authentication and an active company are required.");
+      const { data, error } = await supabase.from("crm_pipeline_stage_requirements")
+        .upsert({ company_id: companyId, pipeline_id: pipelineId, stage_id: stageId, required_fields: requiredFields, checklist_items: checklistItems, updated_by: user.id }, { onConflict: "stage_id" })
+        .select("*").single();
+      if (error) throw error;
+      return data as CrmPipelineStageRequirement;
+    },
+    onSuccess: (_data, variables) => queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stage-requirements", companyId, user?.id, variables.pipelineId] }),
+  });
+}
+
+export function useCrmDealStageAgeingMetrics(pipelineId?: string) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-deal-stage-ageing-metrics", companyId, user?.id, pipelineId ?? ""],
+    enabled: Boolean(companyId && user && pipelineId),
+    staleTime: 30_000,
+    queryFn: async (): Promise<CrmDealStageAgeingMetric[]> => {
+      if (!companyId || !pipelineId) return [];
+      const { data, error } = await supabase.from("crm_deal_stage_ageing_metrics")
+        .select("*").eq("company_id", companyId).eq("pipeline_id", pipelineId);
+      if (error) throw error;
+      return (data ?? []) as CrmDealStageAgeingMetric[];
     },
   });
 }

@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import { CrmTimeline, type CrmTimelineItem } from "@/components/crm/CrmTimeline";
+import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,8 +20,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmActivity } from "@/hooks/useCrm";
 import { useCrmDealDetail, useCrmDealNextAction, useCrmDealTimeline } from "@/hooks/useCrmRecordDetails";
-import { useCrmPipelineStages, useCrmPipelines, useMoveCrmDealStage, useUpdateCrmDeal, type CrmDealUpdateInput } from "@/hooks/useCrmDeals";
-import type { CrmActivityType } from "@/integrations/supabase/appSchema";
+import { useCrmPipelineStages, useCrmPipelines, useMoveCrmDealStage, useUpdateCrmDeal, useCrmPipelineStageRequirements, type CrmDealUpdateInput } from "@/hooks/useCrmDeals";
+import type { CrmActivityType, CrmDealSearchRow, CrmPipelineStage } from "@/integrations/supabase/appSchema";
+import type { CrmPipelineStageRequirement } from "@/lib/crm/pipelineExperience";
+import { getMissingStageRequiredFields } from "@/lib/crm/pipelineExperience";
 import type { TeamMember } from "@/lib/tenantAdmin";
 
 const EMPTY_MEMBERS: TeamMember[] = [];
@@ -45,6 +48,7 @@ export default function CrmDealDetails() {
   const timelineQuery = useCrmDealTimeline(id);
   const nextActionQuery = useCrmDealNextAction(id);
   const stagesQuery = useCrmPipelineStages(deal?.pipeline_id);
+  const stageRequirementsQuery = useCrmPipelineStageRequirements(deal?.pipeline_id);
   const pipelinesQuery = useCrmPipelines();
   const teamQuery = useTeam();
   const updateDeal = useUpdateCrmDeal();
@@ -52,9 +56,7 @@ export default function CrmDealDetails() {
   const createActivity = useCreateCrmActivity();
   const [editOpen, setEditOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
-  const [lossDialogOpen, setLossDialogOpen] = useState(false);
-  const [lossReason, setLossReason] = useState("");
-  const [pendingStageId, setPendingStageId] = useState("");
+  const [pendingTransition, setPendingTransition] = useState<{ deal: CrmDealSearchRow; stage: CrmPipelineStage; requirements: CrmPipelineStageRequirement | null } | null>(null);
   const [draft, setDraft] = useState({
     title: "", account_id: "", contact_id: "", owner_id: "", description: "", amount: "0", currency: "NGN", expected_close_date: "",
   });
@@ -73,6 +75,7 @@ export default function CrmDealDetails() {
   const assignableMembers = members.filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user"));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const stageById = useMemo(() => new Map(stages.map((stage) => [stage.id, stage])), [stages]);
+  const requirementsByStage = useMemo(() => new Map((stageRequirementsQuery.data ?? []).map((item) => [item.stage_id, item])), [stageRequirementsQuery.data]);
   const timelineRows = timelineQuery.data ?? [];
 
   useEffect(() => {
@@ -93,8 +96,7 @@ export default function CrmDealDetails() {
     if (id) {
       setEditOpen(false);
       setActivityOpen(false);
-      setLossDialogOpen(false);
-      setPendingStageId("");
+      setPendingTransition(null);
     }
   }, [id]);
 
@@ -123,7 +125,10 @@ export default function CrmDealDetails() {
           id: row.event_id,
           kind: "stage_change" as const,
           title: `Stage changed: ${fromName} â†’ ${toName ?? "New stage"}`,
-          description: row.change_reason,
+          description: [
+            row.change_reason,
+            row.transition_checklist?.length ? "Checklist completed: " + row.transition_checklist.map((item) => item.label).join(", ") : null,
+          ].filter(Boolean).join(" · ") || null,
           occurredAt: row.occurred_at,
           badge: "Stage change",
         };
@@ -173,28 +178,53 @@ export default function CrmDealDetails() {
     }
   };
 
-  const changeStage = async (stageId: string, reason?: string) => {
+  const changeStage = async (stageId: string) => {
     if (!deal) return;
+    const target = stages.find((stage) => stage.id === stageId);
+    if (!target || target.id === deal.stage_id) return;
+    if (stageRequirementsQuery.isLoading || stageRequirementsQuery.isError) {
+      toast.error("Stage requirements are not available yet", { description: "Reload the deal and try again." });
+      return;
+    }
+    const requirements = requirementsByStage.get(stageId) ?? null;
+    const requiresConfirmation = target.is_lost
+      || (requirements?.required_fields.length ?? 0) > 0
+      || (requirements?.checklist_items.length ?? 0) > 0;
+    if (requiresConfirmation) {
+      setPendingTransition({ deal, stage: target, requirements });
+      return;
+    }
     try {
-      await moveDeal.mutateAsync({ dealId: deal.id, stageId, reason });
+      await moveDeal.mutateAsync({ dealId: deal.id, stageId });
       toast.success("Deal stage updated");
-      setPendingStageId("");
-      setLossReason("");
-      setLossDialogOpen(false);
     } catch (error) {
       toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Try again." });
     }
   };
 
-  const chooseStage = (stageId: string) => {
-    const target = stages.find((stage) => stage.id === stageId);
-    if (!target || !canManage || target.id === deal?.stage_id) return;
-    if (target.is_lost) {
-      setPendingStageId(stageId);
-      setLossReason("");
-      setLossDialogOpen(true);
+  const confirmStageTransition = async (reason: string, completedChecklistKeys: string[]) => {
+    if (!pendingTransition) return;
+    const missingFields = getMissingStageRequiredFields(pendingTransition.deal, pendingTransition.requirements?.required_fields ?? []);
+    if (missingFields.length > 0) {
+      toast.error("Complete the required deal fields first", { description: missingFields.join(", ") });
       return;
     }
+    try {
+      await moveDeal.mutateAsync({
+        dealId: pendingTransition.deal.id,
+        stageId: pendingTransition.stage.id,
+        reason: reason || undefined,
+        completedChecklistKeys,
+      });
+      toast.success("Deal stage updated");
+      setPendingTransition(null);
+    } catch (error) {
+      toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Complete the stage requirements and try again." });
+    }
+  };
+
+  const chooseStage = (stageId: string) => {
+    if (!canManage || stageId === deal?.stage_id) return;
     void changeStage(stageId);
   };
 
@@ -278,7 +308,7 @@ export default function CrmDealDetails() {
           </div>
         </section>
 
-        {canManage && <Card><CardHeader><CardTitle className="text-base">Update deal stage</CardTitle></CardHeader><CardContent className="flex flex-col gap-2 sm:flex-row sm:items-center"><Select value={deal.stage_id} onValueChange={chooseStage} disabled={moveDeal.isPending}><SelectTrigger className="sm:max-w-xs"><SelectValue placeholder="Choose a stage" /></SelectTrigger><SelectContent>{stages.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.is_won ? " · Won" : item.is_lost ? " · Lost" : ""}</SelectItem>)}</SelectContent></Select><span className="text-xs text-muted-foreground">Moving a deal to Closed Lost requires a reason. All changes are recorded in the timeline.</span></CardContent></Card>}
+        {canManage && <Card><CardHeader><CardTitle className="text-base">Update deal stage</CardTitle></CardHeader><CardContent className="flex flex-col gap-2 sm:flex-row sm:items-center"><Select value={deal.stage_id} onValueChange={chooseStage} disabled={moveDeal.isPending}><SelectTrigger className="sm:max-w-xs"><SelectValue placeholder="Choose a stage" /></SelectTrigger><SelectContent>{stages.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.is_won ? " · Won" : item.is_lost ? " · Lost" : ""}</SelectItem>)}</SelectContent></Select><span className="text-xs text-muted-foreground">Some stages require deal information or checklist confirmation. Closed Lost requires a reason.</span></CardContent></Card>}
 
         <Card>
           <CardHeader><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-base">Deal timeline</CardTitle><p className="mt-1 text-sm text-muted-foreground">Activities and stage changes, combined in chronological order.</p></div><Badge variant="outline">Loaded {timelineItems.length} events</Badge></div></CardHeader>
@@ -322,16 +352,13 @@ export default function CrmDealDetails() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={lossDialogOpen} onOpenChange={(open) => { setLossDialogOpen(open); if (!open) setPendingStageId(""); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Why was this deal lost?</DialogTitle><DialogDescription>Enter the reason for the stage transition. This will be saved to the deal stage history.</DialogDescription></DialogHeader>
-          <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (pendingStageId && lossReason.trim().length >= 3) void changeStage(pendingStageId, lossReason.trim()); }}>
-            <Label htmlFor="crm-deal-detail-loss-reason">Reason for loss</Label>
-            <Textarea id="crm-deal-detail-loss-reason" minLength={3} maxLength={2000} rows={4} required value={lossReason} onChange={(event) => setLossReason(event.target.value)} placeholder="e.g. Budget not approved or competitor selected." />
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setLossDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={moveDeal.isPending || lossReason.trim().length < 3}>{moveDeal.isPending && <Loader2 data-icon="inline-start" className="animate-spin" />}Confirm lost</Button></DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <CrmStageTransitionDialog
+        pending={pendingTransition}
+        isPending={moveDeal.isPending}
+        onOpenChange={(open) => { if (!open && !moveDeal.isPending) setPendingTransition(null); }}
+        onEditDeal={() => { setPendingTransition(null); setEditOpen(true); }}
+        onConfirm={(reason, keys) => void confirmStageTransition(reason, keys)}
+      />
     </div>
   );
 }
