@@ -749,7 +749,7 @@ try {
     assert(!staffCreated.error && staffCreated.data, `Deal owner could not create a deal activity: ${staffCreated.error?.message ?? "no row returned"}`);
     fixtures.activities.push(staffCreated.data.id);
 
-    const dealContact = await adminA.client.from("crm_contacts").insert({
+    const dealContact = await admin.from("crm_contacts").insert({
       company_id: companyA,
       customer_id: dealAccount,
       full_name: `Contact assigned to coworker ${randomUUID()}`,
