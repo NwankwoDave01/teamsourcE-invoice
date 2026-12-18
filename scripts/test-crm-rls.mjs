@@ -735,6 +735,133 @@ try {
     assert(!coworkerUpdate.error, "Unexpected database error during coworker update attempt.");
     await expectNoChange("crm_deals", adminAssignedDealId, "description", "Owner updated deal context");
   });
+  await test("deal activities follow deal ownership, finance read access, and account integrity", async () => {
+    const staffCreated = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: null,
+      assigned_user_id: staffA.id,
+      activity_type: "Task",
+      subject: `Owned deal follow-up ${randomUUID()}`,
+    }).select("id").single();
+    assert(!staffCreated.error && staffCreated.data, `Deal owner could not create a deal activity: ${staffCreated.error?.message ?? "no row returned"}`);
+    fixtures.activities.push(staffCreated.data.id);
+
+    const dealContact = await admin.from("crm_contacts").insert({
+      company_id: companyA,
+      customer_id: dealAccount,
+      full_name: `Contact assigned to coworker ${randomUUID()}`,
+      assigned_user_id: staffA2.id,
+      is_primary: false,
+      is_active: true,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!dealContact.error && dealContact.data, `Could not create CRM contact fixture for deal access test: ${dealContact.error?.message ?? "no row returned"}`);
+
+    const contactLinkedActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: dealContact.data.id,
+      assigned_user_id: staffA.id,
+      activity_type: "Note",
+      subject: `Deal activity with coworker contact ${randomUUID()}`,
+    }).select("id").single();
+    assert(!contactLinkedActivity.error && contactLinkedActivity.data, `Deal owner could not log against a same-account contact: ${contactLinkedActivity.error?.message ?? "no row returned"}`);
+    fixtures.activities.push(contactLinkedActivity.data.id);
+    const contactOwnerCannotReadDealActivity = await staffA2.client.from("crm_activities").select("id").eq("id", contactLinkedActivity.data.id);
+    assert(!contactOwnerCannotReadDealActivity.error && contactOwnerCannotReadDealActivity.data?.length === 0, "Contact assignment exposed a deal activity to a staff member who does not own the deal.");
+    const contactOwnerCannotLogOnDeal = await staffA2.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: dealContact.data.id,
+      assigned_user_id: staffA2.id,
+      activity_type: "Task",
+      subject: `Unauthorized coworker contact deal activity ${randomUUID()}`,
+    }).select("id").single();
+    assert(contactOwnerCannotLogOnDeal.error, "Contact assignment let a staff member create an activity on another owner's deal.");
+
+    const mismatchedAccountContact = await admin.from("crm_contacts").insert({
+      company_id: companyA,
+      customer_id: financeCustomer,
+      full_name: `Contact from another account ${randomUUID()}`,
+      assigned_user_id: staffA2.id,
+      is_primary: false,
+      is_active: true,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!mismatchedAccountContact.error && mismatchedAccountContact.data,
+      `Could not create the mismatched-account contact fixture: ${mismatchedAccountContact.error?.message ?? "no row returned"}`);
+
+    const mismatchedContactActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: mismatchedAccountContact.data.id,
+      assigned_user_id: staffA.id,
+      activity_type: "Note",
+      subject: `Mismatched account contact should be rejected ${randomUUID()}`,
+    }).select("id").single();
+    assert(mismatchedContactActivity.error,
+      "A deal activity accepted a contact belonging to a different customer account.");
+    const accountChangeBlocked = await admin.from("crm_deals")
+      .update({ account_id: financeCustomer }).eq("id", staffOwnedDealId);
+    assert(accountChangeBlocked.error, "The deal account changed after a deal-linked activity was recorded.");
+    await expectNoChange("crm_deals", staffOwnedDealId, "account_id", dealAccount);
+
+    const financeCreated = await financeA.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: null,
+      assigned_user_id: financeA.id,
+      activity_type: "Note",
+      subject: `Finance deal note ${randomUUID()}`,
+    }).select("id").single();
+    assert(!financeCreated.error && financeCreated.data, `Finance could not log an activity on a company deal: ${financeCreated.error?.message ?? "no row returned"}`);
+    fixtures.activities.push(financeCreated.data.id);
+
+    const ownerCanReadFinanceActivity = await staffA.client.from("crm_activities").select("id").eq("id", financeCreated.data.id);
+    assert(!ownerCanReadFinanceActivity.error && ownerCanReadFinanceActivity.data?.length === 1, "The deal owner could not see the finance activity on their deal.");
+    const coworkerCannotRead = await staffA2.client.from("crm_activities").select("id").eq("id", staffCreated.data.id);
+    assert(!coworkerCannotRead.error && coworkerCannotRead.data?.length === 0, "A coworker read an activity attached to another user's deal.");
+    const otherCompanyCannotRead = await staffB.client.from("crm_activities").select("id").eq("id", staffCreated.data.id);
+    assert(!otherCompanyCannotRead.error && otherCompanyCannotRead.data?.length === 0, "A different company read a deal activity.");
+
+    const coworkerInsert = await staffA2.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: null,
+      assigned_user_id: staffA2.id,
+      activity_type: "Task",
+      subject: `Coworker deal activity denied ${randomUUID()}`,
+    }).select("id").single();
+    assert(coworkerInsert.error, "A coworker created an activity on a deal they do not own.");
+
+    const wrongAccount = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: crossCompanyCustomer,
+      contact_id: null,
+      assigned_user_id: staffA.id,
+      activity_type: "Note",
+      subject: `Wrong account deal activity denied ${randomUUID()}`,
+    }).select("id").single();
+    assert(wrongAccount.error, "A deal activity was accepted with a customer account that does not belong to the deal.");
+
+    const reparent = await staffA.client.from("crm_activities").update({ deal_id: adminAssignedDealId }).eq("id", staffCreated.data.id);
+    assert(reparent.error, "An authenticated user changed the deal parent of an existing activity.");
+  });
   console.log(`CRM database authorization tests passed: ${passed}`);
 } finally {
   await cleanup();

@@ -19,7 +19,7 @@ export type CrmContactInput = Pick<CrmContact,
 >;
 export type CrmActivityInput = Pick<CrmActivity,
   "lead_id" | "customer_id" | "contact_id" | "assigned_user_id" | "activity_type" | "subject" | "details" | "due_at" | "completed_at"
->;
+> & { deal_id?: string | null };
 
 export function useCrmLeads(options?: CrmListQueryOptions) {
   const { companyId, user } = useAuth();
@@ -69,6 +69,9 @@ export function useUpdateCrmLead() {
     onSuccess: (_lead, variables) => {
       queryClient.invalidateQueries({ queryKey: ["crm-leads", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-lead-activities", variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-detail", companyId, variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-timeline", companyId, variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-next-action", companyId, variables.id] });
       queryClient.invalidateQueries({ queryKey: ["crm-dashboard-metrics", companyId] });
     },
   });
@@ -147,13 +150,17 @@ export function useCreateCrmActivity() {
     mutationFn: async (input: CrmActivityInput) => {
       if (!companyId) throw new Error("An active company is required.");
       const { data, error } = await supabase.from("crm_activities")
-        .insert({ ...input, company_id: companyId }).select("*").single();
+        .insert({ ...input, deal_id: input.deal_id ?? null, company_id: companyId }).select("*").single();
       if (error) throw error;
       return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["crm-activities", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-contact-activities", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-timeline", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-timeline", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-next-action", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-next-action", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-leads", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-contacts", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-dashboard-metrics", companyId] });
@@ -175,6 +182,10 @@ export function useUpdateCrmActivity() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["crm-activities", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-contact-activities", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-timeline", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-timeline", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-next-action", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-next-action", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-dashboard-metrics", companyId] });
     },
   });
@@ -197,8 +208,11 @@ export function useConvertCrmLead() {
       }
       return { customerId: data.customer_id, contactId: data.contact_id, leadId };
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
       queryClient.invalidateQueries({ queryKey: ["crm-leads", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-detail", companyId, variables.leadId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-timeline", companyId, variables.leadId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-lead-next-action", companyId, variables.leadId] });
       queryClient.invalidateQueries({ queryKey: ["customers", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-contacts", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-activities", companyId] });

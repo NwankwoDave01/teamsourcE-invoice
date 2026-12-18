@@ -72,6 +72,7 @@ export function CrmActivityFormDialog({
     setErrorMessage(null);
     try {
       await onSave({
+        deal_id: null,
         lead_id: subjectType === "lead" ? subjectId : null,
         customer_id: subjectType === "customer" ? subjectId : selectedContact?.customerId ?? null,
         contact_id: subjectType === "contact" ? subjectId : null,

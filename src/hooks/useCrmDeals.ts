@@ -109,13 +109,29 @@ export function useUpdateCrmDeal() {
   return useMutation({
     mutationFn: async ({ id, ...patch }: CrmDealUpdateInput) => {
       if (!companyId) throw new Error("An active company is required.");
+      if (patch.account_id) {
+        const { data: currentDeal, error: currentDealError } = await supabase.from("crm_deals")
+          .select("account_id").eq("id", id).eq("company_id", companyId).maybeSingle();
+        if (currentDealError) throw currentDealError;
+        if (!currentDeal) throw new Error("Deal not found or unavailable.");
+        if (currentDeal.account_id !== patch.account_id) {
+          const { count, error: activityCountError } = await supabase.from("crm_activities")
+            .select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("deal_id", id);
+          if (activityCountError) throw activityCountError;
+          if ((count ?? 0) > 0) {
+            throw new Error("The customer account cannot be changed after activities have been linked to this deal. This preserves the account history of those interactions.");
+          }
+        }
+      }
       const { data, error } = await supabase.from("crm_deals").update(patch)
         .eq("id", id).eq("company_id", companyId).select("*").single();
       if (error) throw error;
       return data as CrmDeal;
     },
-    onSuccess: () => {
+    onSuccess: (_deal, variables) => {
       queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-detail", companyId, variables.id] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-timeline", companyId, variables.id] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-date-metrics", companyId] });
     },
@@ -135,9 +151,11 @@ export function useMoveCrmDealStage() {
       if (error) throw error;
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
       queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-history", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-detail", companyId, variables.dealId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-timeline", companyId, variables.dealId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-date-metrics", companyId] });
     },
