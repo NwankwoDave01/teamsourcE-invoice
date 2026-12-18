@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
 
 const migration = readFileSync(
-  new URL("../../supabase/migrations/20261218120000_crm_phase1_deal_metrics_view.sql", import.meta.url),
+  resolve(process.cwd(), "supabase/migrations/20261218090506_crm_phase1_deal_metrics_view.sql"),
   "utf8",
 );
 

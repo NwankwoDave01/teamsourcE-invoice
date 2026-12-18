@@ -14,7 +14,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
-import type { CrmContactSearchRow } from "@/integrations/supabase/appSchema";
+import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";

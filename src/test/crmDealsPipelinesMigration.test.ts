@@ -89,10 +89,16 @@ describe("CRM Phase 2 deals and pipelines migration contract", () => {
 
   it("reports open, weighted, won and lost value plus closed-deal win rate", () => {
     const dealsPage = readProjectFile("src/pages/tenant/crm/CrmDeals.tsx");
-    expect(dealsPage).toMatch(/const lostDeals = pipelineDeals\.filter/);
-    expect(dealsPage).toMatch(/const lostValueLabel = currencyTotals/);
+    expect(dealsPage).toMatch(/const metricRows = pipelineMetricsQuery\.data \?\? \[\]/);
+    expect(dealsPage).toMatch(/const openRows = metricRows\.filter/);
+    expect(dealsPage).toMatch(/const wonRows = metricRows\.filter/);
+    expect(dealsPage).toMatch(/const lostRows = metricRows\.filter/);
+    expect(dealsPage).toMatch(/const weightedForecastLabel = currencyTotals\(openRows/);
+    expect(dealsPage).toMatch(/const lostValueLabel = currencyTotals\(lostRows/);
     expect(dealsPage).toMatch(/const winRateLabel = closedDeals/);
-    expect(dealsPage).toMatch(/const overdueCloseCount = openDeals/);
+    expect(dealsPage).toMatch(/const dateMetrics = dateMetricsQuery\.data/);
+    expect(dealsPage).toMatch(/dateMetrics\.overdue/);
+    expect(dealsPage).toMatch(/dateMetrics\.closeSoon/);
     expect(dealsPage).toMatch(/Stage distribution/);
     expect(dealsPage).toMatch(/Lost value/);
     expect(dealsPage).toMatch(/Win rate/);
