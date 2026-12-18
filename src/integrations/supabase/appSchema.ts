@@ -233,15 +233,50 @@ export type CrmDealPipelineMetric = {
   total_amount: number | string;
   weighted_amount: number | string;
 };
-export type CrmContactSearchRow = CrmContact & { account_name: string | null };
+export type CrmContactSearchRow = CrmContact & {
+  account_name: string | null;
+  account_city: string | null;
+  account_state: string | null;
+  account_tin: string | null;
+  account_rc_number: string | null;
+  account_status: string | null;
+  account_buyer_type: string | null;
+  account_lga: string | null;
+  account_country_code: string | null;
+};
 export type CrmActivitySearchRow = CrmActivity & {
   lead_business_name: string | null;
   lead_name: string | null;
   contact_name: string | null;
   customer_name: string | null;
   deal_title: string | null;
+  lead_email: string | null;
+  contact_email: string | null;
+  contact_job_title: string | null;
+  customer_city: string | null;
+  customer_state: string | null;
+  customer_tin: string | null;
+  customer_rc_number: string | null;
+  customer_status: string | null;
+  customer_buyer_type: string | null;
+  customer_lga: string | null;
+  customer_country_code: string | null;
 };
-export type CrmDealSearchRow = CrmDeal & { account_name: string | null; contact_name: string | null };
+export type CrmDealSearchRow = CrmDeal & {
+  account_name: string | null;
+  contact_name: string | null;
+  account_city: string | null;
+  account_state: string | null;
+  account_tin: string | null;
+  account_rc_number: string | null;
+  contact_email: string | null;
+  contact_job_title: string | null;
+  contact_department: string | null;
+  account_status: string | null;
+  account_buyer_type: string | null;
+  account_lga: string | null;
+  account_country_code: string | null;
+};
 export type CrmDealTimelineRow = {
   event_id: string;
   event_type: "activity" | "stage_change";

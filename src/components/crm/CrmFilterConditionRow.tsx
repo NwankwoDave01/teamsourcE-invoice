@@ -112,7 +112,7 @@ export function CrmFilterConditionRow({ condition, fields, dynamicOptions, error
 
   return <div className="space-y-1">
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1.3fr_auto]">
-      <Select value={field.key} onValueChange={handleFieldChange}><SelectTrigger className="h-9" aria-label="Filter field"><SelectValue /></SelectTrigger><SelectContent>{fields.map((f) => <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>)}</SelectContent></Select>
+      <Select value={field.key} onValueChange={handleFieldChange}><SelectTrigger className="h-9" aria-label="Filter field"><SelectValue /></SelectTrigger><SelectContent>{fields.map((f) => <SelectItem key={f.key} value={f.key}>{f.group ? `${f.group} · ${f.label}` : f.label}</SelectItem>)}</SelectContent></Select>
       <Select value={currentOpMeta.value} onValueChange={handleOperatorChange}><SelectTrigger className="h-9" aria-label="Filter operator"><SelectValue /></SelectTrigger><SelectContent>{operators.map((op) => <SelectItem key={op.value} value={op.value}>{op.label}</SelectItem>)}</SelectContent></Select>
       <div>{renderValueControl()}</div>
       <Button type="button" variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-destructive" aria-label="Remove condition" onClick={onRemove}><Trash2 className="h-4 w-4" /></Button>

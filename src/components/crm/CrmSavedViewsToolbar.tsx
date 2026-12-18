@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import type { CrmModuleKey, CrmSavedViewVisibility } from "@/integrations/supabase/appSchema";
 import {
+  countFilterConditions,
   createEmptyFilterConfig,
   type CrmFilterConfig,
   type CrmSelectOption,
@@ -127,7 +128,7 @@ export function CrmSavedViewsToolbar({
         : isCompanyAdmin)
   );
 
-  const activeConditionCount = filters.conditions.length;
+  const activeConditionCount = countFilterConditions(filters);
   const sortableFields = definition.fields.filter((f) => f.sortable !== false);
 
   const handleSelectView = (viewId: string) => {
