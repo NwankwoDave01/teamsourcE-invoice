@@ -8,7 +8,7 @@ on:
       - "scripts/test-crm-rls.mjs"
       - ".github/workflows/crm-database-tests.yml"
   push:
-    branches: [feat/crm-finance-officer-access]
+    branches: [feat/crm-finance-officer-access, feat/crm-server-pagination-related-search]
     paths:
       - "supabase/**"
       - "scripts/test-crm-rls.mjs"

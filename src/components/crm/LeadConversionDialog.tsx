@@ -5,43 +5,54 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import type { DBCustomer } from "@/hooks/useCompanyData";
+import { useCrmLookupOptions, useCrmPotentialCustomerMatches } from "@/hooks/useCrmLookups";
 import type { CrmLead } from "@/integrations/supabase/appSchema";
-import { findCustomerMatches } from "@/lib/crm/customerMatches";
+import type { DBCustomer } from "@/hooks/useCompanyData";
+
+const EMPTY_CUSTOMER_MATCHES: DBCustomer[] = [];
 
 export function LeadConversionDialog({
   open,
   onOpenChange,
   lead,
-  customers,
   isPending,
   onConvert,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   lead: CrmLead | null;
-  customers: DBCustomer[];
   isPending: boolean;
   onConvert: (leadId: string, customerId?: string) => Promise<void>;
 }) {
   const [selection, setSelection] = useState("");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const exactMatches = useMemo(() => lead ? findCustomerMatches(lead, customers) : [], [customers, lead]);
-
+  const exactMatchesQuery = useCrmPotentialCustomerMatches(lead, open);
+  const searchQuery = useCrmLookupOptions("customer", debouncedSearch, undefined, open);
+  const exactMatches = exactMatchesQuery.data ?? EMPTY_CUSTOMER_MATCHES;
   const availableCustomers = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return customers.filter((customer) => !query || [customer.name, customer.email, customer.phone, customer.tin]
-      .some((value) => value?.toLowerCase().includes(query)));
-  }, [customers, search]);
+    const items = new Map<string, { value: string; label: string; description?: string }>();
+    for (const customer of exactMatches) items.set(customer.id, {
+      value: customer.id,
+      label: customer.name,
+      description: [customer.email, customer.tin, customer.phone].filter(Boolean).join(" · ") || undefined,
+    });
+    for (const option of searchQuery.data ?? []) items.set(option.value, option);
+    return [...items.values()];
+  }, [exactMatches, searchQuery.data]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => window.clearTimeout(handle);
+  }, [search]);
 
   useEffect(() => {
     if (!open) return;
     setSelection(exactMatches.length === 1 ? exactMatches[0].id : exactMatches.length === 0 ? "new" : "");
     setSearch("");
     setErrorMessage(null);
-  }, [open, exactMatches]);
+  }, [open, lead?.id, exactMatches]);
 
   const submit = async () => {
     if (!lead) return;
@@ -67,29 +78,28 @@ export function LeadConversionDialog({
             {lead ? `Convert ${lead.business_name || lead.full_name} into the existing customer directory.` : "Choose how to link this lead."}
           </DialogDescription>
         </DialogHeader>
-        {exactMatches.length > 0 && (
+        {exactMatchesQuery.isLoading ? <p className="text-sm text-muted-foreground">Checking for existing customer matches…</p> : exactMatches.length > 0 && (
           <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
             <p className="font-medium">Possible existing match{exactMatches.length > 1 ? "es" : ""} found</p>
-            <p className="mt-1 text-muted-foreground">Review and link a match to avoid creating a duplicate customer.</p>
+            <p className="mt-1 text-muted-foreground">Review and link a match to avoid creating a duplicate.</p>
           </div>
         )}
-        {customers.length > 0 && (
-          <div className="relative">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input aria-label="Search existing customers" placeholder="Search existing customers" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" />
-          </div>
-        )}
+        <div className="relative">
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input aria-label="Search existing customers" placeholder="Search existing customers" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" />
+        </div>
+        {searchQuery.isError && <p role="alert" className="text-xs text-destructive">Customer search failed. Please try again.</p>}
         <RadioGroup value={selection} onValueChange={setSelection} className="max-h-64 overflow-y-auto">
           {availableCustomers.map((customer) => (
-            <Label key={customer.id} htmlFor={`crm-customer-${customer.id}`} className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3">
-              <RadioGroupItem id={`crm-customer-${customer.id}`} value={customer.id} className="mt-0.5" />
+            <Label key={customer.value} htmlFor={`crm-customer-${customer.value}`} className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3">
+              <RadioGroupItem id={`crm-customer-${customer.value}`} value={customer.value} className="mt-0.5" />
               <span className="min-w-0">
-                <span className="block truncate font-medium">{customer.name}</span>
-                <span className="block truncate text-sm text-muted-foreground">{[customer.email, customer.tin].filter(Boolean).join(" · ") || "No matching contact details"}</span>
+                <span className="block truncate font-medium">{customer.label}</span>
+                <span className="block truncate text-sm text-muted-foreground">{customer.description || "Customer account"}</span>
               </span>
             </Label>
           ))}
-          {exactMatches.length === 0 && (
+          {exactMatches.length === 0 && !exactMatchesQuery.isLoading && (
             <Label htmlFor="crm-create-customer" className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3">
               <RadioGroupItem id="crm-create-customer" value="new" className="mt-0.5" />
               <span>
@@ -102,7 +112,7 @@ export function LeadConversionDialog({
         {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="button" onClick={submit} disabled={!lead || !selection || isPending}>
+          <Button type="button" onClick={submit} disabled={!lead || !selection || isPending || exactMatchesQuery.isLoading}>
             {isPending ? "Converting…" : "Confirm conversion"}
             {!isPending && <ArrowRight data-icon="inline-end" />}
           </Button>
