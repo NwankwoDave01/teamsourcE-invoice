@@ -218,6 +218,28 @@ export type CrmDealStageHistory = {
   change_reason: string | null;
   changed_at: string;
 };
+export type CrmDealPipelineMetric = {
+  company_id: string;
+  pipeline_id: string;
+  stage_id: string;
+  stage_name: string;
+  stage_probability: number;
+  is_won: boolean;
+  is_lost: boolean;
+  owner_id: string;
+  currency: string;
+  deal_count: number | string;
+  total_amount: number | string;
+  weighted_amount: number | string;
+};
+export type CrmContactSearchRow = CrmContact & { account_name: string | null };
+export type CrmActivitySearchRow = CrmActivity & {
+  lead_business_name: string | null;
+  lead_name: string | null;
+  contact_name: string | null;
+  customer_name: string | null;
+};
+export type CrmDealSearchRow = CrmDeal & { account_name: string | null; contact_name: string | null };
 export type CrmModuleKey = "leads" | "contacts" | "deals" | "activities";
 export type CrmSavedViewVisibility = "personal" | "shared";
 export type CrmSavedView = {
@@ -396,6 +418,10 @@ export type AppDatabase = Omit<Database, "public"> & {
       accounting_receivables_aging: ViewDef<AccountingReceivablesAgingRow>;
       accounting_payables_aging: ViewDef<AccountingPayablesAgingRow>;
       accounting_inventory_on_hand: ViewDef<AccountingInventoryOnHandRow>;
+      crm_deal_pipeline_metrics: ViewDef<CrmDealPipelineMetric>;
+      crm_contacts_search: ViewDef<CrmContactSearchRow>;
+      crm_activities_search: ViewDef<CrmActivitySearchRow>;
+      crm_deals_search: ViewDef<CrmDealSearchRow>;
     };
     Functions: Database["public"]["Functions"] & {
       crm_convert_lead: {

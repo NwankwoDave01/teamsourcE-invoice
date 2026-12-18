@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, Loader2, Pencil, Plus, UsersRound } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
+import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { LeadConversionDialog } from "@/components/crm/LeadConversionDialog";
@@ -12,8 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useCustomers, useTeam, type DBCustomer } from "@/hooks/useCompanyData";
-import { useConvertCrmLead, useCreateCrmLead, useCrmLeads, useUpdateCrmLead } from "@/hooks/useCrm";
+import { useTeam } from "@/hooks/useCompanyData";
+import { useConvertCrmLead, useCreateCrmLead, useUpdateCrmLead } from "@/hooks/useCrm";
+import { useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
 import { useAuth } from "@/contexts/AuthContext";
 import type { CrmLead, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import type { CrmLeadInput } from "@/hooks/useCrm";
@@ -23,8 +25,7 @@ import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterR
 
 const emptyLeads: CrmLead[] = [];
 const emptyMembers: TeamMember[] = [];
-const emptyCustomers: DBCustomer[] = [];
-const pageSize = 12;
+// The conversion flow now checks matching customers through a bounded, company-scoped lookup.
 const statuses: Array<CrmLeadStatus | "All"> = ["All", "New", "Contacted", "Qualified", "Unqualified", "Converted"];
 
 function dateLabel(value: string | null) {
@@ -44,20 +45,24 @@ export default function CrmLeads() {
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
   const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.leads.defaultSort);
   const [visibleColumns, setVisibleColumns] = useState<string[]>(() => getDefaultVisibleColumns("leads"));
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<CrmLead | null>(null);
   const [convertingLead, setConvertingLead] = useState<CrmLead | null>(null);
 
-  const leadsQuery = useCrmLeads({ search, filters, sort });
-  const customersQuery = useCustomers();
+  const leadsQuery = useCrmLeadsPage({ search, filters, sort, page, pageSize, status: statusFilter });
   const teamQuery = useTeam();
   const createLead = useCreateCrmLead();
   const updateLead = useUpdateCrmLead();
   const convertLead = useConvertCrmLead();
 
-  const leads = leadsQuery.data ?? emptyLeads;
-  const customers = customersQuery.data ?? emptyCustomers;
+  const leads = leadsQuery.data?.rows ?? emptyLeads;
+  const totalCount = leadsQuery.data?.totalCount ?? 0;
+  const pageCount = leadsQuery.data?.pageCount ?? 1;
+  useEffect(() => {
+    if (!leadsQuery.isLoading && page > pageCount) setPage(pageCount);
+  }, [leadsQuery.isLoading, page, pageCount]);
   const members = teamQuery.data?.members ?? emptyMembers;
   const canAssign = roles.includes("company_admin");
   const isFinanceOfficer = roles.includes("finance_officer");
@@ -66,16 +71,14 @@ export default function CrmLeads() {
   const canConvertLead = (lead: CrmLead) => !isFinanceOfficer && (canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const dynamicOptions = useMemo(() => ({
-    users: members.map((m) => ({ value: m.user_id, label: m.display_name || m.email || "Team member" })),
-  }), [members]);
+    users: [
+      ...members.map((m) => ({ value: m.user_id, label: m.display_name || m.email || "Team member" })),
+      ...(!canAssign && user ? [{ value: user.id, label: "Me" }] : []),
+    ],
+  }), [members, canAssign, user]);
 
-  const filtered = useMemo(() => {
-    if (statusFilter === "All") return leads;
-    return leads.filter((lead) => lead.status === statusFilter);
-  }, [leads, statusFilter]);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const currentPage = Math.min(page, pageCount - 1);
-  const pageLeads = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const currentPage = page;
+  const pageLeads = leads;
 
   const openCreate = () => { setEditingLead(null); setFormOpen(true); };
   const openEdit = (lead: CrmLead) => { setEditingLead(lead); setFormOpen(true); };
@@ -109,18 +112,18 @@ export default function CrmLeads() {
           <CrmSavedViewsToolbar
             moduleKey="leads"
             search={search}
-            onSearchChange={(v) => { setSearch(v); setPage(0); }}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
             searchPlaceholder="Search contact, business, email, phone or TIN"
             filters={filters}
-            onFiltersChange={(next) => { setFilters(next); setPage(0); }}
+            onFiltersChange={(next) => { setFilters(next); setPage(1); }}
             sort={sort}
-            onSortChange={(next) => { setSort(next); setPage(0); }}
+            onSortChange={(next) => { setSort(next); setPage(1); }}
             visibleColumns={visibleColumns}
             onVisibleColumnsChange={setVisibleColumns}
             dynamicOptions={dynamicOptions}
           />
           <div className="flex items-center justify-end">
-            <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value as CrmLeadStatus | "All"); setPage(0); }}>
+            <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value as CrmLeadStatus | "All"); setPage(1); }}>
               <SelectTrigger aria-label="Filter by lead status" className="w-full sm:w-44"><SelectValue /></SelectTrigger>
               <SelectContent><SelectGroup>{statuses.map((status) => <SelectItem key={status} value={status}>{status === "All" ? "All statuses" : status}</SelectItem>)}</SelectGroup></SelectContent>
             </Select>
@@ -132,8 +135,8 @@ export default function CrmLeads() {
           ) : pageLeads.length === 0 ? (
             <div className="flex flex-col items-center gap-3 p-12 text-center">
               <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><UsersRound aria-hidden="true" className="h-5 w-5" /></span>
-              <div><h2 className="font-medium">{leads.length ? "No leads match these filters" : "No leads yet"}</h2><p className="mt-1 max-w-md text-sm text-muted-foreground">{leads.length ? "Adjust the search or status filter." : "Add a prospect to begin tracking conversations and follow-ups."}</p></div>
-              {!leads.length && canCreateLead && <Button onClick={openCreate} size="sm"><Plus data-icon="inline-start" />Add your first lead</Button>}
+              <div><h2 className="font-medium">{totalCount > 0 ? "No leads match these filters" : "No leads yet"}</h2><p className="mt-1 max-w-md text-sm text-muted-foreground">{totalCount > 0 ? "Adjust the search or status filter." : "Add a prospect to begin tracking conversations and follow-ups."}</p></div>
+              {totalCount === 0 && canCreateLead && <Button onClick={openCreate} size="sm"><Plus data-icon="inline-start" />Add your first lead</Button>}
             </div>
           ) : (
             <>
@@ -176,13 +179,7 @@ export default function CrmLeads() {
                   </tbody>
                 </table>
               </div>
-              <div className="flex items-center justify-between border-t border-border px-5 py-3 text-sm text-muted-foreground">
-                <span>Showing {filtered.length ? currentPage * pageSize + 1 : 0}–{Math.min((currentPage + 1) * pageSize, filtered.length)} of {filtered.length}</span>
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" disabled={currentPage === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}>Previous</Button>
-                  <Button variant="outline" size="sm" disabled={currentPage >= pageCount - 1} onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))}>Next</Button>
-                </div>
-              </div>
+              <CrmPagination page={currentPage} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
             </>
           )}
         </Card>
@@ -201,7 +198,6 @@ export default function CrmLeads() {
         open={!!convertingLead}
         onOpenChange={(open) => !open && setConvertingLead(null)}
         lead={convertingLead}
-        customers={customers}
         isPending={convertLead.isPending}
         onConvert={handleConvert}
       />

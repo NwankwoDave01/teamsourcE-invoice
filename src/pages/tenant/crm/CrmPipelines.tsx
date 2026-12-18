@@ -10,7 +10,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
-import { useCreateCrmPipeline, useCreateCrmPipelineStage, useCrmDeals, useCrmPipelines, useCrmPipelineStages, useReorderCrmPipelineStages, useSetDefaultCrmPipeline, useUpdateCrmPipelineStage } from "@/hooks/useCrmDeals";
+import { useCreateCrmPipeline, useCreateCrmPipelineStage, useCrmPipelines, useCrmPipelineStages, useReorderCrmPipelineStages, useSetDefaultCrmPipeline, useUpdateCrmPipelineStage } from "@/hooks/useCrmDeals";
+import { useCrmDealPipelineMetrics } from "@/hooks/useCrmMetrics";
 import type { CrmPipeline, CrmPipelineStage } from "@/integrations/supabase/appSchema";
 
 const emptyPipelines: CrmPipeline[] = [];
@@ -22,7 +23,7 @@ export default function CrmPipelines() {
   const canManage = roles.includes("company_admin");
   const pipelinesQuery = useCrmPipelines();
   const stagesQuery = useCrmPipelineStages();
-  const dealsQuery = useCrmDeals();
+  const metricsQuery = useCrmDealPipelineMetrics();
   const createPipeline = useCreateCrmPipeline();
   const setDefault = useSetDefaultCrmPipeline();
   const createStage = useCreateCrmPipelineStage();
@@ -30,18 +31,23 @@ export default function CrmPipelines() {
   const reorderStages = useReorderCrmPipelineStages();
   const pipelines = pipelinesQuery.data ?? emptyPipelines;
   const stages = stagesQuery.data ?? emptyStages;
-  const deals = dealsQuery.data ?? [];
+  const metrics = metricsQuery.data ?? [];
   const [pipelineName, setPipelineName] = useState("");
   const [newStageNames, setNewStageNames] = useState<Record<string, string>>({});
   const [newStageProbabilities, setNewStageProbabilities] = useState<Record<string, string>>({});
   const [stageDrafts, setStageDrafts] = useState<Record<string, StageDraft>>({});
   const [savingStageId, setSavingStageId] = useState<string | null>(null);
 
-  const dealsByStage = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const deal of deals) counts.set(deal.stage_id, (counts.get(deal.stage_id) ?? 0) + 1);
-    return counts;
-  }, [deals]);
+  const { dealsByStage, dealsByPipeline } = useMemo(() => {
+    const byStage = new Map<string, number>();
+    const byPipeline = new Map<string, number>();
+    for (const row of metrics) {
+      const count = Number(row.deal_count) || 0;
+      byStage.set(row.stage_id, (byStage.get(row.stage_id) ?? 0) + count);
+      byPipeline.set(row.pipeline_id, (byPipeline.get(row.pipeline_id) ?? 0) + count);
+    }
+    return { dealsByStage: byStage, dealsByPipeline: byPipeline };
+  }, [metrics]);
 
   const submitPipeline = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -75,16 +81,7 @@ export default function CrmPipelines() {
     const pipelineStages = stages.filter((stage) => stage.pipeline_id === pipeline.id);
     const position = Math.max(0, ...pipelineStages.map((stage) => stage.position)) + 1;
     try {
-      await createStage.mutateAsync({
-        company_id: companyId!,
-        pipeline_id: pipeline.id,
-        name,
-        position,
-        probability,
-        is_won: false,
-        is_lost: false,
-        is_active: true,
-      });
+      await createStage.mutateAsync({ company_id: companyId!, pipeline_id: pipeline.id, name, position, probability, is_won: false, is_lost: false, is_active: true });
       setNewStageNames((current) => ({ ...current, [pipeline.id]: "" }));
       setNewStageProbabilities((current) => ({ ...current, [pipeline.id]: "50" }));
       toast.success("Pipeline stage added");
@@ -125,21 +122,21 @@ export default function CrmPipelines() {
     }
   };
 
-  const loading = pipelinesQuery.isLoading || stagesQuery.isLoading || dealsQuery.isLoading;
-  const failed = pipelinesQuery.isError || stagesQuery.isError || dealsQuery.isError;
+  const loading = pipelinesQuery.isLoading || stagesQuery.isLoading || metricsQuery.isLoading;
+  const failed = pipelinesQuery.isError || stagesQuery.isError || metricsQuery.isError;
 
   return (
     <div>
       <PageHeader title="Sales pipelines" description="Configure company sales pipelines and the stages used to track opportunities." />
       <CrmNavigation />
       <main className="flex flex-col gap-5 p-6">
-        {failed && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">Pipeline settings could not be loaded. Confirm the CRM Phase 2 migration is installed.</p>}
+        {failed && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">Pipeline settings could not be loaded. Confirm the CRM pipeline migration and your company access.</p>}
         {!canManage && <p className="rounded-md border p-3 text-sm text-muted-foreground">You can view your company pipelines. Only a company administrator can create or configure them.</p>}
         {canManage && <Card><CardHeader><CardTitle className="text-base">Create a pipeline</CardTitle><CardDescription>A new pipeline starts with Qualification, Needs Analysis, Proposal, Negotiation, Closed Won and Closed Lost stages.</CardDescription></CardHeader><CardContent><form onSubmit={(event) => void submitPipeline(event)} className="flex flex-col gap-3 sm:flex-row"><div className="flex-1"><Label htmlFor="crm-new-pipeline" className="sr-only">Pipeline name</Label><Input id="crm-new-pipeline" value={pipelineName} onChange={(event) => setPipelineName(event.target.value)} minLength={2} maxLength={100} placeholder="e.g. Enterprise Sales" required /></div><Button type="submit" disabled={createPipeline.isPending || pipelineName.trim().length < 2}>{createPipeline.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}Create pipeline</Button></form></CardContent></Card>}
-        {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-14 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading pipeline settings</CardContent></Card> : pipelines.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 p-12 text-center"><GitBranch className="h-8 w-8 text-muted-foreground" /><h2 className="font-medium">No pipelines configured</h2><p className="text-sm text-muted-foreground">The CRM Phase 2 migration seeds a default pipeline for your company.</p></CardContent></Card> : pipelines.map((pipeline) => {
+        {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-14 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading pipeline settings</CardContent></Card> : pipelines.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 p-12 text-center"><GitBranch className="h-8 w-8 text-muted-foreground" /><h2 className="font-medium">No pipelines configured</h2><p className="text-sm text-muted-foreground">The CRM pipeline migration seeds a default pipeline for your company.</p></CardContent></Card> : pipelines.map((pipeline) => {
           const pipelineStages = stages.filter((stage) => stage.pipeline_id === pipeline.id).sort((a, b) => a.position - b.position);
           return <Card key={pipeline.id}>
-            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><CardTitle>{pipeline.name}</CardTitle>{pipeline.is_default && <Badge>Default pipeline</Badge>}</div><CardDescription className="mt-1">{pipelineStages.length} active stages · {deals.filter((deal) => deal.pipeline_id === pipeline.id).length} deals</CardDescription></div>{canManage && !pipeline.is_default && <Button size="sm" variant="outline" onClick={() => void makeDefault(pipeline.id)} disabled={setDefault.isPending}><Check className="mr-2 h-4 w-4" />Make default</Button>}</CardHeader>
+            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><CardTitle>{pipeline.name}</CardTitle>{pipeline.is_default && <Badge>Default pipeline</Badge>}</div><CardDescription className="mt-1">{pipelineStages.length} active stages · {dealsByPipeline.get(pipeline.id) ?? 0} deals</CardDescription></div>{canManage && !pipeline.is_default && <Button size="sm" variant="outline" onClick={() => void makeDefault(pipeline.id)} disabled={setDefault.isPending}><Check className="mr-2 h-4 w-4" />Make default</Button>}</CardHeader>
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">{pipelineStages.map((stage, index) => {
                 const draft = stageDrafts[stage.id] ?? { name: stage.name, probability: String(stage.probability) };

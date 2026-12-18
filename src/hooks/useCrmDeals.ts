@@ -67,15 +67,16 @@ export function useCrmPipelineStages(pipelineId?: string) {
   });
 }
 
-export function useCrmDealStageHistory() {
+export function useCrmDealStageHistory(dealId?: string) {
   const { companyId, user } = useAuth();
   return useQuery({
-    queryKey: ["crm-deal-stage-history", companyId, user?.id],
-    enabled: Boolean(companyId && user),
+    queryKey: ["crm-deal-stage-history", companyId, user?.id, dealId ?? null],
+    enabled: Boolean(companyId && user && dealId),
     queryFn: async () => {
-      if (!companyId) throw new Error("An active company is required.");
+      if (!companyId || !dealId) throw new Error("An active company and deal are required.");
       const { data, error } = await supabase.from("crm_deal_stage_history").select("*")
-        .eq("company_id", companyId).order("changed_at", { ascending: false }).limit(300);
+        .eq("company_id", companyId).eq("deal_id", dealId)
+        .order("changed_at", { ascending: false }).limit(100);
       if (error) throw error;
       return (data ?? []) as CrmDealStageHistory[];
     },
@@ -96,6 +97,8 @@ export function useCreateCrmDeal() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-history", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-date-metrics", companyId] });
     },
   });
 }
@@ -111,7 +114,11 @@ export function useUpdateCrmDeal() {
       if (error) throw error;
       return data as CrmDeal;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-date-metrics", companyId] });
+    },
   });
 }
 
@@ -131,6 +138,8 @@ export function useMoveCrmDealStage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["crm-deals", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-deal-stage-history", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-date-metrics", companyId] });
     },
   });
 }
@@ -209,6 +218,9 @@ export function useUpdateCrmPipelineStage() {
       if (error) throw error;
       return data as CrmPipelineStage;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stages", companyId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["crm-pipeline-stages", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-deal-pipeline-metrics", companyId] });
+    },
   });
 }

@@ -94,7 +94,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
   contacts: {
     moduleKey: "contacts",
     label: "Contacts",
-    searchColumns: ["full_name", "job_title", "department", "email", "phone"],
+    searchColumns: ["full_name", "job_title", "department", "email", "phone", "account_name"],
     defaultSort: { field: "full_name", direction: "asc" },
     fields: [
       { key: "full_name", column: "full_name", label: "Full name", type: "text", nullable: false, sortable: true },
@@ -164,7 +164,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
   deals: {
     moduleKey: "deals",
     label: "Deals",
-    searchColumns: ["title", "description", "currency"],
+    searchColumns: ["title", "description", "currency", "account_name", "contact_name"],
     defaultSort: { field: "expected_close_date", direction: "asc" },
     fields: [
       { key: "title", column: "title", label: "Deal title", type: "text", nullable: false, sortable: true },
@@ -249,7 +249,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
   activities: {
     moduleKey: "activities",
     label: "Activities",
-    searchColumns: ["subject", "details"],
+    searchColumns: ["subject", "details", "lead_business_name", "lead_name", "contact_name", "customer_name"],
     defaultSort: { field: "created_at", direction: "desc" },
     fields: [
       { key: "subject", column: "subject", label: "Subject", type: "text", nullable: false, sortable: true },

@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -6,18 +6,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import type { DBCustomer } from "@/hooks/useCompanyData";
+import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import type { CrmContact } from "@/integrations/supabase/appSchema";
 import type { CrmContactInput } from "@/hooks/useCrm";
 import type { TeamMember } from "@/lib/tenantAdmin";
 
 export function CrmContactFormDialog({
-  open, onOpenChange, contact, customers, members, currentUserId, canAssign, isPending, onSave,
+  open, onOpenChange, contact, members, currentUserId, canAssign, isPending, onSave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   contact: CrmContact | null;
-  customers: DBCustomer[];
   members: TeamMember[];
   currentUserId: string;
   canAssign: boolean;
@@ -87,12 +86,7 @@ export function CrmContactFormDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2 sm:col-span-2">
               <Label>Customer account <span aria-hidden="true">*</span></Label>
-              <Select value={form.customer_id} onValueChange={(value) => update("customer_id", value)} disabled={Boolean(contact)}>
-                <SelectTrigger aria-label="Customer account"><SelectValue placeholder="Select an account" /></SelectTrigger>
-                <SelectContent><SelectGroup>
-                  {customers.map((customer) => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}
-                </SelectGroup></SelectContent>
-              </Select>
+              <CrmAsyncRecordSelect recordType="customer" value={form.customer_id} onValueChange={(value) => update("customer_id", value)} disabled={Boolean(contact)} placeholder="Search customer accounts" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="crm-contact-name">Full name <span aria-hidden="true">*</span></Label>
@@ -137,7 +131,7 @@ export function CrmContactFormDialog({
           {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={isPending || !customers.length}>
+            <Button type="submit" disabled={isPending || !form.customer_id}>
               {isPending && <Loader2 data-icon="inline-start" className="animate-spin" />}
               {contact ? "Save changes" : "Create contact"}
             </Button>
