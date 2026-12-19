@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const migration = readFileSync(
-  resolve(process.cwd(), "supabase/migrations/20261218190000_crm_phase3b_pipeline_experience.sql"),
+  resolve(process.cwd(), "supabase/migrations/20261219222251_crm_phase3b_pipeline_experience.sql"),
   "utf8",
 );
 
