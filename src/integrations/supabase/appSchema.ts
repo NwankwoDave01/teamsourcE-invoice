@@ -217,6 +217,7 @@ export type CrmDealStageHistory = {
   to_stage_id: string;
   changed_by: string | null;
   change_reason: string | null;
+  transition_checklist: Array<{ key: string; label: string; completed: boolean }>;
   changed_at: string;
 };
 export type CrmDealPipelineMetric = {
@@ -233,15 +234,92 @@ export type CrmDealPipelineMetric = {
   total_amount: number | string;
   weighted_amount: number | string;
 };
-export type CrmContactSearchRow = CrmContact & { account_name: string | null };
+export type CrmBoardCardField = "account_name" | "contact_name" | "amount" | "owner_id" | "expected_close_date" | "description" | "created_at" | "stage_age_days";
+export type CrmStageRequiredField = "contact_id" | "description" | "expected_close_date";
+export type CrmPipelineStageChecklistItem = { key: string; label: string };
+export type CrmPipelineBoardPreference = {
+  id: string;
+  company_id: string;
+  pipeline_id: string;
+  user_id: string;
+  card_fields: CrmBoardCardField[];
+  created_at: string;
+  updated_at: string;
+};
+export type CrmPipelineStageRequirement = {
+  stage_id: string;
+  company_id: string;
+  pipeline_id: string;
+  required_fields: CrmStageRequiredField[];
+  checklist_items: CrmPipelineStageChecklistItem[];
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmDealStageAgeingMetric = {
+  company_id: string;
+  pipeline_id: string;
+  stage_id: string;
+  deal_count: number | string;
+  average_age_days: number | string;
+  oldest_age_days: number | string;
+};
+export type CrmDealStageAgeingRow = {
+  deal_id: string;
+  company_id: string;
+  pipeline_id: string;
+  stage_id: string;
+  stage_entered_at: string;
+  stage_age_days: number;
+};
+
+export type CrmContactSearchRow = CrmContact & {
+  account_name: string | null;
+  account_city: string | null;
+  account_state: string | null;
+  account_tin: string | null;
+  account_rc_number: string | null;
+  account_status: string | null;
+  account_buyer_type: string | null;
+  account_lga: string | null;
+  account_country_code: string | null;
+};
 export type CrmActivitySearchRow = CrmActivity & {
   lead_business_name: string | null;
   lead_name: string | null;
   contact_name: string | null;
   customer_name: string | null;
   deal_title: string | null;
+  lead_email: string | null;
+  contact_email: string | null;
+  contact_job_title: string | null;
+  customer_city: string | null;
+  customer_state: string | null;
+  customer_tin: string | null;
+  customer_rc_number: string | null;
+  customer_status: string | null;
+  customer_buyer_type: string | null;
+  customer_lga: string | null;
+  customer_country_code: string | null;
 };
-export type CrmDealSearchRow = CrmDeal & { account_name: string | null; contact_name: string | null };
+export type CrmDealSearchRow = CrmDeal & {
+  account_name: string | null;
+  contact_name: string | null;
+  account_city: string | null;
+  account_state: string | null;
+  account_tin: string | null;
+  account_rc_number: string | null;
+  contact_email: string | null;
+  contact_job_title: string | null;
+  contact_department: string | null;
+  account_status: string | null;
+  account_buyer_type: string | null;
+  account_lga: string | null;
+  account_country_code: string | null;
+  stage_entered_at: string | null;
+  stage_age_days: number | null;
+};
 export type CrmDealTimelineRow = {
   event_id: string;
   event_type: "activity" | "stage_change";
@@ -257,6 +335,7 @@ export type CrmDealTimelineRow = {
   from_stage_id: string | null;
   to_stage_id: string | null;
   change_reason: string | null;
+  transition_checklist: Array<{ key: string; label: string; completed: boolean }> | null;
 };
 export type CrmModuleKey = "leads" | "contacts" | "deals" | "activities";
 export type CrmSavedViewVisibility = "personal" | "shared";
@@ -291,7 +370,7 @@ type ViewDef<R> = { Row: R; Relationships: [] };
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "crm_pipeline_board_preferences" | "crm_pipeline_stage_requirements"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -409,6 +488,18 @@ export type AppDatabase = Omit<Database, "public"> & {
         Update: { name?: string; probability?: number };
         Relationships: [];
       };
+      crm_pipeline_board_preferences: {
+        Row: CrmPipelineBoardPreference;
+        Insert: Omit<CrmPipelineBoardPreference, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
+        Update: Partial<Pick<CrmPipelineBoardPreference, "card_fields" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_pipeline_stage_requirements: {
+        Row: CrmPipelineStageRequirement;
+        Insert: Omit<CrmPipelineStageRequirement, "created_at" | "updated_at" | "created_by" | "updated_by"> & { created_by?: string | null; updated_by?: string | null; created_at?: string; updated_at?: string };
+        Update: Partial<Pick<CrmPipelineStageRequirement, "required_fields" | "checklist_items" | "updated_by" | "updated_at">>;
+        Relationships: [];
+      };
       crm_deals: {
         Row: CrmDeal;
         Insert: Omit<CrmDeal, "id" | "created_by" | "created_at" | "updated_at"> & { id?: string; created_by?: string | null; created_at?: string; updated_at?: string };
@@ -441,6 +532,8 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_activities_search: ViewDef<CrmActivitySearchRow>;
       crm_deals_search: ViewDef<CrmDealSearchRow>;
       crm_deal_timeline: ViewDef<CrmDealTimelineRow>;
+      crm_deal_stage_ageing: ViewDef<CrmDealStageAgeingRow>;
+      crm_deal_stage_ageing_metrics: ViewDef<CrmDealStageAgeingMetric>;
     };
     Functions: Database["public"]["Functions"] & {
       crm_convert_lead: {
@@ -460,7 +553,7 @@ export type AppDatabase = Omit<Database, "public"> & {
         Returns: undefined;
       };
       crm_move_deal_stage: {
-        Args: { p_deal_id: string; p_stage_id: string; p_change_reason?: string | null };
+        Args: { p_deal_id: string; p_stage_id: string; p_change_reason?: string | null; p_completed_checklist_keys?: string[] };
         Returns: Json;
       };
       update_invoice_atomic: {

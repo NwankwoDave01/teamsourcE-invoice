@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   applyCrmFilterQuery,
+  compileNestedFilterExpression,
+  countFilterGroups,
   escapeIlikeValue,
   escapePostgrestLiteral,
   parseSavedFilterConfig,
@@ -97,6 +99,101 @@ describe("CRM advanced filter engine", () => {
     expect(calls[0].args[0]).toBe('is_primary.is.true,department.eq."Finance, Ops"');
   });
 
+  it("supports nested ALL/ANY groups and compiles them into grouped PostgREST logic", () => {
+    const nested = {
+      version: 2 as const,
+      match: "all" as const,
+      conditions: [{ field: "amount", operator: "gt" as const, value: 500000 }],
+      groups: [{
+        id: "related-record-group",
+        match: "any" as const,
+        conditions: [
+          { field: "account_city", operator: "contains" as const, value: "Lagos" },
+          { field: "contact_email", operator: "is_not_empty" as const },
+        ],
+      }],
+    };
+    const fields = CRM_MODULE_REGISTRY.deals.fields;
+    expect(validateFilterConfig(nested, fields)).toEqual({ valid: true });
+    expect(compileNestedFilterExpression(nested, fields)).toBe(
+      'and(amount.gt.500000,or(account_city.ilike."%Lagos%",and(contact_email.not.is.null,contact_email.neq."")))'
+    );
+
+    const { q, calls } = createMockQuery();
+    applyCrmFilterQuery(q, CRM_MODULE_REGISTRY.deals, { filters: nested });
+    expect(calls).toContainEqual({
+      method: "or",
+      args: ['and(amount.gt.500000,or(account_city.ilike."%Lagos%",and(contact_email.not.is.null,contact_email.neq."")))'],
+    });
+  });
+
+  it("registers existing related account attributes for contacts, deals and activities", () => {
+    const expected = {
+      contacts: ["account_status", "account_buyer_type", "account_lga", "account_country_code"],
+      deals: ["account_status", "account_buyer_type", "account_lga", "account_country_code"],
+      activities: ["customer_status", "customer_buyer_type", "customer_lga", "customer_country_code"],
+    } as const;
+    for (const [moduleKey, keys] of Object.entries(expected) as Array<[keyof typeof expected, readonly string[]]>) {
+      const fieldKeys = CRM_MODULE_REGISTRY[moduleKey].fields.map((field) => field.key);
+      for (const key of keys) expect(fieldKeys).toContain(key);
+    }
+    expect(CRM_MODULE_REGISTRY.contacts.fields.find((field) => field.key === "account_status")?.options?.map((option) => option.value)).toEqual(["Active", "Invited", "Disabled"]);
+    expect(CRM_MODULE_REGISTRY.deals.fields.find((field) => field.key === "account_buyer_type")?.options?.map((option) => option.value)).toEqual(["business", "individual", "government", "foreign"]);
+  });
+
+  it("combines global search with nested filters without dropping either OR clause", () => {
+    const nested = {
+      version: 2 as const,
+      match: "all" as const,
+      conditions: [{ field: "amount", operator: "gt" as const, value: 500000 }],
+      groups: [{
+        match: "any" as const,
+        conditions: [
+          { field: "account_city", operator: "contains" as const, value: "Lagos" },
+          { field: "contact_email", operator: "is_not_empty" as const },
+        ],
+      }],
+    };
+    const { q, calls } = createMockQuery();
+    applyCrmFilterQuery(q, CRM_MODULE_REGISTRY.deals, { search: "Acme", filters: nested });
+    const orCalls = calls.filter((call) => call.method === "or");
+    expect(orCalls).toHaveLength(2);
+    expect(String(orCalls[0].args[0])).toContain('account_name.ilike."%Acme%"');
+    expect(orCalls[1].args[0]).toBe(compileNestedFilterExpression(nested, CRM_MODULE_REGISTRY.deals.fields));
+  });
+
+  it("rejects empty, over-deep and oversized nested filter groups", () => {
+    const fields = CRM_MODULE_REGISTRY.deals.fields;
+    const eightGroups = {
+      version: 2 as const,
+      match: "all" as const,
+      conditions: [],
+      groups: Array.from({ length: 8 }, (_value, index) => ({
+        id: String(index),
+        match: "all" as const,
+        conditions: [{ field: "title", operator: "contains" as const, value: String(index) }],
+      })),
+    };
+    expect(countFilterGroups(eightGroups)).toBe(8);
+    expect(validateFilterConfig(eightGroups, fields).valid).toBe(true);
+    const nineGroups = {
+      ...eightGroups,
+      groups: [...eightGroups.groups, { match: "all" as const, conditions: [{ field: "title", operator: "contains" as const, value: "ninth" }] }],
+    };
+    expect(countFilterGroups(nineGroups)).toBe(9);
+    expect(validateFilterConfig(nineGroups, fields).valid).toBe(false);
+    expect(validateFilterConfig({
+      version: 2, match: "all", conditions: [], groups: [{ match: "any", conditions: [] }],
+    } as never, fields).valid).toBe(false);
+
+    const tooDeep = {
+      version: 2 as const, match: "all" as const, conditions: [],
+      groups: [{ match: "all" as const, conditions: [], groups: [{ match: "all" as const, conditions: [], groups: [{ match: "all" as const, conditions: [], groups: [{ match: "all" as const, conditions: [{ field: "title", operator: "contains" as const, value: "x" }] }] }] }] }],
+    };
+    expect(validateFilterConfig(tooDeep, fields).valid).toBe(false);
+    expect(parseSavedFilterConfig({ version: 1, match: "all", conditions: [{ field: "title", operator: "contains", value: "legacy" }] }, fields)?.version).toBe(1);
+    expect(parseSavedFilterConfig({ version: 2, match: "all", conditions: [], groups: [{ match: "all", conditions: [{ field: "unknown", operator: "is", value: "x" }] }] }, fields)).toBeNull();
+  });
   it("resolves relative date operators deterministically", () => {
     const now = new Date("2026-06-17T12:00:00.000Z"); // Wednesday
     expect(resolveDateRange("today", undefined, now).exact).toBe("2026-06-17");
@@ -124,6 +221,49 @@ describe("CRM advanced filter engine", () => {
     expect(calls).toContainEqual({ method: "lte", args: ["expected_close_date", "2026-06-30"] });
   });
 
+  it("uses the next local midnight for timestamp after filters and preserves DATE semantics", () => {
+    const now = new Date("2026-06-17T12:00:00.000Z");
+    const timestampQuery = createMockQuery();
+    applyCrmFilterQuery(timestampQuery.q, CRM_MODULE_REGISTRY.leads, {
+      filters: {
+        version: 1,
+        match: "all",
+        conditions: [{ field: "follow_up_at", operator: "after", value: "2026-06-17" }],
+      },
+      now,
+      timeZone: "Africa/Lagos",
+    });
+
+    expect(timestampQuery.calls).toContainEqual({
+      method: "gte",
+      args: ["follow_up_at", "2026-06-17T23:00:00.000Z"],
+    });
+    expect(timestampQuery.calls).not.toContainEqual({
+      method: "gt",
+      args: ["follow_up_at", "2026-06-17T23:00:00.000Z"],
+    });
+
+    const dateQuery = createMockQuery();
+    applyCrmFilterQuery(dateQuery.q, CRM_MODULE_REGISTRY.deals, {
+      filters: {
+        version: 1,
+        match: "all",
+        conditions: [{ field: "expected_close_date", operator: "after", value: "2026-06-17" }],
+      },
+      now,
+      timeZone: "Africa/Lagos",
+    });
+    expect(dateQuery.calls).toContainEqual({
+      method: "gt",
+      args: ["expected_close_date", "2026-06-17"],
+    });
+
+    const nestedTimestamp = compileNestedFilterExpression({
+      match: "all",
+      conditions: [{ field: "follow_up_at", operator: "after", value: "2026-06-17" }],
+    }, CRM_MODULE_REGISTRY.leads.fields, now, "Africa/Lagos");
+    expect(nestedTimestamp).toBe('follow_up_at.gte."2026-06-17T23:00:00.000Z"');
+  });
   it("excludes completed activities from overdue filters", () => {
     const { q, calls } = createMockQuery();
     applyCrmFilterQuery(q, CRM_MODULE_REGISTRY.activities, {
@@ -138,6 +278,8 @@ describe("CRM advanced filter engine", () => {
     const leadFields = CRM_MODULE_REGISTRY.leads.fields;
     expect(parseSavedFilterConfig(null, leadFields)).toBeNull();
     expect(parseSavedFilterConfig({ version: 2, match: "all", conditions: [] }, leadFields)).toBeNull();
+    expect(parseSavedFilterConfig({ version: 1, match: "all", conditions: [] }, leadFields)).toMatchObject({ version: 1, match: "all", conditions: [] });
+    expect(validateFilterConfig({ version: 2, match: "all", conditions: [] }, leadFields).valid).toBe(false);
     expect(parseSavedFilterConfig({ version: 1, match: "all", conditions: [{ field: "evil_sql", operator: "is", value: "1" }] }, leadFields)).toBeNull();
     expect(parseSavedFilterConfig({ version: 1, match: "all", conditions: [null] }, leadFields)).toBeNull();
 

@@ -60,6 +60,7 @@ export interface CrmFieldDefinition {
   column: string;
   label: string;
   type: CrmFieldType;
+  group?: string;
   nullable?: boolean;
   sortable?: boolean;
   isTimestamp?: boolean;
@@ -83,10 +84,27 @@ export interface CrmFilterCondition {
   value?: unknown;
 }
 
-export interface CrmFilterConfig {
-  version: 1;
+export interface CrmFilterGroup {
+  id?: string;
   match: "all" | "any";
   conditions: CrmFilterCondition[];
+  groups?: CrmFilterGroup[];
+}
+
+export interface CrmFilterConfig extends CrmFilterGroup {
+  version: 1 | 2;
+}
+
+export const MAX_FILTER_GROUP_DEPTH = 3;
+export const MAX_FILTER_CONDITIONS = 25;
+export const MAX_FILTER_GROUPS = 8;
+
+export function countFilterConditions(group: Pick<CrmFilterGroup, "conditions" | "groups">): number {
+  return group.conditions.length + (group.groups ?? []).reduce((total, child) => total + countFilterConditions(child), 0);
+}
+
+export function countFilterGroups(group: Pick<CrmFilterGroup, "groups">): number {
+  return (group.groups ?? []).reduce((total, child) => total + 1 + countFilterGroups(child), 0);
 }
 
 export interface CrmSortConfig {
@@ -292,20 +310,63 @@ export function validateFilterConfig(
   fields: CrmFieldDefinition[]
 ): { valid: true } | { valid: false; errors: string[] } {
   if (!config || typeof config !== "object" || Array.isArray(config)
-    || config.version !== 1
+    || (config.version !== 1 && config.version !== 2)
     || (config.match !== "all" && config.match !== "any")
-    || !Array.isArray(config.conditions)) {
+    || !Array.isArray(config.conditions)
+    || (config.groups !== undefined && !Array.isArray(config.groups))) {
     return { valid: false, errors: ["Malformed filter configuration."] };
   }
-  const errors: string[] = [];
-  for (const cond of config.conditions) {
-    if (!cond || typeof cond !== "object" || Array.isArray(cond)) {
-      errors.push("Malformed filter condition.");
-      continue;
-    }
-    const err = validateCondition(cond, fields);
-    if (err) errors.push(err);
+  if (config.version === 1 && (config.groups?.length ?? 0) > 0) {
+    return { valid: false, errors: ["Nested filter groups require filter configuration version 2."] };
   }
+  if (config.version === 2 && config.conditions.length === 0 && (config.groups?.length ?? 0) === 0) {
+    return { valid: false, errors: ["An empty nested filter cannot be saved."] };
+  }
+
+  const errors: string[] = [];
+  let conditionCount = 0;
+  let groupCount = 0;
+
+  const visit = (group: CrmFilterGroup, depth: number, isRoot: boolean) => {
+    if (!group || typeof group !== "object" || Array.isArray(group)
+      || (group.match !== "all" && group.match !== "any")
+      || !Array.isArray(group.conditions)
+      || (group.groups !== undefined && !Array.isArray(group.groups))) {
+      errors.push("Malformed nested filter group.");
+      return;
+    }
+    if (depth > MAX_FILTER_GROUP_DEPTH) {
+      errors.push(`Filter groups can be nested only ${MAX_FILTER_GROUP_DEPTH} levels deep.`);
+      return;
+    }
+    if (!isRoot) {
+      groupCount += 1;
+      if (group.conditions.length + (group.groups?.length ?? 0) === 0) {
+        errors.push("A nested filter group cannot be empty.");
+      }
+    }
+    if (groupCount > MAX_FILTER_GROUPS) {
+      errors.push(`A filter can contain at most ${MAX_FILTER_GROUPS} nested groups.`);
+      return;
+    }
+
+    conditionCount += group.conditions.length;
+    if (conditionCount > MAX_FILTER_CONDITIONS) {
+      errors.push(`A filter can contain at most ${MAX_FILTER_CONDITIONS} conditions.`);
+      return;
+    }
+    for (const condition of group.conditions) {
+      if (!condition || typeof condition !== "object" || Array.isArray(condition)) {
+        errors.push("Malformed filter condition.");
+        continue;
+      }
+      const error = validateCondition(condition, fields);
+      if (error) errors.push(error);
+    }
+    for (const child of group.groups ?? []) visit(child, depth + 1, false);
+  };
+
+  visit(config, 0, true);
   return errors.length === 0 ? { valid: true } : { valid: false, errors };
 }
 
@@ -315,23 +376,52 @@ export function parseSavedFilterConfig(
 ): CrmFilterConfig | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const candidate = raw as Partial<CrmFilterConfig>;
-  if (candidate.version !== 1) return null;
-  if (candidate.match !== "all" && candidate.match !== "any") return null;
-  if (!Array.isArray(candidate.conditions)) return null;
+  if ((candidate.version !== 1 && candidate.version !== 2)
+    || (candidate.match !== "all" && candidate.match !== "any")
+    || !Array.isArray(candidate.conditions)
+    || (candidate.groups !== undefined && !Array.isArray(candidate.groups))) return null;
+  if (candidate.version === 1 && (candidate.groups?.length ?? 0) > 0) return null;
+  if (candidate.version === 2 && candidate.conditions.length === 0 && (candidate.groups?.length ?? 0) === 0) return null;
+
+  const normalizeCondition = (condition: unknown, index: number): CrmFilterCondition => {
+    const value = condition && typeof condition === "object" && !Array.isArray(condition)
+      ? condition as Partial<CrmFilterCondition>
+      : {};
+    return {
+      id: typeof value.id === "string" ? value.id : `cond-${index}`,
+      field: String(value.field ?? ""),
+      operator: String(value.operator ?? "") as CrmFilterOperator,
+      value: value.value,
+    };
+  };
+
+  const normalizeGroup = (value: unknown, index: number, depth: number): CrmFilterGroup | null => {
+    if (!value || typeof value !== "object" || Array.isArray(value) || depth > MAX_FILTER_GROUP_DEPTH) return null;
+    const item = value as Partial<CrmFilterGroup>;
+    if ((item.match !== "all" && item.match !== "any")
+      || !Array.isArray(item.conditions)
+      || (item.groups !== undefined && !Array.isArray(item.groups))) return null;
+    const children = (item.groups ?? []).map((child, childIndex) => normalizeGroup(child, childIndex, depth + 1));
+    if (children.some((child) => child === null)) return null;
+    return {
+      id: typeof item.id === "string" ? item.id : `group-${index}`,
+      match: item.match,
+      conditions: item.conditions.map(normalizeCondition),
+      ...(children.length ? { groups: children as CrmFilterGroup[] } : {}),
+    };
+  };
+
+  const groups = (candidate.groups ?? []).map((group, index) => normalizeGroup(group, index, 1));
+  if (groups.some((group) => group === null)) return null;
   const normalized: CrmFilterConfig = {
-    version: 1,
+    version: candidate.version,
     match: candidate.match,
-    conditions: candidate.conditions.map((c, idx) => ({
-      id: typeof c?.id === "string" ? c.id : `cond-${idx}`,
-      field: String(c?.field ?? ""),
-      operator: String(c?.operator ?? "") as CrmFilterOperator,
-      value: c?.value,
-    })),
+    conditions: candidate.conditions.map(normalizeCondition),
+    ...(groups.length ? { groups: groups as CrmFilterGroup[] } : {}),
   };
   const check = validateFilterConfig(normalized, fields);
   return check.valid ? normalized : null;
 }
-
 export function escapeIlikeValue(input: string): string {
   return input.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
 }
@@ -491,7 +581,19 @@ export function resolveDateRange(
     }
     case "after": {
       const [y, m, d] = String(value).split("-").map(Number);
-      return { start: zonedBoundaryToUtcIso(y, m, d, true, timeZone), exact: String(value) };
+      // Use next local midnight to exclude the whole selected calendar day,
+      // including PostgreSQL timestamp values with sub-millisecond precision.
+      const nextDay = new Date(Date.UTC(y, m - 1, d + 1));
+      return {
+        start: zonedBoundaryToUtcIso(
+          nextDay.getUTCFullYear(),
+          nextDay.getUTCMonth() + 1,
+          nextDay.getUTCDate(),
+          false,
+          timeZone
+        ),
+        exact: String(value),
+      };
     }
     case "between": {
       const { from, to } = value as { from: string; to: string };
@@ -578,8 +680,8 @@ function buildPostgrestOrExpression(
       return [`${col}.lt.${escapePostgrestLiteral(bound)}`];
     }
     if (condition.operator === "after") {
-      const bound = field.isTimestamp ? range.start! : range.exact!;
-      return [`${col}.gt.${escapePostgrestLiteral(bound)}`];
+      if (field.isTimestamp) return [`${col}.gte.${escapePostgrestLiteral(range.start!)}`];
+      return [`${col}.gt.${escapePostgrestLiteral(range.exact!)}`];
     }
     if (!field.isTimestamp && range.exact && (condition.operator === "is" || condition.operator === "today" || condition.operator === "yesterday" || condition.operator === "tomorrow")) {
       return [`${col}.eq.${escapePostgrestLiteral(range.exact)}`];
@@ -619,6 +721,31 @@ function buildPostgrestOrExpression(
   return [];
 }
 
+export function compileNestedFilterExpression(
+  group: CrmFilterGroup,
+  fields: CrmFieldDefinition[],
+  now = new Date(),
+  timeZone = getDefaultTimeZone(),
+  depth = 0
+): string | null {
+  if (depth > MAX_FILTER_GROUP_DEPTH) throw new Error("Filter nesting exceeds the supported depth.");
+  const expressions: string[] = [];
+  for (const condition of group.conditions) {
+    const field = fields.find((item) => item.key === condition.field);
+    if (!field) throw new Error(`Unknown field "${condition.field}".`);
+    const alternatives = buildPostgrestOrExpression(condition, field, now, timeZone);
+    if (alternatives.length === 0) throw new Error(`Unsupported condition for "${field.label}" (${condition.operator}).`);
+    expressions.push(alternatives.length === 1 ? alternatives[0] : `or(${alternatives.join(",")})`);
+  }
+  for (const child of group.groups ?? []) {
+    const expression = compileNestedFilterExpression(child, fields, now, timeZone, depth + 1);
+    if (expression) expressions.push(expression);
+  }
+  if (expressions.length === 0) return null;
+  if (expressions.length === 1) return expressions[0];
+  const operator = group.match === "all" ? "and" : "or";
+  return `${operator}(${expressions.join(",")})`;
+}
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type FilterableQuery = any;
 
@@ -657,7 +784,10 @@ export function applyCrmFilterQuery<T>(
       throw new Error(validation.errors[0] ?? "Invalid filter configuration.");
     }
 
-    if (filters.conditions.length > 0) {
+    if ((filters.groups?.length ?? 0) > 0) {
+      const expression = compileNestedFilterExpression(filters, definition.fields, now, timeZone);
+      if (expression) q = q.or(expression);
+    } else if (filters.conditions.length > 0) {
       if (filters.match === "any") {
         const orParts: string[] = [];
         for (const cond of filters.conditions) {
@@ -724,7 +854,8 @@ export function applyCrmFilterQuery<T>(
                 q = q.lt(col, field.isTimestamp ? range.end! : range.exact!);
                 compiled = true;
               } else if (cond.operator === "after") {
-                q = q.gt(col, field.isTimestamp ? range.start! : range.exact!);
+                if (field.isTimestamp) q = q.gte(col, range.start!);
+                else q = q.gt(col, range.exact!);
                 compiled = true;
               } else if (!field.isTimestamp && range.exact && (cond.operator === "is" || cond.operator === "today" || cond.operator === "yesterday" || cond.operator === "tomorrow")) {
                 q = q.eq(col, range.exact);

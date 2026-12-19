@@ -66,6 +66,14 @@ jobs:
 
           npm run test:crm-rls
 
+      - name: Run CRM filter and privilege regression tests
+        run: npx vitest run src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build application
+        run: npm run build
       - name: Stop isolated Supabase
         if: always()
         run: supabase stop --no-backup

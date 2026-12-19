@@ -8,6 +8,8 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import { CrmKanbanStageColumn } from "@/components/crm/CrmKanbanStageColumn";
+import { CrmPipelineExperienceControls } from "@/components/crm/CrmPipelineExperienceControls";
+import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { Badge } from "@/components/ui/badge";
@@ -22,11 +24,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCrmDealsPage } from "@/hooks/useCrmPagedLists";
 import { useCrmDealDateMetrics, useCrmDealPipelineMetrics } from "@/hooks/useCrmMetrics";
-import { useCreateCrmDeal, useCrmDealStageHistory, useCrmPipelines, useCrmPipelineStages, useMoveCrmDealStage, useUpdateCrmDeal } from "@/hooks/useCrmDeals";
+import { useCreateCrmDeal, useCrmDealStageHistory, useCrmPipelines, useCrmPipelineStages, useMoveCrmDealStage, useUpdateCrmDeal, useCrmDealStageAgeingMetrics, useCrmPipelineBoardPreferences, useCrmPipelineStageRequirements } from "@/hooks/useCrmDeals";
 import type { CrmDealSearchRow, CrmDealStageHistory, CrmPipeline, CrmPipelineStage } from "@/integrations/supabase/appSchema";
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
+import { supabase } from "@/integrations/supabase/client";
+import { DEFAULT_CRM_BOARD_CARD_FIELDS, formatStageAge, getMissingStageRequiredFields, type CrmBoardCardField, type CrmPipelineStageRequirement } from "@/lib/crm/pipelineExperience";
 
 const emptyHistory: CrmDealStageHistory[] = [];
 const emptyPipelines: CrmPipeline[] = [];
@@ -58,7 +62,7 @@ function dateLabel(value: string | null) {
 }
 
 export default function CrmDeals() {
-  const { user, roles } = useAuth();
+  const { companyId, user, roles } = useAuth();
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
   const canCreate = isAdmin || isStaff;
@@ -86,6 +90,12 @@ export default function CrmDeals() {
   const activePipeline = pipelines.find((pipeline) => pipeline.id === activePipelineId);
   const activeStages = stages.filter((stage) => stage.pipeline_id === activePipelineId).sort((a, b) => a.position - b.position);
   const openStageIds = activeStages.filter((stage) => !stage.is_won && !stage.is_lost).map((stage) => stage.id);
+  const boardPreferencesQuery = useCrmPipelineBoardPreferences(activePipelineId || undefined);
+  const stageRequirementsQuery = useCrmPipelineStageRequirements(activePipelineId || undefined);
+  const stageAgeingQuery = useCrmDealStageAgeingMetrics(activePipelineId || undefined);
+  const boardFields = boardPreferencesQuery.data?.card_fields ?? DEFAULT_CRM_BOARD_CARD_FIELDS;
+  const requirementsByStage = useMemo(() => new Map((stageRequirementsQuery.data ?? []).map((item) => [item.stage_id, item])), [stageRequirementsQuery.data]);
+  const ageMetricsByStage = useMemo(() => new Map((stageAgeingQuery.data ?? []).map((item) => [item.stage_id, item])), [stageAgeingQuery.data]);
 
   const dealsQuery = useCrmDealsPage(activePipelineId || undefined, { search, filters, sort, page: dealPage, pageSize: dealPageSize, enabled: view === "list" });
   const pipelineMetricsQuery = useCrmDealPipelineMetrics(activePipelineId || undefined);
@@ -137,6 +147,22 @@ export default function CrmDeals() {
     for (const row of metricRows) values.set(row.stage_id, (values.get(row.stage_id) ?? 0) + Number(row.deal_count || 0));
     return values;
   }, [metricRows]);
+  const stageColumnStats = useMemo(() => {
+    const values = new Map<string, { dealCount: number; averageAgeDays: number | null; oldestAgeDays: number | null; valueByCurrency: Array<{ currency: string; amount: number }> }>();
+    for (const stage of activeStages) {
+      const rows = metricRows.filter((row) => row.stage_id === stage.id);
+      const totals = new Map<string, number>();
+      for (const row of rows) totals.set(row.currency, (totals.get(row.currency) ?? 0) + Number(row.total_amount || 0));
+      const age = ageMetricsByStage.get(stage.id);
+      values.set(stage.id, {
+        dealCount: rows.reduce((sum, row) => sum + Number(row.deal_count || 0), 0),
+        averageAgeDays: age ? Number(age.average_age_days) : null,
+        oldestAgeDays: age ? Number(age.oldest_age_days) : null,
+        valueByCurrency: [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => ({ currency, amount })),
+      });
+    }
+    return values;
+  }, [activeStages, metricRows, ageMetricsByStage]);
   const ownerPerformance = useMemo(() => {
     const grouped = new Map<string, OwnerMetric>();
     for (const row of metricRows) {
@@ -154,8 +180,7 @@ export default function CrmDeals() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState<CrmDealSearchRow | null>(null);
-  const [pendingLoss, setPendingLoss] = useState<{ dealId: string; stageId: string } | null>(null);
-  const [lossReason, setLossReason] = useState("");
+  const [pendingTransition, setPendingTransition] = useState<{ deal: CrmDealSearchRow; stage: CrmPipelineStage; requirements: CrmPipelineStageRequirement | null } | null>(null);
   const [draft, setDraft] = useState<DealDraft>(() => blankDraft(user?.id));
 
   const openCreate = () => {
@@ -198,39 +223,86 @@ export default function CrmDeals() {
   };
 
   const moveToStage = async (dealId: string, stageId: string) => {
-    if (stageById.get(stageId)?.is_lost) {
-      setLossReason("");
-      setPendingLoss({ dealId, stageId });
+    const target = stageById.get(stageId);
+    if (!target || !companyId) return;
+    if (stageRequirementsQuery.isLoading || stageRequirementsQuery.isError) {
+      toast.error("Stage requirements are not available yet", { description: "Reload the pipeline and try again." });
       return;
     }
-    try { await moveDeal.mutateAsync({ dealId, stageId }); toast.success("Deal stage updated"); }
-    catch (error) { toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Check your permissions." }); }
-  };
-  const confirmLostDeal = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!pendingLoss || lossReason.trim().length < 3) { toast.error("Please provide a brief reason for losing this deal."); return; }
+    const requirements = requirementsByStage.get(stageId) ?? null;
+    const requiresConfirmation = target.is_lost
+      || (requirements?.required_fields.length ?? 0) > 0
+      || (requirements?.checklist_items.length ?? 0) > 0;
+    if (requiresConfirmation) {
+      try {
+        const { data, error } = await supabase.from("crm_deals_search").select("*")
+          .eq("id", dealId).eq("company_id", companyId).maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Deal not found or no longer available.");
+        setPendingTransition({ deal: data as CrmDealSearchRow, stage: target, requirements });
+      } catch (error) {
+        toast.error("Stage transition could not be prepared", { description: error instanceof Error ? error.message : "Try again." });
+      }
+      return;
+    }
     try {
-      await moveDeal.mutateAsync({ dealId: pendingLoss.dealId, stageId: pendingLoss.stageId, reason: lossReason.trim() });
-      setPendingLoss(null); setLossReason(""); toast.success("Deal marked as lost");
-    } catch (error) { toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Check your permissions." }); }
+      await moveDeal.mutateAsync({ dealId, stageId });
+      toast.success("Deal stage updated");
+    } catch (error) {
+      toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Check your permissions." });
+    }
+  };
+
+  const confirmStageTransition = async (reason: string, completedChecklistKeys: string[]) => {
+    if (!pendingTransition) return;
+    const missingFields = getMissingStageRequiredFields(pendingTransition.deal, pendingTransition.requirements?.required_fields ?? []);
+    if (missingFields.length > 0) {
+      toast.error("Complete the required deal fields first", { description: missingFields.join(", ") });
+      return;
+    }
+    try {
+      await moveDeal.mutateAsync({
+        dealId: pendingTransition.deal.id,
+        stageId: pendingTransition.stage.id,
+        reason: reason || undefined,
+        completedChecklistKeys,
+      });
+      toast.success("Deal stage updated");
+      setPendingTransition(null);
+    } catch (error) {
+      toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Complete the stage requirements and try again." });
+    }
   };
 
   const renderHistory = () => (
     <div className="mt-3 border-t border-border pt-3">
       {historyQuery.isLoading ? <p className="text-xs text-muted-foreground">Loading stage history…</p>
         : history.length === 0 ? <p className="text-xs text-muted-foreground">No stage history recorded.</p>
-          : <ol className="flex flex-col gap-2">{history.map((item) => <li key={item.id} className="flex items-start justify-between gap-3 text-xs"><span className="min-w-0 text-muted-foreground">{item.from_stage_id ? stageById.get(item.from_stage_id)?.name ?? "Previous stage" : "Deal created"} <ArrowDownUp className="mx-1 inline h-3 w-3" /> {stageById.get(item.to_stage_id)?.name ?? "Stage"}{item.change_reason ? ` · ${item.change_reason}` : ""}</span><span className="shrink-0 text-muted-foreground">{format(new Date(item.changed_at), "MMM d, yyyy")}</span></li>)}</ol>}
+          : <ol className="flex flex-col gap-2">{history.map((item) => <li key={item.id} className="flex items-start justify-between gap-3 text-xs"><span className="min-w-0 text-muted-foreground">{item.from_stage_id ? stageById.get(item.from_stage_id)?.name ?? "Previous stage" : "Deal created"} <ArrowDownUp className="mx-1 inline h-3 w-3" /> {stageById.get(item.to_stage_id)?.name ?? "Stage"}{item.change_reason ? ` · ${item.change_reason}` : ""}{item.transition_checklist?.length ? <span className="mt-1 block text-muted-foreground">Checklist completed: {item.transition_checklist.map((entry) => entry.label).join(", ")}</span> : null}</span><span className="shrink-0 text-muted-foreground">{format(new Date(item.changed_at), "MMM d, yyyy")}</span></li>)}</ol>}
     </div>
   );
+
 
   const renderDealCard = (deal: CrmDealSearchRow) => {
     const stage = stageById.get(deal.stage_id);
     const canEdit = isAdmin || (isStaff && deal.owner_id === user?.id);
+    const show = (field: CrmBoardCardField) => boardFields.includes(field);
     return <Card key={deal.id} draggable={canEdit} onDragStart={(event) => event.dataTransfer.setData("text/plain", deal.id)} className="min-w-0 cursor-default">
       <CardContent className="flex flex-col gap-3 p-3">
-        <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="break-words text-sm font-semibold"><Link className="hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></p><p className="mt-1 truncate text-xs text-muted-foreground">{deal.account_name ?? "Customer account"}</p></div><p className="shrink-0 text-sm font-semibold tabular-nums">{money(Number(deal.amount), deal.currency)}</p></div>
+        <div className="min-w-0">
+          <p className="break-words text-sm font-semibold"><Link className="hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></p>
+          {show("account_name") && <p className="mt-1 truncate text-xs text-muted-foreground">{deal.account_name ?? "Customer account"}</p>}
+          {show("contact_name") && <p className="mt-1 truncate text-xs text-muted-foreground">{deal.contact_name ?? "No primary contact"}</p>}
+          {show("description") && deal.description && <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">{deal.description}</p>}
+        </div>
         <div className="flex flex-wrap items-center gap-2"><Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unassigned stage"}</Badge><Badge variant="outline">{Number(stage?.probability ?? 0)}%</Badge></div>
-        <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground"><span>{memberNames.get(deal.owner_id) ?? (deal.owner_id === user?.id ? "Me" : "Owner")}</span><span>{dateLabel(deal.expected_close_date)}</span></div>
+        {show("amount") && <p className="text-sm font-semibold tabular-nums">{money(Number(deal.amount), deal.currency)}</p>}
+        <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+          {show("owner_id") && <span>{memberNames.get(deal.owner_id) ?? (deal.owner_id === user?.id ? "Me" : "Owner")}</span>}
+          {show("expected_close_date") && <span>{dateLabel(deal.expected_close_date)}</span>}
+          {show("created_at") && <span>Created {format(new Date(deal.created_at), "MMM d, yyyy")}</span>}
+        </div>
+        {show("stage_age_days") && <p className="text-xs font-medium text-muted-foreground">{formatStageAge(deal.stage_age_days)}</p>}
         {canEdit && <div className="flex items-center gap-2 border-t border-border pt-2"><Button size="sm" variant="outline" className="h-8" onClick={() => openEdit(deal)}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button><Select value={deal.stage_id} onValueChange={(value) => void moveToStage(deal.id, value)}><SelectTrigger aria-label={`Move ${deal.title} to stage`} className="h-8 flex-1 text-xs"><SelectValue placeholder="Move stage" /></SelectTrigger><SelectContent>{stages.filter((item) => item.pipeline_id === deal.pipeline_id).map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select></div>}
         <Button size="sm" variant="ghost" className="h-7 justify-start px-1 text-xs text-muted-foreground" onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}><History className="mr-1 h-3.5 w-3.5" />{expandedHistory === deal.id ? "Hide stage history" : "View stage history"}</Button>
         {expandedHistory === deal.id && renderHistory()}
@@ -238,8 +310,9 @@ export default function CrmDeals() {
     </Card>;
   };
 
-  const loading = pipelinesQuery.isLoading || stagesQuery.isLoading || pipelineMetricsQuery.isLoading || dateMetricsQuery.isLoading || (view === "list" && dealsQuery.isLoading);
-  const failed = pipelinesQuery.isError || stagesQuery.isError || pipelineMetricsQuery.isError || dateMetricsQuery.isError || (view === "list" && dealsQuery.isError);
+
+  const loading = pipelinesQuery.isLoading || stagesQuery.isLoading || pipelineMetricsQuery.isLoading || dateMetricsQuery.isLoading || boardPreferencesQuery.isLoading || stageRequirementsQuery.isLoading || stageAgeingQuery.isLoading || (view === "list" && dealsQuery.isLoading);
+  const failed = pipelinesQuery.isError || stagesQuery.isError || pipelineMetricsQuery.isError || dateMetricsQuery.isError || stageRequirementsQuery.isError || stageAgeingQuery.isError || (view === "list" && dealsQuery.isError);
   const saving = createDeal.isPending || updateDeal.isPending;
 
   return <div>
@@ -252,6 +325,7 @@ export default function CrmDeals() {
         <div className="flex self-start rounded-md border p-1 sm:self-auto"><Button aria-label="Kanban view" variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
       </div>
       <Card className="p-3"><CrmSavedViewsToolbar moduleKey="deals" search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Search deal, account or contact" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions} /></Card>
+      {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} pipelineId={activePipelineId} stages={activeStages} canManage={isAdmin} showBoardFields={view === "kanban"} />}
 
       <section aria-label="Sales forecast summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Open pipeline value</CardTitle><DollarSign className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : pipelineValueLabel}</p><p className="mt-1 text-xs text-muted-foreground">{openDealCount} active opportunities</p></CardContent></Card>
@@ -272,7 +346,7 @@ export default function CrmDeals() {
         <CardContent>
           {loading ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading sales pipeline</div>
             : !activePipeline ? <div className="py-12 text-center"><Target className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">No sales pipeline yet</h2><p className="mt-1 text-sm text-muted-foreground">The CRM pipeline migration creates a default pipeline for each company.</p></div>
-              : view === "kanban" ? <div className="flex gap-4 overflow-x-auto pb-3">{activeStages.map((stage) => <CrmKanbanStageColumn key={stage.id} pipelineId={activePipelineId} stage={stage} search={search} filters={filters} sort={sort} renderDeal={renderDealCard} onDropDeal={(dealId) => { if (canCreate) void moveToStage(dealId, stage.id); }} />)}</div>
+              : view === "kanban" ? <div className="flex gap-4 overflow-x-auto pb-3">{activeStages.map((stage) => <CrmKanbanStageColumn key={stage.id} pipelineId={activePipelineId} stage={stage} search={search} filters={filters} sort={sort} stats={stageColumnStats.get(stage.id)} renderDeal={renderDealCard} onDropDeal={(dealId) => { if (canCreate) void moveToStage(dealId, stage.id); }} />)}</div>
                 : totalFilteredDeals === 0 ? <div className="py-12 text-center"><Activity className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">{pipelineDealCount ? "No deals match these filters" : "No deals in this pipeline yet"}</h2><p className="mt-1 text-sm text-muted-foreground">Adjust your search or create a deal to start tracking sales opportunities.</p>{canCreate && !pipelineDealCount && <Button className="mt-4" size="sm" onClick={openCreate}><Plus className="mr-1 h-4 w-4" />Create first deal</Button>}</div>
                   : <><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-sm"><thead className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Deal</th>{visibleColumns.includes("account_id") && <th className="px-3 py-3">Account</th>}{visibleColumns.includes("stage_id") && <th className="px-3 py-3">Stage</th>}{visibleColumns.includes("amount") && <th className="px-3 py-3">Amount</th>}{visibleColumns.includes("owner_id") && <th className="px-3 py-3">Owner</th>}{visibleColumns.includes("expected_close_date") && <th className="px-3 py-3">Expected close</th>}{visibleColumns.includes("created_at") && <th className="px-3 py-3">Created</th>}<th className="px-3 py-3 text-right">Actions</th></tr></thead><tbody>{deals.map((deal) => { const stage = stageById.get(deal.stage_id); const canEdit = isAdmin || (isStaff && deal.owner_id === user?.id); return <tr key={deal.id} className="border-b last:border-0"><td className="px-3 py-3"><p className="font-medium"><Link className="hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></p><p className="mt-1 text-xs text-muted-foreground">{deal.description || "—"}</p></td>{visibleColumns.includes("account_id") && <td className="px-3 py-3">{deal.account_name ?? "Account"}</td>}{visibleColumns.includes("stage_id") && <td className="px-3 py-3"><Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown"}</Badge></td>}{visibleColumns.includes("amount") && <td className="px-3 py-3 font-medium tabular-nums">{money(Number(deal.amount), deal.currency)}</td>}{visibleColumns.includes("owner_id") && <td className="px-3 py-3">{memberNames.get(deal.owner_id) ?? (deal.owner_id === user?.id ? "Me" : "Owner")}</td>}{visibleColumns.includes("expected_close_date") && <td className="px-3 py-3">{dateLabel(deal.expected_close_date)}</td>}{visibleColumns.includes("created_at") && <td className="px-3 py-3">{dateLabel(deal.created_at)}</td>}<td className="px-3 py-3"><div className="flex justify-end gap-1">{canEdit && <Button size="sm" variant="outline" onClick={() => openEdit(deal)}>Edit</Button>}<Button size="sm" variant="ghost" onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}><History className="h-4 w-4" /></Button></div>{expandedHistory === deal.id && renderHistory()}</td></tr>; })}</tbody></table></div><CrmPagination page={dealPage} pageSize={dealPageSize} totalCount={totalFilteredDeals} onPageChange={setDealPage} onPageSizeChange={(size) => { setDealPageSize(size); setDealPage(1); }} /></>}
         </CardContent>
@@ -284,7 +358,13 @@ export default function CrmDeals() {
       <p className="text-xs text-muted-foreground"><Clock3 className="mr-1 inline h-3.5 w-3.5" />Forecast values are grouped by currency; no foreign-exchange conversion is applied. Counts and sums respect the viewer's CRM row-level access.</p>
     </main>
 
-    <Dialog open={Boolean(pendingLoss)} onOpenChange={(open) => { if (!open) setPendingLoss(null); }}><DialogContent><DialogHeader><DialogTitle>Why was this deal lost?</DialogTitle><DialogDescription>Record the reason so your team can review lost opportunities and improve future sales outcomes.</DialogDescription></DialogHeader><form onSubmit={(event) => void confirmLostDeal(event)} className="flex flex-col gap-3"><Label htmlFor="crm-deal-loss-reason">Reason for loss *</Label><Textarea id="crm-deal-loss-reason" value={lossReason} onChange={(event) => setLossReason(event.target.value)} minLength={3} maxLength={2000} rows={4} placeholder="e.g. Budget not approved, competitor selected, or project deferred." required /><DialogFooter><Button type="button" variant="outline" onClick={() => setPendingLoss(null)}>Cancel</Button><Button type="submit" disabled={moveDeal.isPending || lossReason.trim().length < 3}>{moveDeal.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Confirm lost</Button></DialogFooter></form></DialogContent></Dialog>
+    <CrmStageTransitionDialog
+      pending={pendingTransition}
+      isPending={moveDeal.isPending}
+      onOpenChange={(open) => { if (!open && !moveDeal.isPending) setPendingTransition(null); }}
+      onEditDeal={(deal) => { setPendingTransition(null); openEdit(deal); }}
+      onConfirm={(reason, keys) => void confirmStageTransition(reason, keys)}
+    />
 
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{editingDeal ? "Edit deal" : "Create deal"}</DialogTitle><DialogDescription>Keep the opportunity connected to its customer account and sales owner.</DialogDescription></DialogHeader>
       <form className="flex flex-col gap-4" onSubmit={(event) => void submitDeal(event)}><div className="grid gap-4 sm:grid-cols-2">
