@@ -581,7 +581,19 @@ export function resolveDateRange(
     }
     case "after": {
       const [y, m, d] = String(value).split("-").map(Number);
-      return { start: zonedBoundaryToUtcIso(y, m, d, true, timeZone), exact: String(value) };
+      // Use next local midnight to exclude the whole selected calendar day,
+      // including PostgreSQL timestamp values with sub-millisecond precision.
+      const nextDay = new Date(Date.UTC(y, m - 1, d + 1));
+      return {
+        start: zonedBoundaryToUtcIso(
+          nextDay.getUTCFullYear(),
+          nextDay.getUTCMonth() + 1,
+          nextDay.getUTCDate(),
+          false,
+          timeZone
+        ),
+        exact: String(value),
+      };
     }
     case "between": {
       const { from, to } = value as { from: string; to: string };
@@ -668,8 +680,8 @@ function buildPostgrestOrExpression(
       return [`${col}.lt.${escapePostgrestLiteral(bound)}`];
     }
     if (condition.operator === "after") {
-      const bound = field.isTimestamp ? range.start! : range.exact!;
-      return [`${col}.gt.${escapePostgrestLiteral(bound)}`];
+      if (field.isTimestamp) return [`${col}.gte.${escapePostgrestLiteral(range.start!)}`];
+      return [`${col}.gt.${escapePostgrestLiteral(range.exact!)}`];
     }
     if (!field.isTimestamp && range.exact && (condition.operator === "is" || condition.operator === "today" || condition.operator === "yesterday" || condition.operator === "tomorrow")) {
       return [`${col}.eq.${escapePostgrestLiteral(range.exact)}`];
@@ -842,7 +854,8 @@ export function applyCrmFilterQuery<T>(
                 q = q.lt(col, field.isTimestamp ? range.end! : range.exact!);
                 compiled = true;
               } else if (cond.operator === "after") {
-                q = q.gt(col, field.isTimestamp ? range.start! : range.exact!);
+                if (field.isTimestamp) q = q.gte(col, range.start!);
+                else q = q.gt(col, range.exact!);
                 compiled = true;
               } else if (!field.isTimestamp && range.exact && (cond.operator === "is" || cond.operator === "today" || cond.operator === "yesterday" || cond.operator === "tomorrow")) {
                 q = q.eq(col, range.exact);

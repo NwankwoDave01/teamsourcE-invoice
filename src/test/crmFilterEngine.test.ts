@@ -221,6 +221,49 @@ describe("CRM advanced filter engine", () => {
     expect(calls).toContainEqual({ method: "lte", args: ["expected_close_date", "2026-06-30"] });
   });
 
+  it("uses the next local midnight for timestamp after filters and preserves DATE semantics", () => {
+    const now = new Date("2026-06-17T12:00:00.000Z");
+    const timestampQuery = createMockQuery();
+    applyCrmFilterQuery(timestampQuery.q, CRM_MODULE_REGISTRY.leads, {
+      filters: {
+        version: 1,
+        match: "all",
+        conditions: [{ field: "follow_up_at", operator: "after", value: "2026-06-17" }],
+      },
+      now,
+      timeZone: "Africa/Lagos",
+    });
+
+    expect(timestampQuery.calls).toContainEqual({
+      method: "gte",
+      args: ["follow_up_at", "2026-06-17T23:00:00.000Z"],
+    });
+    expect(timestampQuery.calls).not.toContainEqual({
+      method: "gt",
+      args: ["follow_up_at", "2026-06-17T23:00:00.000Z"],
+    });
+
+    const dateQuery = createMockQuery();
+    applyCrmFilterQuery(dateQuery.q, CRM_MODULE_REGISTRY.deals, {
+      filters: {
+        version: 1,
+        match: "all",
+        conditions: [{ field: "expected_close_date", operator: "after", value: "2026-06-17" }],
+      },
+      now,
+      timeZone: "Africa/Lagos",
+    });
+    expect(dateQuery.calls).toContainEqual({
+      method: "gt",
+      args: ["expected_close_date", "2026-06-17"],
+    });
+
+    const nestedTimestamp = compileNestedFilterExpression({
+      match: "all",
+      conditions: [{ field: "follow_up_at", operator: "after", value: "2026-06-17" }],
+    }, CRM_MODULE_REGISTRY.leads.fields, now, "Africa/Lagos");
+    expect(nestedTimestamp).toBe('follow_up_at.gte."2026-06-17T23:00:00.000Z"');
+  });
   it("excludes completed activities from overdue filters", () => {
     const { q, calls } = createMockQuery();
     applyCrmFilterQuery(q, CRM_MODULE_REGISTRY.activities, {
