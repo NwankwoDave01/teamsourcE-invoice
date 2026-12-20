@@ -1,4 +1,5 @@
-import { Plus, Trash2, X } from "lucide-react";
+import { useState } from "react";
+import { Plus, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,9 @@ interface CrmFilterConditionRowProps {
 
 export function CrmFilterConditionRow({ condition, fields, dynamicOptions, error, onChange, onRemove }: CrmFilterConditionRowProps) {
   const field = fields.find((f) => f.key === condition.field) ?? fields[0];
+  const [fieldPickerOpen, setFieldPickerOpen] = useState(false);
+  const [fieldSearch, setFieldSearch] = useState("");
+  const filteredFields = fields.filter((item) => item.label.toLowerCase().includes(fieldSearch.trim().toLowerCase()) || (item.group ?? "Record details").toLowerCase().includes(fieldSearch.trim().toLowerCase()));
   const operators = getOperatorsForField(field);
   const currentOpMeta = operators.find((o) => o.value === condition.operator) ?? operators[0];
   const options: CrmSelectOption[] = field.optionsSource && field.optionsSource !== "static"
@@ -112,7 +116,13 @@ export function CrmFilterConditionRow({ condition, fields, dynamicOptions, error
 
   return <div className="space-y-1">
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1.3fr_auto]">
-      <Select value={field.key} onValueChange={handleFieldChange}><SelectTrigger className="h-9" aria-label="Filter field"><SelectValue /></SelectTrigger><SelectContent>{fields.map((f) => <SelectItem key={f.key} value={f.key}>{f.group ? `${f.group} · ${f.label}` : f.label}</SelectItem>)}</SelectContent></Select>
+      <Popover open={fieldPickerOpen} onOpenChange={setFieldPickerOpen}>
+        <PopoverTrigger asChild><Button type="button" variant="outline" className="h-9 w-full justify-start truncate text-left font-normal" aria-label="Filter field">{field.label}</Button></PopoverTrigger>
+        <PopoverContent align="start" className="w-72 p-2">
+          <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input autoFocus value={fieldSearch} onChange={(event) => setFieldSearch(event.target.value)} placeholder="Search fields or categories" className="h-9 pl-8" /></div>
+          <div className="mt-2 max-h-64 overflow-y-auto">{filteredFields.map((item) => <button key={item.key} type="button" className="flex w-full flex-col rounded-md px-2 py-2 text-left text-sm hover:bg-muted" onClick={() => { handleFieldChange(item.key); setFieldPickerOpen(false); setFieldSearch(""); }}><span>{item.label}</span>{item.group && <span className="text-xs text-muted-foreground">{item.group}</span>}</button>)}{filteredFields.length === 0 && <p className="px-2 py-3 text-xs text-muted-foreground">No matching filter fields.</p>}</div>
+        </PopoverContent>
+      </Popover>
       <Select value={currentOpMeta.value} onValueChange={handleOperatorChange}><SelectTrigger className="h-9" aria-label="Filter operator"><SelectValue /></SelectTrigger><SelectContent>{operators.map((op) => <SelectItem key={op.value} value={op.value}>{op.label}</SelectItem>)}</SelectContent></Select>
       <div>{renderValueControl()}</div>
       <Button type="button" variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-destructive" aria-label="Remove condition" onClick={onRemove}><Trash2 className="h-4 w-4" /></Button>

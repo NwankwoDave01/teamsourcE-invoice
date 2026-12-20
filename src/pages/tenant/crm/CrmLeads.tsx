@@ -12,18 +12,20 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmLead, useUpdateCrmLead } from "@/hooks/useCrm";
 import { useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
+import { useBulkUpdateCrmLeads } from "@/hooks/useCrmBulkActions";
 import { useAuth } from "@/contexts/AuthContext";
-import type { CrmLead, CrmLeadStatus } from "@/integrations/supabase/appSchema";
+import type { CrmLead, CrmLeadSearchRow, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import type { CrmLeadInput } from "@/hooks/useCrm";
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 
-const emptyLeads: CrmLead[] = [];
+const emptyLeads: CrmLeadSearchRow[] = [];
 const emptyMembers: TeamMember[] = [];
 // The conversion flow now checks matching customers through a bounded, company-scoped lookup.
 const statuses: Array<CrmLeadStatus | "All"> = ["All", "New", "Contacted", "Qualified", "Unqualified", "Converted"];
@@ -50,12 +52,16 @@ export default function CrmLeads() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<CrmLead | null>(null);
   const [convertingLead, setConvertingLead] = useState<CrmLead | null>(null);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [bulkLeadStatus, setBulkLeadStatus] = useState<CrmLeadStatus | "__none__">("__none__");
+  const [bulkLeadOwner, setBulkLeadOwner] = useState<string>("__unchanged__");
 
   const leadsQuery = useCrmLeadsPage({ search, filters, sort, page, pageSize, status: statusFilter });
   const teamQuery = useTeam();
   const createLead = useCreateCrmLead();
   const updateLead = useUpdateCrmLead();
   const convertLead = useConvertCrmLead();
+  const bulkUpdateLeads = useBulkUpdateCrmLeads();
 
   const leads = leadsQuery.data?.rows ?? emptyLeads;
   const totalCount = leadsQuery.data?.totalCount ?? 0;
@@ -79,6 +85,9 @@ export default function CrmLeads() {
 
   const currentPage = page;
   const pageLeads = leads;
+  const selectableLeadIds = pageLeads.filter((lead) => lead.status !== "Converted" && canEditLead(lead)).slice(0, 50).map((lead) => lead.id);
+  const allSelectableLeadsSelected = selectableLeadIds.length > 0 && selectableLeadIds.every((id) => selectedLeadIds.includes(id));
+  useEffect(() => { setSelectedLeadIds([]); }, [page, pageSize, search, statusFilter, filters, sort]);
 
   const openCreate = () => { setEditingLead(null); setFormOpen(true); };
   const openEdit = (lead: CrmLead) => { setEditingLead(lead); setFormOpen(true); };
@@ -91,6 +100,34 @@ export default function CrmLeads() {
     } catch (error) {
       const isDuplicate = error instanceof Error && (error.message.includes("crm_leads_company_email_unique") || error.message.includes("duplicate key"));
       throw new Error(isDuplicate ? "A lead with this email already exists in this company." : error instanceof Error ? error.message : "Lead could not be saved.");
+    }
+  };
+
+  const runBulkLeadStatus = async () => {
+    if (bulkLeadStatus === "__none__" || selectedLeadIds.length === 0) return;
+    try {
+      const updated = await bulkUpdateLeads.mutateAsync({ leadIds: selectedLeadIds, status: bulkLeadStatus, updateAssignee: false, assignedUserId: null });
+      toast.success(`${updated} lead${updated === 1 ? "" : "s"} updated.`);
+      setSelectedLeadIds([]);
+      setBulkLeadStatus("__none__");
+    } catch (error) {
+      toast.error("Bulk lead status update failed", { description: error instanceof Error ? error.message : "Check your access and try again." });
+    }
+  };
+  const runBulkLeadOwner = async () => {
+    if (!canAssign || bulkLeadOwner === "__unchanged__" || selectedLeadIds.length === 0) return;
+    try {
+      const updated = await bulkUpdateLeads.mutateAsync({
+        leadIds: selectedLeadIds,
+        status: null,
+        updateAssignee: true,
+        assignedUserId: bulkLeadOwner === "__unassigned__" ? null : bulkLeadOwner,
+      });
+      toast.success(`${updated} lead${updated === 1 ? "" : "s"} reassigned.`);
+      setSelectedLeadIds([]);
+      setBulkLeadOwner("__unchanged__");
+    } catch (error) {
+      toast.error("Bulk lead assignment failed", { description: error instanceof Error ? error.message : "Check your access and try again." });
     }
   };
 
@@ -129,6 +166,22 @@ export default function CrmLeads() {
             </Select>
           </div>
         </Card>
+        {selectedLeadIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
+          <span className="mr-2 text-sm font-medium">{selectedLeadIds.length} selected (maximum 50)</span>
+          <Select value={bulkLeadStatus} onValueChange={(value) => setBulkLeadStatus(value as CrmLeadStatus | "__none__")}>
+            <SelectTrigger className="h-9 w-44" aria-label="Bulk lead status"><SelectValue placeholder="Change status" /></SelectTrigger>
+            <SelectContent><SelectItem value="__none__">Choose status…</SelectItem>{(["New", "Contacted", "Qualified", "Unqualified"] as CrmLeadStatus[]).map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}</SelectContent>
+          </Select>
+          <Button size="sm" disabled={bulkLeadStatus === "__none__" || bulkUpdateLeads.isPending} onClick={() => void runBulkLeadStatus()}>Update status</Button>
+          {canAssign && <>
+            <Select value={bulkLeadOwner} onValueChange={setBulkLeadOwner}>
+              <SelectTrigger className="h-9 w-48" aria-label="Bulk lead owner"><SelectValue placeholder="Change owner" /></SelectTrigger>
+              <SelectContent><SelectItem value="__unchanged__">Choose owner…</SelectItem><SelectItem value="__unassigned__">Unassigned</SelectItem>{members.filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user")).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}</SelectContent>
+            </Select>
+            <Button size="sm" variant="outline" disabled={bulkLeadOwner === "__unchanged__" || bulkUpdateLeads.isPending} onClick={() => void runBulkLeadOwner()}>Update owner</Button>
+          </>}
+          <Button size="sm" variant="ghost" onClick={() => setSelectedLeadIds([])}>Clear selection</Button>
+        </Card>}
         <Card className="overflow-hidden">
           {leadsQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading leads</div>
@@ -144,6 +197,7 @@ export default function CrmLeads() {
                 <table className="w-full min-w-[820px] text-sm">
                   <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <tr>
+                      <th scope="col" className="w-10 px-3 py-3"><Checkbox checked={allSelectableLeadsSelected} onCheckedChange={(checked) => setSelectedLeadIds(checked ? [...selectableLeadIds] : [])} aria-label="Select up to 50 editable leads on this page" /></th>
                       <th scope="col" className="px-5 py-3 font-medium">Lead</th>
                       {visibleColumns.includes("source") && <th scope="col" className="px-5 py-3 font-medium">Source</th>}
                       {visibleColumns.includes("created_at") && <th scope="col" className="px-5 py-3 font-medium">Created</th>}
@@ -156,6 +210,7 @@ export default function CrmLeads() {
                   <tbody>
                     {pageLeads.map((lead) => (
                       <tr key={lead.id} className="border-b border-border last:border-0 hover:bg-muted/20">
+                        <td className="w-10 px-3 py-3"><Checkbox checked={selectedLeadIds.includes(lead.id)} disabled={lead.status === "Converted" || !canEditLead(lead) || (selectedLeadIds.length >= 50 && !selectedLeadIds.includes(lead.id))} onCheckedChange={(checked) => setSelectedLeadIds((current) => checked ? [...current, lead.id] : current.filter((id) => id !== lead.id))} aria-label={`Select ${lead.business_name || lead.full_name}`} /></td>
                         <td className="max-w-64 px-5 py-3">
                           <p className="truncate font-medium">{visibleColumns.includes("business_name") ? (lead.business_name || lead.full_name) : lead.full_name}</p>
                           {visibleColumns.includes("contact") && (

@@ -133,6 +133,17 @@ export type CrmLead = {
   created_at: string;
   updated_at: string;
 };
+export type CrmActivitySummary = {
+  related_activity_count: number;
+  open_activity_count: number;
+  overdue_activity_count: number;
+  has_open_activity: boolean;
+  has_overdue_activity: boolean;
+  next_activity_due_at: string | null;
+  last_activity_at: string | null;
+  last_activity_type: string | null;
+};
+export type CrmLeadSearchRow = CrmLead & CrmActivitySummary;
 export type CrmActivity = {
   id: string;
   company_id: string;
@@ -274,7 +285,7 @@ export type CrmDealStageAgeingRow = {
   stage_age_days: number;
 };
 
-export type CrmContactSearchRow = CrmContact & {
+export type CrmContactSearchRow = CrmContact & CrmActivitySummary & {
   account_name: string | null;
   account_city: string | null;
   account_state: string | null;
@@ -303,7 +314,7 @@ export type CrmActivitySearchRow = CrmActivity & {
   customer_lga: string | null;
   customer_country_code: string | null;
 };
-export type CrmDealSearchRow = CrmDeal & {
+export type CrmDealSearchRow = CrmDeal & CrmActivitySummary & {
   account_name: string | null;
   contact_name: string | null;
   account_city: string | null;
@@ -540,6 +551,7 @@ export type AppDatabase = Omit<Database, "public"> & {
       accounting_payables_aging: ViewDef<AccountingPayablesAgingRow>;
       accounting_inventory_on_hand: ViewDef<AccountingInventoryOnHandRow>;
       crm_deal_pipeline_metrics: ViewDef<CrmDealPipelineMetric>;
+      crm_leads_search: ViewDef<CrmLeadSearchRow>;
       crm_contacts_search: ViewDef<CrmContactSearchRow>;
       crm_activities_search: ViewDef<CrmActivitySearchRow>;
       crm_deals_search: ViewDef<CrmDealSearchRow>;
@@ -567,6 +579,18 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_move_deal_stage: {
         Args: { p_deal_id: string; p_stage_id: string; p_change_reason?: string | null; p_completed_checklist_keys?: string[] };
         Returns: Json;
+      };
+      crm_bulk_update_leads: {
+        Args: { p_lead_ids: string[]; p_status: string | null; p_update_assignee: boolean; p_assigned_user_id: string | null };
+        Returns: number;
+      };
+      crm_bulk_assign_deals: {
+        Args: { p_deal_ids: string[]; p_owner_id: string };
+        Returns: number;
+      };
+      crm_bulk_move_deals_stage: {
+        Args: { p_deal_ids: string[]; p_stage_id: string };
+        Returns: number;
       };
       update_invoice_atomic: {
         Args: { p_invoice_id: string; p_company_id: string; p_header: Json; p_lines: Json };
