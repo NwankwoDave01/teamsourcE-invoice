@@ -219,6 +219,92 @@ try {
   });
   assert(!superRole.error, "Could not create isolated super-admin fixture.");
 
+  const sharedViewFixture = await adminA.client.from("crm_saved_views").insert({
+    company_id: companyA,
+    module_key: "leads",
+    name: `Shared favourite fixture ${randomUUID()}`,
+    visibility: "shared",
+    filters: { version: 1, match: "all", conditions: [] },
+    columns: [],
+    sort: { field: "created_at", direction: "desc" },
+    created_by: adminA.id,
+  }).select("id").single();
+  assert(!sharedViewFixture.error && sharedViewFixture.data, "Could not create shared saved-view fixture.");
+
+  const personalViewFixture = await staffA.client.from("crm_saved_views").insert({
+    company_id: companyA,
+    module_key: "leads",
+    name: `Private favourite fixture ${randomUUID()}`,
+    visibility: "personal",
+    filters: { version: 1, match: "all", conditions: [] },
+    columns: [],
+    sort: { field: "created_at", direction: "desc" },
+    created_by: staffA.id,
+  }).select("id").single();
+  assert(!personalViewFixture.error && personalViewFixture.data, "A staff member could not create their personal saved-view fixture.");
+
+  const foreignViewFixture = await staffB.client.from("crm_saved_views").insert({
+    company_id: companyB,
+    module_key: "leads",
+    name: `Foreign saved-view fixture ${randomUUID()}`,
+    visibility: "personal",
+    filters: { version: 1, match: "all", conditions: [] },
+    columns: [],
+    sort: { field: "created_at", direction: "desc" },
+    created_by: staffB.id,
+  }).select("id").single();
+  assert(!foreignViewFixture.error && foreignViewFixture.data, "Could not create foreign-company saved-view fixture.");
+
+  await test("nested version-2 filter groups can be persisted in saved views", async () => {
+    const nestedView = await staffA.client.from("crm_saved_views").insert({
+      company_id: companyA,
+      module_key: "leads",
+      name: `Nested filter fixture ${randomUUID()}`,
+      visibility: "personal",
+      filters: {
+        version: 2,
+        match: "all",
+        conditions: [],
+        groups: [{
+          match: "any",
+          conditions: [{ id: "status-qualified", field: "status", operator: "is", value: "Qualified" }],
+        }],
+      },
+      columns: [],
+      sort: { field: "created_at", direction: "desc" },
+      created_by: staffA.id,
+    }).select("id").single();
+    assert(!nestedView.error && nestedView.data, `Nested filter view was not persisted: ${nestedView.error?.message ?? "no row returned"}`);
+  });
+
+  await test("saved-view favourites are per-user, tenant-scoped, and respect personal-view visibility", async () => {
+    const firstFavorite = await staffA.client.from("crm_saved_view_preferences").insert({
+      company_id: companyA, user_id: staffA.id, saved_view_id: sharedViewFixture.data.id,
+    });
+    assert(!firstFavorite.error, `A member could not favourite a shared view: ${firstFavorite.error?.message ?? "unknown error"}`);
+
+    const secondFavorite = await staffA2.client.from("crm_saved_view_preferences").insert({
+      company_id: companyA, user_id: staffA2.id, saved_view_id: sharedViewFixture.data.id,
+    });
+    assert(!secondFavorite.error, `A second member could not independently favourite the same shared view: ${secondFavorite.error?.message ?? "unknown error"}`);
+
+    const firstOwnRows = await staffA.client.from("crm_saved_view_preferences").select("saved_view_id").eq("user_id", staffA.id);
+    assert(!firstOwnRows.error && firstOwnRows.data?.some((row) => row.saved_view_id === sharedViewFixture.data.id), "The first member could not read their own favourite.");
+
+    const crossUserRows = await staffA.client.from("crm_saved_view_preferences").select("saved_view_id").eq("user_id", staffA2.id);
+    assert(!crossUserRows.error && crossUserRows.data?.length === 0, "A member read another user's favourite preferences.");
+
+    const privateViewAttempt = await staffA2.client.from("crm_saved_view_preferences").insert({
+      company_id: companyA, user_id: staffA2.id, saved_view_id: personalViewFixture.data.id,
+    });
+    assert(privateViewAttempt.error, "A coworker favourited another member's private saved view.");
+
+    const crossCompanyAttempt = await staffA.client.from("crm_saved_view_preferences").insert({
+      company_id: companyA, user_id: staffA.id, saved_view_id: foreignViewFixture.data.id,
+    });
+    assert(crossCompanyAttempt.error, "A member created a favourite pointing at a different company's saved view.");
+  });
+
   const ownedLead = await createLead(companyA, staffA.id);
   const colleagueLead = await createLead(companyA, staffA2.id);
   const foreignLead = await createLead(companyB, staffB.id);

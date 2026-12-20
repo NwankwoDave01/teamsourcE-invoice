@@ -354,6 +354,12 @@ export type CrmSavedView = {
   created_at: string;
   updated_at: string;
 };
+export type CrmSavedViewPreference = {
+  company_id: string;
+  user_id: string;
+  saved_view_id: string;
+  created_at: string;
+};
 // Reporting views verified on the connected accounting backend (read-only).
 
 type Num = number | string;
@@ -370,7 +376,7 @@ type ViewDef<R> = { Row: R; Relationships: [] };
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "crm_pipeline_board_preferences" | "crm_pipeline_stage_requirements"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "crm_saved_view_preferences" | "crm_pipeline_board_preferences" | "crm_pipeline_stage_requirements"> & {
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -516,6 +522,12 @@ export type AppDatabase = Omit<Database, "public"> & {
         Row: CrmSavedView;
         Insert: Omit<CrmSavedView, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
         Update: Partial<Omit<CrmSavedView, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_saved_view_preferences: {
+        Row: CrmSavedViewPreference;
+        Insert: Omit<CrmSavedViewPreference, "created_at"> & { created_at?: string };
+        Update: never;
         Relationships: [];
       };
     };
