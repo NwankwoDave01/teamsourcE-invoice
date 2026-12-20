@@ -307,7 +307,133 @@ try {
 
   const ownedLead = await createLead(companyA, staffA.id);
   const colleagueLead = await createLead(companyA, staffA2.id);
+
   const foreignLead = await createLead(companyB, staffB.id);
+
+  await test("activity-aware lead search facets respect parent visibility and caller RLS", async () => {
+    const beforeSummary = await staffA.client.from("crm_leads_search")
+      .select("related_activity_count, open_activity_count, overdue_activity_count")
+      .eq("id", ownedLead).single();
+    assert(!beforeSummary.error && beforeSummary.data, `Could not read the baseline lead activity summary: ${beforeSummary.error?.message ?? "no row returned"}`);
+    const overdueActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      lead_id: ownedLead,
+      customer_id: null,
+      contact_id: null,
+      deal_id: null,
+      assigned_user_id: staffA.id,
+      activity_type: "Task",
+      subject: `Overdue lead facet ${randomUUID()}`,
+      due_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      completed_at: null,
+    }).select("id").single();
+    assert(!overdueActivity.error && overdueActivity.data, `Could not create the activity facet fixture: ${overdueActivity.error?.message ?? "no row returned"}`);
+    fixtures.activities.push(overdueActivity.data.id);
+
+    const summary = await staffA.client.from("crm_leads_search")
+      .select("related_activity_count, open_activity_count, overdue_activity_count, has_open_activity, has_overdue_activity, last_activity_type")
+      .eq("id", ownedLead).single();
+    assert(!summary.error
+      && summary.data?.related_activity_count === beforeSummary.data.related_activity_count + 1
+      && summary.data.open_activity_count === beforeSummary.data.open_activity_count + 1
+      && summary.data.overdue_activity_count === beforeSummary.data.overdue_activity_count + 1
+      && summary.data.has_open_activity === true
+      && summary.data.has_overdue_activity === true
+      && summary.data.last_activity_type === "Task",
+      `The activity-aware lead search view did not expose the expected facets: ${summary.error?.message ?? "unexpected summary"}`);
+
+    const foreignSummary = await staffA.client.from("crm_leads_search")
+      .select("id, related_activity_count").eq("id", foreignLead);
+    assert(!foreignSummary.error && foreignSummary.data?.length === 0, "The invoker-secured lead search view exposed a foreign-company lead.");
+  });
+
+  await test("bulk lead actions enforce staff ownership, finance read-only access, tenant boundaries and batch limits", async () => {
+    const staffStatus = await staffA.client.rpc("crm_bulk_update_leads", {
+      p_lead_ids: [ownedLead], p_status: "Contacted", p_update_assignee: false, p_assigned_user_id: null,
+    });
+    assert(!staffStatus.error && Number(staffStatus.data) === 1, `A staff owner could not bulk update their own lead: ${staffStatus.error?.message ?? "unexpected count"}`);
+    await expectNoChange("crm_leads", ownedLead, "status", "Contacted");
+
+    const mixedOwnership = await staffA.client.rpc("crm_bulk_update_leads", {
+      p_lead_ids: [ownedLead, colleagueLead], p_status: "Qualified", p_update_assignee: false, p_assigned_user_id: null,
+    });
+    assert(mixedOwnership.error, "A staff member bulk-updated a coworker's lead together with an owned lead.");
+    await expectNoChange("crm_leads", ownedLead, "status", "Contacted");
+
+    const financeUpdate = await financeA.client.rpc("crm_bulk_update_leads", {
+      p_lead_ids: [ownedLead], p_status: "New", p_update_assignee: false, p_assigned_user_id: null,
+    });
+    assert(financeUpdate.error, "A finance officer changed a lead status despite read-only CRM access.");
+    await expectNoChange("crm_leads", ownedLead, "status", "Contacted");
+
+    const crossTenant = await adminA.client.rpc("crm_bulk_update_leads", {
+      p_lead_ids: [ownedLead, foreignLead], p_status: "Qualified", p_update_assignee: false, p_assigned_user_id: null,
+    });
+    assert(crossTenant.error, "A company admin bulk-updated a lead from another tenant.");
+    await expectNoChange("crm_leads", ownedLead, "status", "Contacted");
+
+    const oversized = await adminA.client.rpc("crm_bulk_update_leads", {
+      p_lead_ids: Array.from({ length: 51 }, () => randomUUID()),
+      p_status: "New", p_update_assignee: false, p_assigned_user_id: null,
+    });
+    assert(oversized.error, "The lead bulk RPC accepted more than 50 record IDs.");
+
+    const assignFixture = await createLead(companyA, staffA.id);
+    const adminAssign = await adminA.client.rpc("crm_bulk_update_leads", {
+      p_lead_ids: [assignFixture], p_status: null, p_update_assignee: true, p_assigned_user_id: staffA2.id,
+    });
+    assert(!adminAssign.error && Number(adminAssign.data) === 1, `A company admin could not bulk assign an active staff owner: ${adminAssign.error?.message ?? "unexpected count"}`);
+    await expectNoChange("crm_leads", assignFixture, "assigned_user_id", staffA2.id);
+
+    const financeAssign = await financeA.client.rpc("crm_bulk_update_leads", {
+      p_lead_ids: [assignFixture], p_status: null, p_update_assignee: true, p_assigned_user_id: staffA.id,
+    });
+    assert(financeAssign.error, "A finance officer bulk-assigned a lead.");
+    await expectNoChange("crm_leads", assignFixture, "assigned_user_id", staffA2.id);
+  });
+
+
+  await test("activity-aware lead search supports stable server pagination on large tenant datasets", async () => {
+    const largeDatasetIds = [];
+    for (let offset = 0; offset < 120; offset += 40) {
+      const rows = Array.from({ length: 40 }, () => {
+        const unique = randomUUID();
+        return {
+          company_id: companyA,
+          full_name: `CRM pagination fixture ${unique}`,
+          business_name: `CRM pagination business ${unique}`,
+          email: `${unique}@crm-security.invalid`,
+          phone: null,
+          tin: `PAG-${unique}`,
+          source: "Other",
+          assigned_user_id: staffA.id,
+          status: "Qualified",
+          created_by: staffA.id,
+        };
+      });
+      const inserted = await admin.from("crm_leads").insert(rows).select("id");
+      assert(!inserted.error && inserted.data?.length === 40, `Could not create large-dataset fixtures: ${inserted.error?.message ?? "unexpected row count"}`);
+      const batchIds = inserted.data.map((row) => row.id);
+      largeDatasetIds.push(...batchIds);
+      fixtures.leads.push(...batchIds);
+    }
+
+    const selectedIds = [...largeDatasetIds, foreignLead];
+    const fetchPage = (from, to) => staffA.client.from("crm_leads_search")
+      .select("id", { count: "exact" })
+      .eq("company_id", companyA)
+      .in("id", selectedIds)
+      .order("id", { ascending: true })
+      .range(from, to);
+    const [first, second, third] = await Promise.all([fetchPage(0, 49), fetchPage(50, 99), fetchPage(100, 149)]);
+    assert(!first.error && !second.error && !third.error, "One or more paginated lead-search requests failed.");
+    assert(first.count === 120 && second.count === 120 && third.count === 120, "The exact count changed across server pages or included a foreign-tenant record.");
+    assert(first.data?.length === 50 && second.data?.length === 50 && third.data?.length === 20, "The large lead dataset did not return 50/50/20 server pages.");
+    const combinedIds = [...(first.data ?? []), ...(second.data ?? []), ...(third.data ?? [])].map((row) => row.id);
+    assert(new Set(combinedIds).size === 120, "Server pagination returned duplicate leads across pages.");
+    assert(largeDatasetIds.every((id) => combinedIds.includes(id)), "Server pagination omitted an accessible lead.");
+    assert(!combinedIds.includes(foreignLead), "The activity-aware search view exposed a foreign-tenant lead.");
+  });
 
   await test("staff can read only assigned leads while company admins can read all company leads", async () => {
     const { data: foreignData, error: foreignError } = await staffA.client.from("crm_leads").select("id").eq("id", foreignLead);
@@ -677,7 +803,8 @@ try {
   const qualificationStage = pipelineStages.find((stage) => stage.name === "Qualification");
   const proposalStage = pipelineStages.find((stage) => stage.name === "Proposal");
   const lostStage = pipelineStages.find((stage) => stage.is_lost);
-  assert(qualificationStage && proposalStage && lostStage, "Required open, proposal, or lost sales stages are missing.");
+  const wonStage = pipelineStages.find((stage) => stage.is_won);
+  assert(qualificationStage && proposalStage && lostStage && wonStage, "Required open, proposal, won or lost sales stages are missing.");
   await test("all CRM roles can read pipeline metadata but only company admins can configure it", async () => {
     const staffPipelines = await staffA.client.from("crm_pipelines").select("id").eq("company_id", companyA);
     assert(!staffPipelines.error && staffPipelines.data?.length >= 1, "Staff could not read the company pipeline list.");
@@ -750,6 +877,99 @@ try {
     await expectNoChange("crm_deals", staffOwnedDealId, "owner_id", staffA.id);
   });
 
+
+  await test("bulk deal assignment and stage moves are tenant-safe, bounded and use normal transition rules", async () => {
+    const bulkAssignedDeal = await insertDeal(staffA, staffA.id, `CRM bulk assigned deal ${randomUUID()}`);
+    assert(!bulkAssignedDeal.error && bulkAssignedDeal.data, `Could not create bulk assignment fixture: ${bulkAssignedDeal.error?.message ?? "no row returned"}`);
+
+    const adminAssign = await adminA.client.rpc("crm_bulk_assign_deals", {
+      p_deal_ids: [bulkAssignedDeal.data.id], p_owner_id: staffA2.id,
+    });
+    assert(!adminAssign.error && Number(adminAssign.data) === 1, `A company admin could not bulk assign a deal: ${adminAssign.error?.message ?? "unexpected count"}`);
+    await expectNoChange("crm_deals", bulkAssignedDeal.data.id, "owner_id", staffA2.id);
+
+    const staffAssign = await staffA2.client.rpc("crm_bulk_assign_deals", {
+      p_deal_ids: [bulkAssignedDeal.data.id], p_owner_id: staffA.id,
+    });
+    assert(staffAssign.error, "A staff member bulk-reassigned a deal.");
+    const financeAssign = await financeA.client.rpc("crm_bulk_assign_deals", {
+      p_deal_ids: [bulkAssignedDeal.data.id], p_owner_id: staffA.id,
+    });
+    assert(financeAssign.error, "A finance officer bulk-reassigned a deal.");
+
+    const inaccessibleDealId = randomUUID();
+    const crossTenantAssign = await adminA.client.rpc("crm_bulk_assign_deals", {
+      p_deal_ids: [bulkAssignedDeal.data.id, inaccessibleDealId], p_owner_id: staffA.id,
+    });
+    assert(crossTenantAssign.error, "A company admin bulk-assigned an inaccessible or missing deal.");
+    await expectNoChange("crm_deals", bulkAssignedDeal.data.id, "owner_id", staffA2.id);
+
+    const oversizedAssign = await adminA.client.rpc("crm_bulk_assign_deals", {
+      p_deal_ids: Array.from({ length: 51 }, () => randomUUID()), p_owner_id: staffA.id,
+    });
+    assert(oversizedAssign.error, "The deal bulk assignment RPC accepted more than 50 record IDs.");
+
+    const firstBulkStageDeal = await insertDeal(staffA, staffA.id, `CRM bulk stage one ${randomUUID()}`);
+    const secondBulkStageDeal = await insertDeal(staffA, staffA.id, `CRM bulk stage two ${randomUUID()}`);
+    assert(!firstBulkStageDeal.error && firstBulkStageDeal.data && !secondBulkStageDeal.error && secondBulkStageDeal.data,
+      "Could not create both bulk stage fixtures.");
+    const bulkIds = [firstBulkStageDeal.data.id, secondBulkStageDeal.data.id];
+    const staffStageMove = await staffA.client.rpc("crm_bulk_move_deals_stage", {
+      p_deal_ids: bulkIds, p_stage_id: proposalStage.id,
+    });
+    assert(!staffStageMove.error && Number(staffStageMove.data) === 2,
+      `A staff owner could not bulk move two ordinary open deals: ${staffStageMove.error?.message ?? "unexpected count"}`);
+    const dealActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: bulkIds[0],
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: null,
+      assigned_user_id: staffA.id,
+      activity_type: "Task",
+      subject: `Overdue deal facet ${randomUUID()}`,
+      due_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      completed_at: null,
+    }).select("id").single();
+    assert(!dealActivity.error && dealActivity.data, `Could not create deal activity facet fixture: ${dealActivity.error?.message ?? "no row returned"}`);
+    fixtures.activities.push(dealActivity.data.id);
+    const dealSummary = await staffA.client.from("crm_deals_search")
+      .select("related_activity_count, overdue_activity_count, has_overdue_activity, stage_age_days")
+      .eq("id", bulkIds[0]).single();
+    assert(!dealSummary.error && dealSummary.data?.related_activity_count === 1
+      && dealSummary.data.overdue_activity_count === 1 && dealSummary.data.has_overdue_activity === true,
+      `The activity-aware deal view did not expose activity facets: ${dealSummary.error?.message ?? "unexpected summary"}`);
+
+    const bulkHistory = await admin.from("crm_deal_stage_history").select("deal_id, to_stage_id, changed_by")
+      .in("deal_id", bulkIds).eq("to_stage_id", proposalStage.id);
+    assert(!bulkHistory.error && bulkHistory.data?.length === 2
+      && bulkHistory.data.every((row) => row.changed_by === staffA.id),
+      "Bulk stage moves did not create attributable history for every deal.");
+
+    const financeStageMove = await financeA.client.rpc("crm_bulk_move_deals_stage", {
+      p_deal_ids: [bulkIds[0]], p_stage_id: qualificationStage.id,
+    });
+    assert(financeStageMove.error, "A finance officer bulk-moved a deal stage.");
+    const lostStageMove = await staffA.client.rpc("crm_bulk_move_deals_stage", {
+      p_deal_ids: bulkIds, p_stage_id: lostStage.id,
+    });
+    assert(lostStageMove.error, "A bulk stage move bypassed the required lost-deal reason workflow.");
+    const inaccessibleStageMove = await staffA2.client.rpc("crm_bulk_move_deals_stage", {
+      p_deal_ids: [bulkIds[0]], p_stage_id: qualificationStage.id,
+    });
+    assert(inaccessibleStageMove.error, "A coworker bulk-moved another owner's deal.");
+
+    const closedFixture = await insertDeal(staffA, staffA.id, `CRM closed deal cannot batch reopen ${randomUUID()}`);
+    assert(!closedFixture.error && closedFixture.data, "Could not create closed-deal fixture.");
+    const closed = await staffA.client.rpc("crm_move_deal_stage", {
+      p_deal_id: closedFixture.data.id, p_stage_id: wonStage.id, p_change_reason: null,
+    });
+    assert(!closed.error, `Could not prepare the Won deal fixture: ${closed.error?.message ?? "unknown error"}`);
+    const reopenInBulk = await staffA.client.rpc("crm_bulk_move_deals_stage", {
+      p_deal_ids: [closedFixture.data.id], p_stage_id: proposalStage.id,
+    });
+    assert(reopenInBulk.error, "A bulk action reopened a Won deal without an explicit per-record transition.");
+  });
   await test("finance can read company deals but cannot create or edit deals", async () => {
     const companyDeals = await financeA.client.from("crm_deals").select("id").eq("company_id", companyA);
     assert(!companyDeals.error && (companyDeals.data?.length ?? 0) >= 2, "Finance could not read all company deals.");

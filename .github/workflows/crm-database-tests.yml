@@ -67,7 +67,7 @@ jobs:
           npm run test:crm-rls
 
       - name: Run CRM filter and privilege regression tests
-        run: npx vitest run src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts src/test/crmPipelineExperience.test.ts src/test/crmPhase3ASavedViewPreferencesMigration.test.ts
+        run: npx vitest run src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts src/test/crmPipelineExperience.test.ts src/test/crmPhase3ASavedViewPreferencesMigration.test.ts src/test/crmPhase3CompletionMigration.test.ts src/test/crmPhase3FilterRegistry.test.ts
 
       - name: TypeScript typecheck
         run: npm run typecheck

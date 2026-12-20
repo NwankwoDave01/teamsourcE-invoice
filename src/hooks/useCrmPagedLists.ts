@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import type { CrmActivitySearchRow, CrmContactSearchRow, CrmDealSearchRow, CrmLead, CrmLeadStatus } from "@/integrations/supabase/appSchema";
+import type { CrmActivitySearchRow, CrmContactSearchRow, CrmDealSearchRow, CrmLeadSearchRow, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import { applyCrmFilterQuery } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
 import { getCrmPageRange, normalizeCrmPage, normalizeCrmPageSize } from "@/lib/crm/pagination";
@@ -54,14 +54,14 @@ export function useCrmLeadsPage(
   return useQuery({
     queryKey: ["crm-leads", companyId, user?.id, "server-page", page, pageSize, debouncedSearch, options.filters ?? null, options.sort ?? null, options.status ?? "All"],
     enabled: Boolean(companyId && user && options.enabled !== false),
-    queryFn: async (): Promise<CrmPageResult<CrmLead>> => {
+    queryFn: async (): Promise<CrmPageResult<CrmLeadSearchRow>> => {
       if (!companyId) throw new Error("An active company is required.");
-      let query = supabase.from("crm_leads").select("*", { count: "exact" }).eq("company_id", companyId);
+      let query = supabase.from("crm_leads_search").select("*", { count: "exact" }).eq("company_id", companyId);
       if (options.status && options.status !== "All") query = query.eq("status", options.status);
       query = applyCrmFilterQuery(query, CRM_MODULE_REGISTRY.leads, { ...options, search: debouncedSearch });
       const { data, count, error } = await query.range(range.from, range.to);
       if (error) throw error;
-      return toPageResult((data ?? []) as CrmLead[], count, page, pageSize);
+      return toPageResult((data ?? []) as CrmLeadSearchRow[], count, page, pageSize);
     },
   });
 }
