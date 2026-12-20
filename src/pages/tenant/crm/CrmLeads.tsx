@@ -7,6 +7,7 @@ import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
+import { CrmFilterSidebar } from "@/components/crm/CrmFilterSidebar";
 import { LeadConversionDialog } from "@/components/crm/LeadConversionDialog";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +29,6 @@ import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterR
 const emptyLeads: CrmLeadSearchRow[] = [];
 const emptyMembers: TeamMember[] = [];
 // The conversion flow now checks matching customers through a bounded, company-scoped lookup.
-const statuses: Array<CrmLeadStatus | "All"> = ["All", "New", "Contacted", "Qualified", "Unqualified", "Converted"];
 
 function dateLabel(value: string | null) {
   if (!value) return "—";
@@ -43,7 +43,6 @@ function statusVariant(status: CrmLeadStatus) {
 export default function CrmLeads() {
   const { user, roles } = useAuth();
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CrmLeadStatus | "All">("All");
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
   const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.leads.defaultSort);
   const [visibleColumns, setVisibleColumns] = useState<string[]>(() => getDefaultVisibleColumns("leads"));
@@ -56,7 +55,7 @@ export default function CrmLeads() {
   const [bulkLeadStatus, setBulkLeadStatus] = useState<CrmLeadStatus | "__none__">("__none__");
   const [bulkLeadOwner, setBulkLeadOwner] = useState<string>("__unchanged__");
 
-  const leadsQuery = useCrmLeadsPage({ search, filters, sort, page, pageSize, status: statusFilter });
+  const leadsQuery = useCrmLeadsPage({ search, filters, sort, page, pageSize });
   const teamQuery = useTeam();
   const createLead = useCreateCrmLead();
   const updateLead = useUpdateCrmLead();
@@ -87,7 +86,7 @@ export default function CrmLeads() {
   const pageLeads = leads;
   const selectableLeadIds = pageLeads.filter((lead) => lead.status !== "Converted" && canEditLead(lead)).slice(0, 50).map((lead) => lead.id);
   const allSelectableLeadsSelected = selectableLeadIds.length > 0 && selectableLeadIds.every((id) => selectedLeadIds.includes(id));
-  useEffect(() => { setSelectedLeadIds([]); }, [page, pageSize, search, statusFilter, filters, sort]);
+  useEffect(() => { setSelectedLeadIds([]); }, [page, pageSize, search, filters, sort]);
 
   const openCreate = () => { setEditingLead(null); setFormOpen(true); };
   const openEdit = (lead: CrmLead) => { setEditingLead(lead); setFormOpen(true); };
@@ -148,6 +147,7 @@ export default function CrmLeads() {
         <Card className="space-y-3 p-3">
           <CrmSavedViewsToolbar
             moduleKey="leads"
+            showAdvancedFilterButton={false}
             search={search}
             onSearchChange={(v) => { setSearch(v); setPage(1); }}
             searchPlaceholder="Search contact, business, email, phone or TIN"
@@ -159,13 +159,15 @@ export default function CrmLeads() {
             onVisibleColumnsChange={setVisibleColumns}
             dynamicOptions={dynamicOptions}
           />
-          <div className="flex items-center justify-end">
-            <Select value={statusFilter} onValueChange={(value) => { setStatusFilter(value as CrmLeadStatus | "All"); setPage(1); }}>
-              <SelectTrigger aria-label="Filter by lead status" className="w-full sm:w-44"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectGroup>{statuses.map((status) => <SelectItem key={status} value={status}>{status === "All" ? "All statuses" : status}</SelectItem>)}</SelectGroup></SelectContent>
-            </Select>
-          </div>
         </Card>
+        <div className="grid min-w-0 gap-4 xl:grid-cols-[292px_minmax(0,1fr)] xl:items-start">
+          <CrmFilterSidebar
+            moduleKey="leads"
+            value={filters}
+            onApply={(next) => { setFilters(next); setPage(1); }}
+            dynamicOptions={dynamicOptions}
+          />
+          <div className="min-w-0 space-y-4">
         {selectedLeadIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
           <span className="mr-2 text-sm font-medium">{selectedLeadIds.length} selected (maximum 50)</span>
           <Select value={bulkLeadStatus} onValueChange={(value) => setBulkLeadStatus(value as CrmLeadStatus | "__none__")}>
@@ -239,6 +241,8 @@ export default function CrmLeads() {
             </>
           )}
         </Card>
+          </div>
+        </div>
       </main>
       <CrmLeadFormDialog
         open={formOpen}

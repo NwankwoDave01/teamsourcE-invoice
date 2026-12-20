@@ -84,6 +84,7 @@ interface CrmSavedViewsToolbarProps {
   visibleColumns: string[];
   onVisibleColumnsChange: (next: string[]) => void;
   showColumnSelector?: boolean;
+  showAdvancedFilterButton?: boolean;
   dynamicOptions?: Record<string, CrmSelectOption[]>;
 }
 
@@ -99,6 +100,7 @@ export function CrmSavedViewsToolbar({
   visibleColumns,
   onVisibleColumnsChange,
   showColumnSelector = true,
+  showAdvancedFilterButton = true,
   dynamicOptions,
 }: CrmSavedViewsToolbarProps) {
   const { user, roles } = useAuth();
@@ -332,21 +334,23 @@ export function CrmSavedViewsToolbar({
           </SelectContent>
         </Select>
 
-        <Button
-          type="button"
-          variant={builderOpen || activeConditionCount > 0 ? "secondary" : "outline"}
-          size="sm"
-          className="gap-1.5"
-          onClick={() => setBuilderOpen((v) => !v)}
-        >
-          <Filter className="h-4 w-4" />
-          Filters
-          {activeConditionCount > 0 && (
-            <Badge variant="default" className="ml-0.5 h-5 px-1.5 text-[11px]">
-              {activeConditionCount}
-            </Badge>
-          )}
-        </Button>
+        {showAdvancedFilterButton && (
+          <Button
+            type="button"
+            variant={builderOpen || activeConditionCount > 0 ? "secondary" : "outline"}
+            size="sm"
+            className="gap-1.5"
+            onClick={() => setBuilderOpen((v) => !v)}
+          >
+            <Filter className="h-4 w-4" />
+            Filters
+            {activeConditionCount > 0 && (
+              <Badge variant="default" className="ml-0.5 h-5 px-1.5 text-[11px]">
+                {activeConditionCount}
+              </Badge>
+            )}
+          </Button>
+        )}
 
         <div className="flex items-center gap-1">
           <Select
@@ -470,15 +474,17 @@ export function CrmSavedViewsToolbar({
         </div>
       )}
 
-      <CrmAdvancedFilterBuilder
-        open={builderOpen}
-        fields={definition.fields}
-        value={filters}
-        dynamicOptions={dynamicOptions}
-        onApply={onFiltersChange}
-        onClear={() => onFiltersChange(createEmptyFilterConfig())}
-        onClose={() => setBuilderOpen(false)}
-      />
+      {showAdvancedFilterButton && (
+        <CrmAdvancedFilterBuilder
+          open={builderOpen}
+          fields={definition.fields}
+          value={filters}
+          dynamicOptions={dynamicOptions}
+          onApply={onFiltersChange}
+          onClear={() => onFiltersChange(createEmptyFilterConfig())}
+          onClose={() => setBuilderOpen(false)}
+        />
+      )}
 
       <Dialog open={saveDialogMode !== null} onOpenChange={(open) => !open && setSaveDialogMode(null)}>
         <DialogContent>

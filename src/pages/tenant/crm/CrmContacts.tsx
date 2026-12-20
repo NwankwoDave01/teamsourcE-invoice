@@ -7,6 +7,7 @@ import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmContactFormDialog } from "@/components/crm/CrmContactFormDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
+import { CrmFilterSidebar } from "@/components/crm/CrmFilterSidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,11 +17,16 @@ import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "
 import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
 import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
 import type { TeamMember } from "@/lib/tenantAdmin";
-import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { createEmptyFilterConfig, type CrmFilterConfig, type CrmFilterGroup, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 
 const emptyContacts: CrmContactSearchRow[] = [];
 const emptyMembers: TeamMember[] = [];
+
+function containsFilterField(group: CrmFilterGroup, fieldKey: string): boolean {
+  return group.conditions.some((condition) => condition.field === fieldKey)
+    || (group.groups ?? []).some((child) => containsFilterField(child, fieldKey));
+}
 
 export default function CrmContacts() {
   const { user, roles } = useAuth();
@@ -34,7 +40,7 @@ export default function CrmContacts() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<CrmContact | null>(null);
 
-  const contactsQuery = useCrmContactsPage({ search, filters, sort, page, pageSize, activeOnly });
+  const contactsQuery = useCrmContactsPage({ search, filters, sort, page, pageSize, activeOnly: activeOnly && !containsFilterField(filters, "is_active") });
   const teamQuery = useTeam();
   const createContact = useCreateCrmContact();
   const updateContact = useUpdateCrmContact();
@@ -81,6 +87,7 @@ export default function CrmContacts() {
         <Card className="space-y-3 p-3">
           <CrmSavedViewsToolbar
             moduleKey="contacts"
+            showAdvancedFilterButton={false}
             search={search}
             onSearchChange={(value) => { setSearch(value); setPage(1); }}
             searchPlaceholder="Search contact, account, title, department, email or phone"
@@ -98,6 +105,14 @@ export default function CrmContacts() {
             </Button>
           </div>
         </Card>
+        <div className="grid min-w-0 gap-4 xl:grid-cols-[292px_minmax(0,1fr)] xl:items-start">
+          <CrmFilterSidebar
+            moduleKey="contacts"
+            value={filters}
+            onApply={(next) => { setFilters(next); setPage(1); }}
+            dynamicOptions={dynamicOptions}
+          />
+          <div className="min-w-0 space-y-4">
         <Card className="overflow-hidden">
           {contactsQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading contacts</div>
@@ -144,6 +159,8 @@ export default function CrmContacts() {
           )}
           <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
         </Card>
+          </div>
+        </div>
       </main>
       <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={editingContact} members={members} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={createContact.isPending || updateContact.isPending} onSave={saveContact} />
     </div>
