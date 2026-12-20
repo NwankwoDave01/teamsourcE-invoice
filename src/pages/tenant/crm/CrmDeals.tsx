@@ -12,6 +12,7 @@ import { CrmPipelineExperienceControls } from "@/components/crm/CrmPipelineExper
 import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
+import { CrmFilterSidebar } from "@/components/crm/CrmFilterSidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -363,7 +364,7 @@ export default function CrmDeals() {
         <div className="flex items-center gap-2"><GitBranch className="h-4 w-4 text-muted-foreground" /><span className="text-sm font-medium">Pipeline</span><Select value={activePipelineId} onValueChange={setSelectedPipelineId}><SelectTrigger className="w-[220px]"><SelectValue placeholder="Choose pipeline" /></SelectTrigger><SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}{pipeline.is_default ? " · Default" : ""}</SelectItem>)}</SelectContent></Select></div>
         <div className="flex self-start rounded-md border p-1 sm:self-auto"><Button aria-label="Kanban view" variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
       </div>
-      <Card className="p-3"><CrmSavedViewsToolbar moduleKey="deals" search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Search deal, account or contact" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions} /></Card>
+      <Card className="p-3"><CrmSavedViewsToolbar moduleKey="deals" showAdvancedFilterButton={false} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Search deal, account or contact" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions} /></Card>
       {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} pipelineId={activePipelineId} stages={activeStages} canManage={isAdmin} showBoardFields={view === "kanban"} />}
        {view === "list" && selectedDealIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
          <span className="mr-2 text-sm font-medium">{selectedDealIds.length} selected (maximum 50)</span>
@@ -397,6 +398,14 @@ export default function CrmDeals() {
         {activeStages.map((stage) => { const count = stageCounts.get(stage.id) ?? 0; const share = pipelineDealCount ? Math.round(count / pipelineDealCount * 100) : 0; return <div key={stage.id} className="flex flex-col gap-2"><div className="flex items-center justify-between gap-2 text-sm"><span className="font-medium">{stage.name}</span><span className="text-muted-foreground tabular-nums">{count} · {share}%</span></div><div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={`${stage.name} deal distribution`} aria-valuenow={count} aria-valuemin={0} aria-valuemax={Math.max(pipelineDealCount, 1)}><div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} /></div></div>; })}
       </CardContent></Card>
 
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[292px_minmax(0,1fr)] xl:items-start">
+        <CrmFilterSidebar
+          moduleKey="deals"
+          value={filters}
+          onApply={(next) => { setFilters(next); setDealPage(1); }}
+          dynamicOptions={dynamicOptions}
+        />
+        <div className="min-w-0 space-y-4">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-3"><div><CardTitle>{activePipeline?.name ?? "Sales pipeline"}</CardTitle><CardDescription>{view === "kanban" ? "Each stage loads its own cards. Load more in a stage to reveal additional opportunities." : "Search, filter and browse opportunities one page at a time."}</CardDescription></div><Badge variant="outline">{view === "list" ? totalFilteredDeals : pipelineDealCount} deals</Badge></CardHeader>
         <CardContent>
@@ -411,6 +420,8 @@ export default function CrmDeals() {
       <Card><CardHeader><CardTitle>Salesperson performance</CardTitle><CardDescription>RLS-aware totals grouped by deal owner and currency for the selected pipeline.</CardDescription></CardHeader><CardContent>
         {ownerPerformance.length === 0 ? <p className="py-5 text-sm text-muted-foreground">Sales performance will appear when deals are assigned to team members.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Owner</th><th className="px-3 py-3">Deals</th><th className="px-3 py-3">Open value</th><th className="px-3 py-3">Won value</th><th className="px-3 py-3">Lost value</th><th className="px-3 py-3">Win rate</th></tr></thead><tbody>{ownerPerformance.map(([ownerId, stats]) => <tr key={ownerId} className="border-b last:border-0"><td className="px-3 py-3 font-medium">{memberNames.get(ownerId) ?? (ownerId === user?.id ? "Me" : "Team member")}</td><td className="px-3 py-3 tabular-nums">{stats.count}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.open)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.won)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.lost)}</td><td className="px-3 py-3 tabular-nums">{stats.wonCount + stats.lostCount ? `${Math.round(stats.wonCount / (stats.wonCount + stats.lostCount) * 100)}%` : "—"}</td></tr>)}</tbody></table></div>}
       </CardContent></Card>
+        </div>
+      </div>
       <p className="text-xs text-muted-foreground"><Clock3 className="mr-1 inline h-3.5 w-3.5" />Forecast values are grouped by currency; no foreign-exchange conversion is applied. Counts and sums respect the viewer's CRM row-level access.</p>
     </main>
 

@@ -25,6 +25,7 @@ export function CrmFilterGroupEditor({
   groupCount,
   onChange,
   onRemove,
+  compact = false,
 }: {
   group: CrmFilterGroup;
   fields: CrmFieldDefinition[];
@@ -33,6 +34,7 @@ export function CrmFilterGroupEditor({
   groupCount: number;
   onChange: (next: CrmFilterGroup) => void;
   onRemove?: () => void;
+  compact?: boolean;
 }) {
   const conditionCount = countFilterConditions(group);
   const canAddCondition = fields.length > 0 && conditionCount < MAX_FILTER_CONDITIONS;
@@ -83,7 +85,7 @@ export function CrmFilterGroupEditor({
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{depth === 0 ? "Match records using" : "Group logic"}</span>
           <Select value={group.match} onValueChange={(value) => onChange({ ...group, match: value as "all" | "any" })}>
-            <SelectTrigger className="h-8 w-48" aria-label="Filter group logic"><SelectValue /></SelectTrigger>
+            <SelectTrigger className={compact ? "h-8 w-32" : "h-8 w-48"} aria-label="Filter group logic"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">ALL conditions (AND)</SelectItem>
               <SelectItem value="any">ANY conditions (OR)</SelectItem>
@@ -107,6 +109,7 @@ export function CrmFilterGroupEditor({
           condition={condition}
           fields={fields}
           dynamicOptions={dynamicOptions}
+          compact={compact}
           onChange={(next) => updateCondition(index, next)}
           onRemove={() => removeCondition(index)}
         />
@@ -120,6 +123,7 @@ export function CrmFilterGroupEditor({
           dynamicOptions={dynamicOptions}
           depth={depth + 1}
           groupCount={groupCount}
+          compact={compact}
           onChange={(next) => updateChildGroup(index, next)}
           onRemove={() => removeChildGroup(index)}
         />
