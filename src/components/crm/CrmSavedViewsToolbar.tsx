@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Star,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -29,6 +30,7 @@ import {
   useUpdateCrmSavedView,
   type ParsedCrmSavedView,
 } from "@/hooks/useCrmSavedViews";
+import { useCrmSavedViewFavorites, useSetCrmSavedViewFavorite } from "@/hooks/useCrmSavedViewPreferences";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -107,6 +109,8 @@ export function CrmSavedViewsToolbar({
   const createView = useCreateCrmSavedView();
   const updateView = useUpdateCrmSavedView();
   const deleteView = useDeleteCrmSavedView();
+  const favoritesQuery = useCrmSavedViewFavorites();
+  const setFavorite = useSetCrmSavedViewFavorite();
 
   const [builderOpen, setBuilderOpen] = useState(false);
   const [selectedViewId, setSelectedViewId] = useState<string>(definition.standardViews[0]?.id ?? "default");
@@ -119,8 +123,11 @@ export function CrmSavedViewsToolbar({
   const savedViews = viewsQuery.data ?? [];
   const personalViews = savedViews.filter((v) => v.visibility === "personal");
   const sharedViews = savedViews.filter((v) => v.visibility === "shared");
+  const favoriteIds = new Set(favoritesQuery.data ?? []);
+  const favoriteViews = savedViews.filter((view) => favoriteIds.has(view.id));
 
   const activeSavedView: ParsedCrmSavedView | undefined = savedViews.find((v) => v.id === selectedViewId);
+  const isActiveFavorite = Boolean(activeSavedView && favoriteIds.has(activeSavedView.id));
   const canManageActiveView = Boolean(
     activeSavedView &&
       (activeSavedView.visibility === "personal"
@@ -130,6 +137,19 @@ export function CrmSavedViewsToolbar({
 
   const activeConditionCount = countFilterConditions(filters);
   const sortableFields = definition.fields.filter((f) => f.sortable !== false);
+
+  const handleToggleFavorite = async () => {
+    if (!activeSavedView) return;
+    const favorite = !isActiveFavorite;
+    try {
+      await setFavorite.mutateAsync({ savedViewId: activeSavedView.id, favorite });
+      toast.success(favorite ? "Added view to favourites." : "Removed view from favourites.");
+    } catch (error) {
+      toast.error("Could not update favourite", {
+        description: error instanceof Error ? error.message : "Check your access and try again.",
+      });
+    }
+  };
 
   const handleSelectView = (viewId: string) => {
     const std = definition.standardViews.find((v) => v.id === viewId);
@@ -279,20 +299,30 @@ export function CrmSavedViewsToolbar({
                 </SelectItem>
               ))}
             </SelectGroup>
-            {personalViews.length > 0 && (
+            {favoriteViews.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>Favourites</SelectLabel>
+                {favoriteViews.map((favoriteView) => (
+                  <SelectItem key={`favorite-${favoriteView.id}`} value={favoriteView.id}>
+                    {favoriteView.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+            {personalViews.filter((view) => !favoriteIds.has(view.id)).length > 0 && (
               <SelectGroup>
                 <SelectLabel>Personal Views</SelectLabel>
-                {personalViews.map((pv) => (
+                {personalViews.filter((view) => !favoriteIds.has(view.id)).map((pv) => (
                   <SelectItem key={pv.id} value={pv.id}>
                     {pv.name}
                   </SelectItem>
                 ))}
               </SelectGroup>
             )}
-            {sharedViews.length > 0 && (
+            {sharedViews.filter((view) => !favoriteIds.has(view.id)).length > 0 && (
               <SelectGroup>
                 <SelectLabel>Shared Company Views</SelectLabel>
-                {sharedViews.map((sh) => (
+                {sharedViews.filter((view) => !favoriteIds.has(view.id)).map((sh) => (
                   <SelectItem key={sh.id} value={sh.id}>
                     {sh.name}
                   </SelectItem>
@@ -371,6 +401,12 @@ export function CrmSavedViewsToolbar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {activeSavedView && (
+              <DropdownMenuItem disabled={favoritesQuery.isLoading || favoritesQuery.isError || setFavorite.isPending} onClick={() => void handleToggleFavorite()}>
+                <Star className={`mr-2 h-4 w-4 ${isActiveFavorite ? "fill-current text-amber-500" : ""}`} />
+                {isActiveFavorite ? "Remove from favourites" : "Add to favourites"}
+              </DropdownMenuItem>
+            )}
             {activeSavedView && canManageActiveView && (
               <DropdownMenuItem onClick={() => void handleSaveCurrent()}>
                 <Save className="mr-2 h-4 w-4" /> Save changes to view
@@ -405,8 +441,11 @@ export function CrmSavedViewsToolbar({
         </DropdownMenu>
       </div>
 
-      {(activeConditionCount > 0 || activeSavedView) && (
+      {(activeConditionCount > 0 || activeSavedView || favoritesQuery.isError) && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {favoritesQuery.isError && (
+            <Badge variant="outline">Favourites are unavailable until the saved-view preferences migration is installed.</Badge>
+          )}
           {activeSavedView && (
             <Badge variant="outline" className="gap-1">
               {activeSavedView.visibility === "shared" ? "Shared view:" : "Personal view:"}{" "}
