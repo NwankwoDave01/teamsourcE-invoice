@@ -232,7 +232,7 @@ BEGIN
      WHEN 'select' THEN jsonb_typeof(v)='string' AND f.options ? (v#>>'{}') ELSE false END)
    THEN RAISE EXCEPTION 'Invalid value for custom field %',f.field_key; END IF;
  END LOOP;
- IF EXISTS(SELECT 1 FROM jsonb_object_keys(NEW."values") AS keys(field_key) WHERE keys.field_key <> 'title' AND NOT EXISTS(SELECT 1 FROM public.crm_custom_fields f WHERE f.company_id=NEW.company_id AND f.module_key=NEW.module_key AND f.field_key=keys.field_key))
+ IF EXISTS(SELECT 1 FROM jsonb_object_keys(NEW."values") AS keys(field_key) WHERE keys.field_key <> 'title' AND NOT EXISTS(SELECT 1 FROM public.crm_custom_fields field_def WHERE field_def.company_id=NEW.company_id AND field_def.module_key=NEW.module_key AND field_def.field_key=keys.field_key))
  THEN RAISE EXCEPTION 'Record contains unknown custom fields'; END IF;
  NEW.updated_at:=now(); RETURN NEW;
 END $$;

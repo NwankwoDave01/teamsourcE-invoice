@@ -46,6 +46,9 @@ describe("CRM Phase 4 access control", () => {
     expect(migration).toContain("USING (public.crm_has_permission(company_id,'crm.custom_records.write',owner_id))");
     expect(migration).toMatch(/AND NOT \(CASE f\.field_type[\s\S]*?WHEN 'date' THEN[\s\S]*?pg_input_is_valid\(v#>>'\{\}','date'\)[\s\S]*?END\)/i);
     expect(migration).not.toContain("(v#>>'{}')::date");
+    const recordValidator = migration.slice(migration.indexOf("CREATE OR REPLACE FUNCTION public.crm_validate_custom_record()"), migration.indexOf("CREATE TRIGGER crm_custom_record_validate"));
+    expect(recordValidator).toContain("crm_custom_fields field_def WHERE field_def.company_id=NEW.company_id");
+    expect(recordValidator).not.toContain("crm_custom_fields f WHERE f.company_id=NEW.company_id");
     expect(migration).toContain("The title key is reserved for the record title");
     expect(migration).toContain("Record title is required and must be at most 160 characters");
     expect(migration).toContain("Existing records do not satisfy this required field");
