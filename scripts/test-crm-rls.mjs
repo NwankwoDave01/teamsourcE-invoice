@@ -198,20 +198,68 @@ try {
   const financeA = await createUser("finance-a");
   const staffA = await createUser("staff-a");
   const staffA2 = await createUser("staff-a2");
+  const crmAdminA = await createUser("crm-admin-a");
   const staffB = await createUser("staff-b");
   const superA = await createUser("super-a");
   const inactiveA = await createUser("inactive-a");
 
-  await addMembership(companyA, [adminA, financeA, staffA, staffA2], {
+  await addMembership(companyA, [adminA, financeA, staffA, staffA2, crmAdminA], {
     [adminA.id]: ["company_admin"],
     [financeA.id]: ["finance_officer"],
     [staffA.id]: ["staff_user"],
     [staffA2.id]: ["staff_user"],
+    [crmAdminA.id]: ["staff_user"],
   });
   await addMembership(companyB, [staffB], { [staffB.id]: ["staff_user"] });
   await addMembership(companyA, [inactiveA], { [inactiveA.id]: ["staff_user"] });
   await admin.from("company_members").update({ status: "Disabled" })
     .eq("company_id", companyA).eq("user_id", inactiveA.id);
+  const crmAdminAssignment = await adminA.client.rpc("crm_assign_profile", {
+    _company_id: companyA,
+    _user_id: crmAdminA.id,
+    _profile: "crm_admin",
+    _scope: "company",
+    _module_key: "crm",
+  });
+  assert(!crmAdminAssignment.error, `Could not create isolated CRM administrator fixture: ${crmAdminAssignment.error?.message ?? "unknown error"}`);
+
+  await test("custom date fields reject impossible dates without raising cast errors", async () => {
+    const moduleKey = `date_test_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    const module = await crmAdminA.client.from("crm_custom_modules").insert({
+      company_id: companyA,
+      module_key: moduleKey,
+      label: "Date validation test",
+    }).select("id").single();
+    assert(!module.error && module.data, `Could not create custom module fixture: ${module.error?.message ?? "no row returned"}`);
+    const field = await crmAdminA.client.from("crm_custom_fields").insert({
+      company_id: companyA,
+      module_key: moduleKey,
+      field_key: "event_date",
+      label: "Event date",
+      field_type: "date",
+      is_required: true,
+      options: [],
+      position: 0,
+    });
+    assert(!field.error, `Could not create date field fixture: ${field.error?.message ?? "unknown error"}`);
+
+    const validDate = await crmAdminA.client.from("crm_custom_records").insert({
+      company_id: companyA,
+      module_key: moduleKey,
+      values: { title: "Valid date fixture", event_date: "2026-12-21" },
+      owner_id: crmAdminA.id,
+    }).select("id").single();
+    assert(!validDate.error && validDate.data, `A valid ISO date was rejected: ${validDate.error?.message ?? "no row returned"}`);
+
+    const invalidDate = await crmAdminA.client.from("crm_custom_records").insert({
+      company_id: companyA,
+      module_key: moduleKey,
+      values: { title: "Invalid date fixture", event_date: "2026-02-30" },
+      owner_id: crmAdminA.id,
+    });
+    assert(invalidDate.error?.message.includes("Invalid value for custom field event_date"),
+      `An impossible date did not fail through custom-field validation: ${invalidDate.error?.message ?? "insert succeeded"}`);
+  });
   const superRole = await admin.from("user_roles").insert({
     company_id: null,
     user_id: superA.id,

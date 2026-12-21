@@ -226,10 +226,10 @@ BEGIN
  FOR f IN SELECT field_key,field_type,is_required,options FROM public.crm_custom_fields WHERE company_id=NEW.company_id AND module_key=NEW.module_key LOOP
    v:=NEW."values"->f.field_key;
    IF f.is_required AND (v IS NULL OR v='null'::jsonb OR (jsonb_typeof(v)='string' AND btrim(v#>>'{}')='')) THEN RAISE EXCEPTION 'Required custom field % is missing',f.field_key; END IF;
-   IF v IS NOT NULL AND v<>'null'::jsonb AND NOT CASE f.field_type
+   IF v IS NOT NULL AND v<>'null'::jsonb AND NOT (CASE f.field_type
      WHEN 'text' THEN jsonb_typeof(v)='string' WHEN 'number' THEN jsonb_typeof(v)='number' WHEN 'boolean' THEN jsonb_typeof(v)='boolean'
-     WHEN 'date' THEN jsonb_typeof(v)='string' AND (v#>>'{}')::text ~ '^\d{4}-\d{2}-\d{2}$' AND (v#>>'{}')::date IS NOT NULL
-     WHEN 'select' THEN jsonb_typeof(v)='string' AND f.options ? (v#>>'{}') ELSE false END
+     WHEN 'date' THEN jsonb_typeof(v)='string' AND (v#>>'{}')::text ~ '^\d{4}-\d{2}-\d{2}$' AND pg_input_is_valid(v#>>'{}','date')
+     WHEN 'select' THEN jsonb_typeof(v)='string' AND f.options ? (v#>>'{}') ELSE false END)
    THEN RAISE EXCEPTION 'Invalid value for custom field %',f.field_key; END IF;
  END LOOP;
  IF EXISTS(SELECT 1 FROM jsonb_object_keys(NEW."values") AS keys(field_key) WHERE keys.field_key <> 'title' AND NOT EXISTS(SELECT 1 FROM public.crm_custom_fields f WHERE f.company_id=NEW.company_id AND f.module_key=NEW.module_key AND f.field_key=keys.field_key))
