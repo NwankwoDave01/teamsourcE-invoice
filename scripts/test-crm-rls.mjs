@@ -214,16 +214,24 @@ try {
   await addMembership(companyA, [inactiveA], { [inactiveA.id]: ["staff_user"] });
   await admin.from("company_members").update({ status: "Disabled" })
     .eq("company_id", companyA).eq("user_id", inactiveA.id);
-  const crmAdminAssignment = await adminA.client.rpc("crm_assign_profile", {
+  const crmAdminAssignment = await adminA.client.rpc("crm_assign_profile_bundle", {
     _company_id: companyA,
     _user_id: crmAdminA.id,
     _profile: "crm_admin",
-    _scope: "company",
-    _module_key: "crm",
   });
-  assert(!crmAdminAssignment.error, `Could not create isolated CRM administrator fixture: ${crmAdminAssignment.error?.message ?? "unknown error"}`);
+  assert(!crmAdminAssignment.error && Number(crmAdminAssignment.data) > 0,
+    `Could not create isolated CRM administrator fixture: ${crmAdminAssignment.error?.message ?? `bundle assignment count was ${crmAdminAssignment.data ?? "null"}`}`);
 
   await test("custom date fields reject impossible dates without raising cast errors", async () => {
+    const [customizePermission, customRecordsReadPermission] = await Promise.all([
+      crmAdminA.client.rpc("crm_has_permission", { _company_id: companyA, _permission: "crm.customize" }),
+      crmAdminA.client.rpc("crm_has_permission", { _company_id: companyA, _permission: "crm.custom_records.read" }),
+    ]);
+    assert(!customizePermission.error && customizePermission.data === true,
+      `CRM administrator fixture lacks crm.customize: ${customizePermission.error?.message ?? "permission was false"}`);
+    assert(!customRecordsReadPermission.error && customRecordsReadPermission.data === true,
+      `CRM administrator fixture lacks crm.custom_records.read: ${customRecordsReadPermission.error?.message ?? "permission was false"}`);
+
     const moduleKey = `date_test_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
     const module = await crmAdminA.client.from("crm_custom_modules").insert({
       company_id: companyA,
