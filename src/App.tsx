@@ -52,6 +52,8 @@ import CrmActivities from "./pages/tenant/crm/CrmActivities";
 import CrmDeals from "./pages/tenant/crm/CrmDeals";
 import CrmDealDetails from "./pages/tenant/crm/CrmDealDetails";
 import CrmPipelines from "./pages/tenant/crm/CrmPipelines";
+import CrmSetup from "./pages/tenant/crm/CrmSetup";
+import CrmCustomRecords from "./pages/tenant/crm/CrmCustomRecords";
 
 import AdminOverview from "./pages/admin/Overview";
 import AdminCompanies from "./pages/admin/Companies";
@@ -107,6 +109,10 @@ const App = () => (
               <Route path="crm/deals" element={<CrmDeals />} />
               <Route path="crm/deals/:id" element={<CrmDealDetails />} />
               <Route path="crm/pipelines" element={<CrmPipelines />} />
+              <Route path="crm/custom-modules" element={<CrmCustomRecords />} />
+              <Route element={<ProtectedRoute requireCrmSettings />}>
+                <Route path="crm/setup" element={<CrmSetup />} />
+              </Route>
             </Route>
             <Route path="customers" element={<Customers />} />
             <Route path="customers/new" element={<CreateCustomer />} />

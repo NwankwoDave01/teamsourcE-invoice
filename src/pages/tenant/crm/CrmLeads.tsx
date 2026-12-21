@@ -20,6 +20,7 @@ import { useConvertCrmLead, useCreateCrmLead, useUpdateCrmLead } from "@/hooks/u
 import { useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
 import { useBulkUpdateCrmLeads } from "@/hooks/useCrmBulkActions";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import type { CrmLead, CrmLeadSearchRow, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import type { CrmLeadInput } from "@/hooks/useCrm";
 import type { TeamMember } from "@/lib/tenantAdmin";
@@ -42,6 +43,7 @@ function statusVariant(status: CrmLeadStatus) {
 
 export default function CrmLeads() {
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
   const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.leads.defaultSort);
@@ -70,9 +72,12 @@ export default function CrmLeads() {
   }, [leadsQuery.isLoading, page, pageCount]);
   const members = teamQuery.data?.members ?? emptyMembers;
   const canAssign = roles.includes("company_admin");
+  const crmAdmin = crmAccess.data?.profiles.includes("crm_admin") ?? false;
+  const salesManager = crmAccess.data?.profiles.includes("sales_manager") ?? false;
+  const salesRep = crmAccess.data?.profiles.includes("sales_rep") ?? false;
   const isFinanceOfficer = roles.includes("finance_officer");
-  const canCreateLead = canAssign || roles.includes("staff_user");
-  const canEditLead = (lead: CrmLead) => canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id);
+  const canCreateLead = canAssign || roles.includes("staff_user") || crmAdmin || salesManager || salesRep;
+  const canEditLead = (lead: CrmLead) => canAssign || crmAdmin || salesManager || ((roles.includes("staff_user") || salesRep) && lead.assigned_user_id === user?.id);
   const canConvertLead = (lead: CrmLead) => !isFinanceOfficer && (canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const dynamicOptions = useMemo(() => ({

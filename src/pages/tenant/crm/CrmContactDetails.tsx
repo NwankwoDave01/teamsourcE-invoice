@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmActivity, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactActivitiesPage, useCrmContactDetail } from "@/hooks/useCrmContactDetails";
@@ -26,6 +27,7 @@ function dateLabel(value: string | null) {
 export default function CrmContactDetails() {
   const { id } = useParams<{ id: string }>();
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const contactQuery = useCrmContactDetail(id);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -40,8 +42,10 @@ export default function CrmContactDetails() {
   const account = contactQuery.data?.account ?? null;
   const activities = activitiesQuery.data?.rows ?? [];
   const activityCount = activitiesQuery.data?.totalCount ?? 0;
-  const canAssign = roles.includes("company_admin");
-  const canEdit = canAssign || (roles.includes("staff_user") && contact?.assigned_user_id === user?.id);
+  const canAssign = roles.includes("company_admin") || crmAccess.data?.profiles.includes("crm_admin") === true;
+  const teamManager = crmAccess.data?.profiles.includes("sales_manager") === true;
+  const ownProfile = crmAccess.data?.profiles.some((profile) => ["sales_rep", "sales_support"].includes(profile)) === true;
+  const canEdit = canAssign || teamManager || (contact?.assigned_user_id === user?.id && (roles.includes("staff_user") || ownProfile));
   const members = teamQuery.data?.members ?? emptyMembers;
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
 

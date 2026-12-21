@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCreateCrmPipeline, useCreateCrmPipelineStage, useCrmPipelines, useCrmPipelineStages, useReorderCrmPipelineStages, useSetDefaultCrmPipeline, useUpdateCrmPipelineStage } from "@/hooks/useCrmDeals";
 import { useCrmDealPipelineMetrics } from "@/hooks/useCrmMetrics";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import type { CrmPipeline, CrmPipelineStage } from "@/integrations/supabase/appSchema";
 
 const emptyPipelines: CrmPipeline[] = [];
@@ -20,7 +21,8 @@ type StageDraft = { name: string; probability: string };
 
 export default function CrmPipelines() {
   const { companyId, roles } = useAuth();
-  const canManage = roles.includes("company_admin");
+  const crmAccess = useCrmAccess();
+  const canManage = roles.includes("company_admin") || Boolean(crmAccess.data?.canManagePipelines);
   const pipelinesQuery = useCrmPipelines();
   const stagesQuery = useCrmPipelineStages();
   const metricsQuery = useCrmDealPipelineMetrics();

@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
@@ -30,6 +31,7 @@ function containsFilterField(group: CrmFilterGroup, fieldKey: string): boolean {
 
 export default function CrmContacts() {
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const [search, setSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
@@ -49,7 +51,8 @@ export default function CrmContacts() {
   const totalCount = contactsQuery.data?.totalCount ?? 0;
   const pageCount = contactsQuery.data?.pageCount ?? 1;
   const members = teamQuery.data?.members ?? emptyMembers;
-  const canManage = roles.includes("company_admin") || roles.includes("staff_user");
+  const crmProfiles = crmAccess.data?.profiles ?? [];
+  const canManage = roles.includes("company_admin") || roles.includes("staff_user") || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
   const canAssign = roles.includes("company_admin");
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const dynamicOptions = useMemo(() => ({

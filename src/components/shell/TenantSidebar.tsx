@@ -77,10 +77,10 @@ const accounting = [
 
 export function TenantSidebar() {
   const { state, toggleSidebar } = useSidebar();
-  const { roles } = useAuth();
+  const { roles, crmProfiles = [] } = useAuth();
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
-  const canAccessCrm = roles.includes("company_admin")
+  const canAccessCrm = crmProfiles.length > 0 || roles.includes("company_admin")
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
   const canManagePipelines = roles.includes('company_admin');
@@ -177,9 +177,7 @@ export function TenantSidebar() {
               ? groupedMain.map((item) => item.url === "/app/crm"
                 ? {
                     ...item,
-                    children: item.children.filter(
-                      (child) => child.url !== "/app/crm/pipelines" || canManagePipelines,
-                    ),
+                    children: [...item.children.filter((child) => child.url !== "/app/crm/pipelines" || canManagePipelines), { title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, end: true }, ...(crmProfiles.includes("crm_admin") || roles.includes("company_admin") ? [{ title: "CRM Setup", url: "/app/crm/setup", icon: Settings, end: true }] : [])],
                   }
                 : item)
               : groupedMain.filter((item) => item.url !== "/app/crm"))}

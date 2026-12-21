@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
@@ -28,6 +29,7 @@ function activityDate(value: string | null) {
 
 export default function CrmActivities() {
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const [searchParams] = useSearchParams();
   const initialLeadId = searchParams.get("lead") ?? undefined;
   const initialContactId = searchParams.get("contact") ?? undefined;
@@ -48,8 +50,9 @@ export default function CrmActivities() {
   const isCompanyAdmin = roles.includes("company_admin");
   const isStaffUser = roles.includes("staff_user");
   const isFinanceOfficer = roles.includes("finance_officer");
-  const canCreateCustomerActivity = isCompanyAdmin || isFinanceOfficer;
-  const canCreateContactActivity = isCompanyAdmin || isFinanceOfficer || isStaffUser;
+  const crmProfiles = crmAccess.data?.profiles ?? [];
+  const canCreateCustomerActivity = isCompanyAdmin || isFinanceOfficer || crmProfiles.includes("crm_admin");
+  const canCreateContactActivity = isCompanyAdmin || isFinanceOfficer || isStaffUser || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
   const dynamicOptions = useMemo(() => ({
     users: [
       ...(teamQuery.data?.members ?? []).map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),

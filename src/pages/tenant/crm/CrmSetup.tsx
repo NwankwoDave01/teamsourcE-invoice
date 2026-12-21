@@ -1,0 +1,183 @@
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PageHeader } from "@/components/shared/PageHeader";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
+
+const profiles = ["crm_admin", "sales_manager", "sales_rep", "sales_support", "crm_viewer"] as const;
+type Profile = typeof profiles[number];
+type SetupTab = "users" | "profiles" | "modules";
+type Member = { user_id: string; display_name: string | null; company_role: string | null; crm_profiles: string[] };
+type Module = { id: string; module_key: string; label: string; description: string | null };
+type Field = { id: string; module_key: string; field_key: string; label: string; field_type: string; is_required: boolean; options: unknown; position: number };
+
+export default function CrmSetup() {
+  const { companyId, user } = useAuth();
+  return <CrmSetupContent key={`${user?.id}:${companyId}`} />;
+}
+
+function CrmSetupContent() {
+  const { companyId, user } = useAuth();
+  const qc = useQueryClient();
+  const [tab, setTab] = useState<SetupTab>("users");
+  const [selectedMember, setSelectedMember] = useState("");
+  const [selectedProfile, setSelectedProfile] = useState<Profile>("sales_rep");
+  const [moduleLabel, setModuleLabel] = useState("");
+  const [fieldModule, setFieldModule] = useState("");
+  const [fieldLabel, setFieldLabel] = useState("");
+  const [fieldKey, setFieldKey] = useState("");
+  const [fieldType, setFieldType] = useState("text");
+  const [fieldRequired, setFieldRequired] = useState(false);
+  const [fieldOptions, setFieldOptions] = useState("");
+  const [layoutName, setLayoutName] = useState("Default");
+  const [recordModule, setRecordModule] = useState("");
+  const [recordValues, setRecordValues] = useState<Record<string, string>>({});
+  const [recordTitle, setRecordTitle] = useState("");
+  const [fieldOrder, setFieldOrder] = useState<string[]>([]);
+  const [teamName, setTeamName] = useState("");
+  const [teamId, setTeamId] = useState("");
+  const [teamMemberId, setTeamMemberId] = useState("");
+
+  const members = useQuery({
+    queryKey: ["crm-setup-members", companyId], enabled: !!companyId,
+    queryFn: async () => { const { data, error } = await supabase.rpc("crm_list_members", { _company_id: companyId! }); if (error) throw error; return data as Member[]; },
+  });
+  const assignments = useQuery({
+    queryKey: ["crm-profile-assignments", companyId], enabled: !!companyId,
+    queryFn: async () => { const { data, error } = await supabase.from("crm_profile_assignments").select("id,user_id,profile,module_key,scope").eq("company_id", companyId!); if (error) throw error; return data; },
+  });
+  const teams = useQuery({
+    queryKey: ["crm-teams", companyId], enabled: !!companyId,
+    queryFn: async () => { const { data, error } = await supabase.from("crm_teams").select("id,name").eq("company_id", companyId!); if (error) throw error; return data; },
+  });
+  const teamMemberships = useQuery({
+    queryKey: ["crm-team-members", companyId, teamId], enabled: !!companyId && !!teamId,
+    queryFn: async () => { const { data, error } = await supabase.from("crm_team_members").select("user_id").eq("company_id", companyId!).eq("team_id", teamId); if (error) throw error; return data; },
+  });
+  const catalogue = useQuery({
+    queryKey: ["crm-profile-catalogue"],
+    queryFn: async () => { const { data, error } = await supabase.from("crm_profile_permissions").select("profile,module_key,permission_key,scope"); if (error) throw error; return data; },
+  });
+  const modules = useQuery({
+    queryKey: ["crm-custom-modules", companyId], enabled: !!companyId,
+    queryFn: async () => { const { data, error } = await supabase.from("crm_custom_modules").select("id,module_key,label,description").eq("company_id", companyId!); if (error) throw error; return data as Module[]; },
+  });
+  const fields = useQuery({
+    queryKey: ["crm-custom-fields", companyId], enabled: !!companyId,
+    queryFn: async () => { const { data, error } = await supabase.from("crm_custom_fields").select("id,module_key,field_key,label,field_type,is_required,options").eq("company_id", companyId!).order("position"); if (error) throw error; return data as Field[]; },
+  });
+  const customRecords = useQuery({
+    queryKey: ["crm-custom-records", companyId, recordModule], enabled: !!companyId && !!recordModule,
+    queryFn: async () => { const { data, error } = await supabase.from("crm_custom_records").select("id,values,created_at").eq("company_id", companyId!).eq("module_key", recordModule).order("created_at", { ascending: false }).limit(50); if (error) throw error; return data; },
+  });
+  const profileRows = useMemo(() => catalogue.data ?? [], [catalogue.data]);
+  const orderedModuleFields = useMemo(() => {
+    const rows = (fields.data ?? []).filter((field) => field.module_key === fieldModule);
+    return [...rows].sort((a, b) => fieldOrder.indexOf(a.field_key) - fieldOrder.indexOf(b.field_key));
+  }, [fields.data, fieldModule, fieldOrder]);
+  const selectedFields = useMemo(() => {
+    const rows = (fields.data ?? []).filter((field) => field.module_key === recordModule);
+    const savedOrder = recordModule === fieldModule ? fieldOrder : [];
+    return [...rows].sort((a, b) => (savedOrder.length ? savedOrder.indexOf(a.field_key) - savedOrder.indexOf(b.field_key) : a.position - b.position));
+  }, [fields.data, recordModule, fieldModule, fieldOrder]);
+  useEffect(() => {
+    setFieldOrder((fields.data ?? []).filter((field) => field.module_key === fieldModule).sort((a, b) => a.position - b.position).map((field) => field.field_key));
+  }, [fields.data, fieldModule]);
+  const refresh = async () => { await Promise.all([qc.invalidateQueries({ queryKey: ["crm-profile-assignments", companyId] }), qc.invalidateQueries({ queryKey: ["crm-setup-members", companyId] }), qc.invalidateQueries({ queryKey: ["crm-teams", companyId] }), qc.invalidateQueries({ queryKey: ["crm-team-members", companyId] }), qc.invalidateQueries({ queryKey: ["crm-custom-modules", companyId] }), qc.invalidateQueries({ queryKey: ["crm-custom-fields", companyId] }), qc.invalidateQueries({ queryKey: ["crm-custom-records", companyId] })]); };
+
+  const assign = useMutation({
+    mutationFn: async () => {
+      if (!companyId || !selectedMember || selectedMember === user?.id) throw new Error("Choose another active company member.");
+      const { error } = await supabase.rpc("crm_assign_profile_bundle", { _company_id: companyId, _user_id: selectedMember, _profile: selectedProfile });
+      if (error) throw error;
+    }, onSuccess: async () => { toast.success("CRM profile assigned."); await refresh(); }, onError: (error) => toast.error(error.message),
+  });
+  const revoke = useMutation({
+    mutationFn: async ({ userId, profile }: { userId: string; profile: string }) => {
+      if (!companyId) throw new Error("No active company.");
+      const { error } = await supabase.rpc("crm_revoke_profile_bundle", { _company_id: companyId, _user_id: userId, _profile: profile });
+      if (error) throw error;
+    }, onSuccess: async () => { toast.success("CRM profile revoked."); await refresh(); }, onError: (error) => toast.error(error.message),
+  });
+  const createTeam = useMutation({
+    mutationFn: async () => { if (!companyId || !teamName.trim()) throw new Error("Enter a team name."); const { error } = await supabase.from("crm_teams").insert({ company_id: companyId, name: teamName.trim() }); if (error) throw error; },
+    onSuccess: async () => { setTeamName(""); await refresh(); toast.success("CRM team created."); }, onError: (error) => toast.error(error.message),
+  });
+  const addTeamMember = useMutation({
+    mutationFn: async () => { if (!companyId || !teamId || !teamMemberId) throw new Error("Choose a team and active member."); const { error } = await supabase.from("crm_team_members").insert({ company_id: companyId, team_id: teamId, user_id: teamMemberId }); if (error) throw error; },
+    onSuccess: async () => { setTeamMemberId(""); await refresh(); toast.success("Member added to CRM team."); }, onError: (error) => toast.error(error.message),
+  });
+  const createModule = useMutation({
+    mutationFn: async () => {
+      if (!companyId) throw new Error("No active company.");
+      const label = moduleLabel.trim(); const key = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      if (key.length < 2 || key.length > 40) throw new Error("Use a module name that produces a 2 to 40 character key.");
+      const { error } = await supabase.from("crm_custom_modules").insert({ company_id: companyId, module_key: key, label }); if (error) throw error;
+    }, onSuccess: async () => { setModuleLabel(""); await refresh(); toast.success("Custom module created."); }, onError: (error) => toast.error(error.message),
+  });
+  const updateModule = useMutation({
+    mutationFn: async ({ id, label }: { id: string; label: string }) => { const { error } = await supabase.from("crm_custom_modules").update({ label }).eq("id", id); if (error) throw error; },
+    onSuccess: async () => { await refresh(); toast.success("Module updated."); }, onError: (error) => toast.error(error.message),
+  });
+  const createField = useMutation({
+    mutationFn: async () => {
+      if (!companyId || !fieldModule) throw new Error("Choose a custom module.");
+      const options = fieldType === "select" ? fieldOptions.split(",").map((option) => option.trim()).filter(Boolean) : [];
+      if (fieldType === "select" && (!options.length || options.length > 100)) throw new Error("Select fields need between 1 and 100 comma-separated options.");
+      const { error } = await supabase.from("crm_custom_fields").insert({ company_id: companyId, module_key: fieldModule, field_key: fieldKey.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"), label: fieldLabel.trim(), field_type: fieldType, is_required: fieldRequired, options, position: (fields.data ?? []).filter((f) => f.module_key === fieldModule).length }); if (error) throw error;
+    }, onSuccess: async () => { setFieldLabel(""); setFieldKey(""); setFieldOptions(""); setFieldRequired(false); await refresh(); toast.success("Custom field created."); }, onError: (error) => toast.error(error.message),
+  });
+  const saveLayout = useMutation({
+    mutationFn: async () => {
+      if (!companyId || !fieldModule) throw new Error("Choose a custom module.");
+      const { error } = await supabase.from("crm_layouts").upsert({ company_id: companyId, module_key: fieldModule, name: layoutName.trim() || "Default", field_order: fieldOrder }, { onConflict: "company_id,module_key,name" }); if (error) throw error;
+      for (const [position, fieldKey] of fieldOrder.entries()) { const { error: positionError } = await supabase.from("crm_custom_fields").update({ position }).eq("company_id", companyId).eq("module_key", fieldModule).eq("field_key", fieldKey); if (positionError) throw positionError; }
+    }, onSuccess: async () => { await refresh(); toast.success("Layout saved."); }, onError: (error) => toast.error(error.message),
+  });
+  const updateField = useMutation({
+    mutationFn: async ({ id, patch }: { id: string; patch: { label?: string; is_required?: boolean } }) => { const { error } = await supabase.from("crm_custom_fields").update(patch).eq("id", id); if (error) throw error; },
+    onSuccess: async () => { await refresh(); toast.success("Field updated."); }, onError: (error) => toast.error(error.message),
+  });
+  const deleteField = useMutation({
+    mutationFn: async (field: Field) => { if (!companyId) throw new Error("No active company."); const { error } = await supabase.rpc("crm_delete_custom_field", { _company_id: companyId, _module_key: field.module_key, _field_key: field.field_key }); if (error) throw error; },
+    onSuccess: async () => { await refresh(); toast.success("Field deleted."); }, onError: (error) => toast.error(error.message),
+  });
+  const saveRecord = useMutation({
+    mutationFn: async () => {
+      if (!companyId || !recordModule) throw new Error("Choose a custom module.");
+      const values = { title: recordTitle.trim(), ...Object.fromEntries(selectedFields.map((field) => {
+        const raw = recordValues[field.field_key] ?? "";
+        if (raw === "") return [field.field_key, null];
+        if (field.field_type === "number") return [field.field_key, Number(raw)];
+        if (field.field_type === "boolean") return [field.field_key, raw === "true"];
+        return [field.field_key, raw];
+      })) };
+      if (!values.title) throw new Error("Enter a record title.");
+      const { error } = await supabase.from("crm_custom_records").insert({ company_id: companyId, module_key: recordModule, values, owner_id: user?.id }); if (error) throw error;
+    }, onSuccess: async () => { setRecordTitle(""); setRecordValues({}); await refresh(); toast.success("Record saved."); }, onError: (error) => toast.error(error.message),
+  });
+
+  return <div>
+    <PageHeader title="CRM Setup" description="Manage CRM access, role permissions, custom modules, fields and layouts." />
+    <div className="space-y-5 p-6">
+      <div role="tablist" aria-label="CRM setup sections" className="flex flex-wrap gap-2">{([ ["users", "Users & access"], ["profiles", "Profiles & permissions"], ["modules", "Modules, fields & layouts"] ] as const).map(([value, label]) => <Button key={value} role="tab" aria-selected={tab === value} variant={tab === value ? "default" : "outline"} size="sm" onClick={() => setTab(value)}>{label}</Button>)}</div>
+      {tab === "users" && <>
+        <Card className="space-y-4 p-5"><h2 className="font-semibold">Assign a CRM profile</h2><p className="text-sm text-muted-foreground">Company role access remains separate. Assignments are checked by Supabase and cannot grant other product access.</p><div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><div className="space-y-2"><Label>Active company member</Label><Select value={selectedMember} onValueChange={setSelectedMember}><SelectTrigger><SelectValue placeholder="Choose member" /></SelectTrigger><SelectContent>{(members.data ?? []).filter((member) => member.user_id !== user?.id).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.user_id} · {member.company_role || "Member"}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label>CRM profile</Label><Select value={selectedProfile} onValueChange={(value) => setSelectedProfile(value as Profile)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem key={profile} value={profile}>{profile.replace(/_/g, " ")}</SelectItem>)}</SelectContent></Select></div><Button disabled={assign.isPending || !selectedMember} onClick={() => assign.mutate()}>Assign profile</Button></div>{members.isError && <p role="alert" className="text-sm text-destructive">{members.error.message}</p>}</Card>
+        <Card className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/30 text-left text-xs uppercase text-muted-foreground"><tr><th className="px-4 py-3">Member</th><th className="px-4 py-3">Company role</th><th className="px-4 py-3">CRM profiles</th><th className="px-4 py-3">Actions</th></tr></thead><tbody>{(members.data ?? []).map((member) => { const current = [...new Set((assignments.data ?? []).filter((row) => row.user_id === member.user_id).map((row) => row.profile))]; return <tr className="border-b last:border-0" key={member.user_id}><td className="px-4 py-3">{member.display_name || member.user_id}</td><td className="px-4 py-3">{member.company_role || "Member"}</td><td className="px-4 py-3">{current.length ? current.join(", ") : "No CRM profile"}</td><td className="px-4 py-3"><div className="flex flex-wrap gap-2">{current.map((profile) => <Button key={profile} variant="outline" size="sm" disabled={revoke.isPending || member.user_id === user?.id} onClick={() => revoke.mutate({ userId: member.user_id, profile })}>Revoke {profile.replace(/_/g, " ")}</Button>)}</div></td></tr>; })}</tbody></table></Card>
+      </>}
+      {tab === "users" && <Card className="space-y-4 p-5"><h2 className="font-semibold">CRM teams and team scope</h2><p className="text-sm text-muted-foreground">Team scoped profiles only see and manage records owned by a member of one of their CRM teams.</p><div className="flex flex-wrap gap-2"><Input aria-label="CRM team name" placeholder="Team name" value={teamName} onChange={(event) => setTeamName(event.target.value)} className="max-w-sm"/><Button disabled={!teamName.trim() || createTeam.isPending} onClick={() => createTeam.mutate()}>Create team</Button></div><div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]"><Select value={teamId} onValueChange={setTeamId}><SelectTrigger aria-label="CRM team"><SelectValue placeholder="Choose team"/></SelectTrigger><SelectContent>{(teams.data ?? []).map((team) => <SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>)}</SelectContent></Select><Select value={teamMemberId} onValueChange={setTeamMemberId}><SelectTrigger aria-label="Active member"><SelectValue placeholder="Choose member"/></SelectTrigger><SelectContent>{(members.data ?? []).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.user_id}</SelectItem>)}</SelectContent></Select><Button disabled={!teamId || !teamMemberId || addTeamMember.isPending} onClick={() => addTeamMember.mutate()}>Add member</Button></div><div className="flex flex-wrap gap-2">{(teamMemberships.data ?? []).map((row) => { const member = (members.data ?? []).find((item) => item.user_id === row.user_id); return <span key={row.user_id} className="flex items-center gap-2 rounded border px-3 py-2 text-sm">{member?.display_name || row.user_id}<Button size="sm" variant="ghost" onClick={async () => { if (!companyId || !teamId) return; const { error } = await supabase.from("crm_team_members").delete().eq("company_id", companyId).eq("team_id", teamId).eq("user_id", row.user_id); if (error) toast.error(error.message); else { await refresh(); toast.success("Member removed from CRM team."); } }}>Remove</Button></span>; })}</div></Card>}
+      {tab === "profiles" && <Card className="overflow-x-auto"><div className="p-5"><h2 className="font-semibold">Permission catalogue</h2><p className="mt-1 text-sm text-muted-foreground">Profiles have fixed CRM-only permissions and explicit record scope. Company roles remain unchanged.</p></div><table className="w-full text-sm"><thead className="border-y bg-muted/30 text-left text-xs uppercase text-muted-foreground"><tr><th className="px-4 py-3">Profile</th><th className="px-4 py-3">CRM module</th><th className="px-4 py-3">Permission</th><th className="px-4 py-3">Scope</th></tr></thead><tbody>{profileRows.map((row) => <tr key={`${row.profile}-${row.module_key}-${row.permission_key}-${row.scope}`} className="border-b last:border-0"><td className="px-4 py-2">{row.profile.replace(/_/g, " ")}</td><td className="px-4 py-2">{row.module_key}</td><td className="px-4 py-2">{row.permission_key}</td><td className="px-4 py-2">{row.scope}</td></tr>)}</tbody></table>{catalogue.isError && <p role="alert" className="px-5 pb-4 text-sm text-destructive">{catalogue.error.message}</p>}</Card>}
+      {tab === "modules" && <div className="space-y-5">
+        <Card className="space-y-4 p-5"><h2 className="font-semibold">Custom modules</h2><div className="flex flex-wrap gap-3"><Input aria-label="Custom module name" placeholder="Module name" value={moduleLabel} onChange={(e) => setModuleLabel(e.target.value)} className="max-w-sm"/><Button disabled={!moduleLabel.trim() || createModule.isPending} onClick={() => createModule.mutate()}>Create module</Button></div><div className="flex flex-wrap gap-2">{(modules.data ?? []).map((module) => <span className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm" key={module.id}>{module.label} <span className="text-muted-foreground">({module.module_key})</span><Button size="sm" variant="ghost" onClick={() => { const label = window.prompt("Module label", module.label)?.trim(); if (label && label !== module.label) updateModule.mutate({ id: module.id, label }); }}>Rename</Button></span>)}</div></Card>
+        <Card className="space-y-4 p-5"><h2 className="font-semibold">Field definitions and layout</h2><div className="grid gap-4 md:grid-cols-2"><div className="space-y-2"><Label>Module</Label><Select value={fieldModule} onValueChange={(value) => { setFieldModule(value); setRecordModule(value); }}><SelectTrigger><SelectValue placeholder="Choose module"/></SelectTrigger><SelectContent>{(modules.data ?? []).map((module) => <SelectItem key={module.id} value={module.module_key}>{module.label}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label>Layout name</Label><Input value={layoutName} onChange={(e) => setLayoutName(e.target.value)}/></div><Input aria-label="Field label" placeholder="Field label" value={fieldLabel} onChange={(e) => { setFieldLabel(e.target.value); if (!fieldKey) setFieldKey(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "_")); }}/><Input aria-label="Field key" placeholder="field_key" value={fieldKey} onChange={(e) => setFieldKey(e.target.value)}/><Select value={fieldType} onValueChange={setFieldType}><SelectTrigger aria-label="Field type"><SelectValue/></SelectTrigger><SelectContent>{["text","number","date","boolean","select"].map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectContent></Select>{fieldType === "select" && <Input aria-label="Select options" placeholder="Option A, Option B" value={fieldOptions} onChange={(e) => setFieldOptions(e.target.value)}/>}</div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={fieldRequired} onChange={(e) => setFieldRequired(e.target.checked)}/>Required field</label><div className="flex flex-wrap gap-2"><Button disabled={!fieldModule || !fieldLabel.trim() || !fieldKey.trim() || createField.isPending} onClick={() => createField.mutate()}>Add field</Button><Button variant="outline" disabled={!fieldModule || saveLayout.isPending} onClick={() => saveLayout.mutate()}>Save layout in field order</Button></div><div className="space-y-2">{(fields.data ?? []).filter((field) => field.module_key === fieldModule).map((field, index) => <div className="flex items-center justify-between rounded border px-3 py-2 text-sm" key={field.id}><span>{index + 1}. {field.label} <span className="text-muted-foreground">{field.field_key} · {field.field_type}{field.is_required ? " · required" : ""}</span></span></div>)}</div></Card>
+        <Card className="space-y-4 p-5"><h2 className="font-semibold">Edit fields and arrange layout</h2>{orderedModuleFields.map((field, index) => <div key={field.id} className="flex flex-wrap items-center gap-2 rounded border p-2"><Input aria-label={`Label for ${field.field_key}`} defaultValue={field.label} className="max-w-xs" onBlur={(event) => { if (event.target.value.trim() && event.target.value.trim() !== field.label) updateField.mutate({ id: field.id, patch: { label: event.target.value.trim() } }); }}/><span className="text-xs text-muted-foreground">{field.field_key} · {field.field_type}</span><Button size="sm" variant="outline" disabled={index === 0} onClick={() => setFieldOrder((order) => { const next = [...order]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>Move up</Button><Button size="sm" variant="outline" disabled={index === orderedModuleFields.length - 1} onClick={() => setFieldOrder((order) => { const next = [...order]; [next[index], next[index + 1]] = [next[index + 1], next[index]]; return next; })}>Move down</Button><Button size="sm" variant="outline" onClick={() => updateField.mutate({ id: field.id, patch: { is_required: !field.is_required } })}>{field.is_required ? "Make optional" : "Make required"}</Button><Button size="sm" variant="destructive" onClick={() => { if (window.confirm(`Delete ${field.label}?`)) deleteField.mutate(field); }}>Delete</Button></div>)}</Card>        <Card className="space-y-4 p-5"><h2 className="font-semibold">Create and use module records</h2><div className="max-w-sm space-y-2"><Label>Module</Label><Select value={recordModule} onValueChange={(value) => { setRecordModule(value); setRecordValues({}); }}><SelectTrigger><SelectValue placeholder="Choose module"/></SelectTrigger><SelectContent>{(modules.data ?? []).map((module) => <SelectItem key={module.id} value={module.module_key}>{module.label}</SelectItem>)}</SelectContent></Select></div>{recordModule && <><Input aria-label="Record title" placeholder="Record title" value={recordTitle} onChange={(e) => setRecordTitle(e.target.value)}/><div className="grid gap-3 md:grid-cols-2">{selectedFields.map((field) => <div className="space-y-1" key={field.id}><Label>{field.label}{field.is_required ? " *" : ""}</Label>{field.field_type === "select" ? <Select value={recordValues[field.field_key] ?? ""} onValueChange={(value) => setRecordValues((current) => ({ ...current, [field.field_key]: value }))}><SelectTrigger><SelectValue placeholder="Choose"/></SelectTrigger><SelectContent>{(Array.isArray(field.options) ? field.options : []).map((option) => <SelectItem key={String(option)} value={String(option)}>{String(option)}</SelectItem>)}</SelectContent></Select> : field.field_type === "boolean" ? <Select value={recordValues[field.field_key] ?? ""} onValueChange={(value) => setRecordValues((current) => ({ ...current, [field.field_key]: value }))}><SelectTrigger><SelectValue placeholder="Choose"/></SelectTrigger><SelectContent><SelectItem value="true">Yes</SelectItem><SelectItem value="false">No</SelectItem></SelectContent></Select> : <Input type={field.field_type === "number" ? "number" : field.field_type === "date" ? "date" : "text"} required={field.is_required} value={recordValues[field.field_key] ?? ""} onChange={(e) => setRecordValues((current) => ({ ...current, [field.field_key]: e.target.value }))}/>}</div>)}</div><Button disabled={saveRecord.isPending || !recordTitle.trim()} onClick={() => saveRecord.mutate()}>Save record</Button><div className="space-y-2"><h3 className="text-sm font-medium">Recent records</h3>{(customRecords.data ?? []).map((record) => <div key={record.id} className="rounded border px-3 py-2 text-sm">{String((record.values as Record<string, unknown>)?.title ?? "Untitled record")} <span className="text-muted-foreground">· {new Date(record.created_at).toLocaleDateString()}</span></div>)}{customRecords.data?.length === 0 && <p className="text-sm text-muted-foreground">No records yet.</p>}</div></>}</Card>
+      </div>}
+    </div>
+  </div>;
+}

@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmActivity } from "@/hooks/useCrm";
 import { useCrmDealDetail, useCrmDealNextAction, useCrmDealTimeline } from "@/hooks/useCrmRecordDetails";
@@ -43,6 +44,7 @@ function money(amount: number, currency: string) {
 export default function CrmDealDetails() {
   const { id } = useParams<{ id: string }>();
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const detailQuery = useCrmDealDetail(id);
   const deal = detailQuery.data ?? null;
   const timelineQuery = useCrmDealTimeline(id);
@@ -67,7 +69,8 @@ export default function CrmDealDetails() {
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
   const isFinanceOfficer = roles.includes("finance_officer");
-  const canManage = Boolean(deal && (isAdmin || (isStaff && deal.owner_id === user?.id)));
+  const crmProfiles = crmAccess.data?.profiles ?? [];
+  const canManage = Boolean(deal && (isAdmin || crmProfiles.includes("crm_admin") || crmProfiles.includes("sales_manager") || ((isStaff || crmProfiles.includes("sales_rep")) && deal.owner_id === user?.id)));
   const canLogActivity = Boolean(deal && (canManage || isFinanceOfficer));
   const stages = stagesQuery.data ?? [];
   const pipelineName = pipelinesQuery.data?.find((pipeline) => pipeline.id === deal?.pipeline_id)?.name ?? "Sales pipeline";

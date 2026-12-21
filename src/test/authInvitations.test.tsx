@@ -1,10 +1,16 @@
-import { cleanup, render, screen, waitFor, act, fireEvent } from "@testing-library/react";
+import { cleanup, render as rtlRender, screen, waitFor, act, fireEvent } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import AcceptInvitation from "@/pages/auth/AcceptInvitation";
 import Signup from "@/pages/auth/Signup";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+
+function render(ui: Parameters<typeof rtlRender>[0]) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+}
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),

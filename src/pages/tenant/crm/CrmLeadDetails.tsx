@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmActivity, useUpdateCrmLead, type CrmLeadInput } from "@/hooks/useCrm";
 import { useCrmLeadDetail, useCrmLeadNextAction, useCrmLeadTimeline } from "@/hooks/useCrmRecordDetails";
@@ -28,6 +29,7 @@ function dateLabel(value: string | null) {
 export default function CrmLeadDetails() {
   const { id } = useParams<{ id: string }>();
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const detailQuery = useCrmLeadDetail(id);
   const timelineQuery = useCrmLeadTimeline(id);
   const nextActionQuery = useCrmLeadNextAction(id);
@@ -43,7 +45,8 @@ export default function CrmLeadDetails() {
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
   const isFinanceOfficer = roles.includes("finance_officer");
-  const canEdit = Boolean(lead && lead.status !== "Converted" && (isAdmin || (isStaff && lead.assigned_user_id === user?.id)));
+  const crmProfiles = crmAccess.data?.profiles ?? [];
+  const canEdit = Boolean(lead && lead.status !== "Converted" && (isAdmin || crmProfiles.includes("crm_admin") || crmProfiles.includes("sales_manager") || ((isStaff || crmProfiles.includes("sales_rep")) && lead.assigned_user_id === user?.id)));
   const canConvert = Boolean(lead && !isFinanceOfficer && lead.status !== "Converted" && lead.status !== "Unqualified"
     && (isAdmin || (isStaff && lead.assigned_user_id === user?.id)));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
