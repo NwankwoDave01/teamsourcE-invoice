@@ -1,5 +1,6 @@
 import { NavLink } from "@/components/NavLink";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import {
   Building2,
   ContactRound,
@@ -40,12 +41,13 @@ const pipelineTab: CrmTab = {
 
 export function CrmNavigation() {
   const { roles } = useAuth();
+  const crmAccess = useCrmAccess();
 
   const canViewAccounts =
     roles.includes("company_admin") ||
     roles.includes("finance_officer");
 
-  const canManagePipelines = roles.includes("company_admin");
+  const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
 
   const tabs: CrmTab[] = [
     ...baseTabs.slice(0, 2),

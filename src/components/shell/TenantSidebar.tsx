@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "@/components/shared/BrandMark";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 
 const main = [
   { title: "Dashboard", url: "/app/dashboard", icon: LayoutDashboard },
@@ -78,12 +79,13 @@ const accounting = [
 export function TenantSidebar() {
   const { state, toggleSidebar } = useSidebar();
   const { roles, crmProfiles = [] } = useAuth();
+  const crmAccess = useCrmAccess();
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
   const canAccessCrm = crmProfiles.length > 0 || roles.includes("company_admin")
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
-  const canManagePipelines = roles.includes('company_admin');
+  const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");

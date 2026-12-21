@@ -71,7 +71,7 @@ describe("CRM Phase 2 deals and pipelines migration contract", () => {
     expect(migration).toMatch(/GRANT EXECUTE ON FUNCTION public\.crm_move_deal_stage\(uuid, uuid, text\) TO authenticated/i);
   });
 
-  it("protects CRM routes and exposes pipeline configuration only to company admins in navigation", () => {
+  it("shows pipeline navigation to Company Admins and CRM pipeline managers", () => {
     const app = readProjectFile("src/App.tsx");
     const protectedRoute = readProjectFile("src/components/auth/ProtectedRoute.tsx");
     const nav = readProjectFile("src/components/crm/CrmNavigation.tsx");
@@ -79,12 +79,19 @@ describe("CRM Phase 2 deals and pipelines migration contract", () => {
     const dealsPage = readProjectFile("src/pages/tenant/crm/CrmDeals.tsx");
     expect(app).toMatch(/<Route element=\{<ProtectedRoute requireCrmAccess \/>\}>[\s\S]*?path="crm\/deals"[\s\S]*?path="crm\/pipelines"/);
     expect(protectedRoute).toMatch(/requireCrmAccess[\s\S]*?roles\.includes\("finance_officer"\)/);
-    expect(nav).toMatch(/canManagePipelines = roles\.includes\("company_admin"\)/);
-    expect(sidebar).toMatch(/canManagePipelines = roles\.includes\('company_admin'\)/);
+    expect(nav).toMatch(/useCrmAccess/);
+    expect(nav).toMatch(/canManagePipelines = Boolean\(crmAccess\.data\?\.canManagePipelines\)/);
+    expect(sidebar).toMatch(/useCrmAccess/);
+    expect(sidebar).toMatch(/canManagePipelines = Boolean\(crmAccess\.data\?\.canManagePipelines\)/);
     expect(sidebar).toMatch(/child\.url !== "\/app\/crm\/pipelines" \|\| canManagePipelines/);
     expect(dealsPage).toMatch(/member\.role === "company_admin" \|\| member\.role === "staff_user"/);
     const pipelinesPage = readProjectFile("src/pages/tenant/crm/CrmPipelines.tsx");
     expect(pipelinesPage).toMatch(/disabled=\{!canManage \|\| stage\.is_won \|\| stage\.is_lost\}/);
+    expect(pipelinesPage).toContain("Pipeline configuration requires CRM pipeline-management access.");
+    const pipelineControls = readProjectFile("src/components/crm/CrmPipelineExperienceControls.tsx");
+    expect(pipelineControls).toContain("CRM pipeline-management access is required to manage stage requirements.");
+    expect(pipelinesPage).not.toContain("Only a company administrator");
+    expect(pipelineControls).not.toContain("Only a company administrator");
   });
 
   it("reports open, weighted, won and lost value plus closed-deal win rate", () => {
