@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const migration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261221120000_crm_phase4_access_control_setup.sql"), "utf8");
+const crmContactsMigration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261215104344_crm_contacts_relationship_foundation.sql"), "utf8");
 const setup = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmSetup.tsx"), "utf8");
 const schema = readFileSync(resolve(process.cwd(), "src/integrations/supabase/appSchema.ts"), "utf8");
 const accessHook = readFileSync(resolve(process.cwd(), "src/hooks/useCrmAccess.ts"), "utf8");
@@ -28,12 +29,20 @@ describe("CRM Phase 4 access control", () => {
       .reduce((map, match) => map.set(match[1], [...(map.get(match[1]) ?? []), `${match[2]}:${match[3]}`]), new Map<string, string[]>());
     for (const profile of profiles) expect(granted.get(profile)?.length).toBeGreaterThan(0);
     expect(new Set(profiles.map((profile) => (granted.get(profile) ?? []).sort().join("|"))).size).toBe(profiles.length);
+    expect(granted.get("sales_support")?.sort()).toEqual([
+      "crm.access:own",
+      "crm.activities.read:own",
+      "crm.activities.write:own",
+      "crm.contacts.read:own",
+      "crm.contacts.write:own",
+    ]);
+    expect(migration).not.toMatch(/\('sales_support','custom_modules','crm\.custom_records\.(?:read|write)'/i);
     expect(granted.get("sales_rep")?.every((permission) => permission.endsWith(":own"))).toBe(true);
     expect(granted.get("crm_viewer")?.every((permission) => permission.endsWith(":company") && (permission.includes(".read:") || permission.startsWith("crm.access:")))).toBe(true);
   });
 
   it("applies tenant and MFA gates to CRM access, assignments, and custom metadata", () => {
-    for (const table of ["crm_profile_assignments", "crm_teams", "crm_team_members", "crm_custom_modules", "crm_custom_fields", "crm_layouts", "crm_custom_records"]) {
+    for (const table of ["crm_profile_assignments", "crm_teams", "crm_team_members", "crm_custom_modules", "crm_custom_fields", "crm_layouts", "crm_custom_records", "crm_custom_field_permissions", "crm_settings_audit"]) {
       expect(migration).toMatch(new RegExp(`ALTER TABLE public\\.${table} ENABLE ROW LEVEL SECURITY`, "i"));
     }
     expect(migration).toContain("CREATE POLICY tsflow_mfa_aal2_gate ON public.%I AS RESTRICTIVE");
@@ -61,12 +70,49 @@ describe("CRM Phase 4 access control", () => {
     expect(setup).toContain("crm_custom_modules");
     expect(setup).toContain("crm_custom_fields");
     expect(setup).toContain("crm_layouts");
-    expect(setup).toContain("crm_custom_records");
+    expect(setup).toContain("crm_list_custom_records");
+    expect(setup).toContain("crm_save_custom_record");
     expect(setup).not.toContain("created_by: user?.id");
     expect(setup).not.toContain("updated_by: user?.id");
-    expect(customRecordsPage).toContain("crm_custom_records");
-    expect(customRecordsPage).toContain("update({ values })");
+    expect(customRecordsPage).toContain("crm_list_custom_records");
+    expect(customRecordsPage).toContain("crm_save_custom_record");
+    expect(customRecordsPage).toContain("crm_layouts");
+    expect(customRecordsPage).not.toContain('.from("crm_custom_records")');
     expect(app).toMatch(/path="crm\/custom-modules" element=\{<CrmCustomRecords \/>\}/);
+  });
+
+  it("protects custom-field values through filtered RPCs and denies direct JSONB access", () => {
+    expect(migration).toContain("CREATE TABLE public.crm_custom_field_permissions");
+    expect(migration).toContain("CHECK(NOT can_write OR can_read)");
+    expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_custom_field_allowed");
+    expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_list_custom_fields");
+    expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_list_custom_records");
+    expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_save_custom_record");
+    expect(migration).toMatch(/REVOKE ALL ON public\.crm_custom_records FROM authenticated/);
+    expect(migration).toMatch(/crm_custom_field_allowed\(r\.company_id,r\.module_key,k\.key,r\.owner_id,false\)/);
+    expect(migration).toMatch(/Write access to custom field % is not permitted/);
+    expect(migration).toMatch(/v_merged:=jsonb_set\(v_merged,ARRAY\[v_pair\.key\],v_pair\.value,true\)/);
+    expect(migration).toMatch(/private\.user_mfa_needs_aal2/);
+    expect(schema).toContain("crm_custom_records: { Row:");
+    expect(schema).toContain("crm_list_custom_records:");
+    expect(customRecordsPage).toContain("field.can_read");
+    expect(customRecordsPage).toContain("field.can_write");
+  });
+
+  it("persists and consumes saved layouts and records append-only settings history", () => {
+    expect(migration).toContain("crm_custom_module_default_layout");
+    expect(migration).toContain("crm_custom_field_default_layout");
+    expect(migration).toContain("CREATE TABLE public.crm_settings_audit");
+    expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_audit_settings_change");
+    expect(migration).toContain("CREATE TRIGGER crm_settings_audit_profile_assignments");
+    expect(migration).toContain("CREATE TRIGGER crm_settings_audit_team_members");
+    expect(migration).toContain("CREATE TRIGGER crm_settings_audit_custom_modules");
+    expect(migration).toContain("CREATE TRIGGER crm_settings_audit_custom_fields");
+    expect(migration).toContain("CREATE TRIGGER crm_settings_audit_layouts");
+    expect(migration).toContain("CREATE TRIGGER crm_settings_audit_field_permissions");
+    expect(migration).toMatch(/REVOKE ALL ON public\.crm_settings_audit FROM PUBLIC,anon,authenticated/);
+    expect(setup).toContain("crm-settings-audit");
+    expect(setup).toContain("Settings audit history");
   });
 
   it("enforces CRM write scope for lead, contact, and deal inserts and updates while retaining legacy role paths", () => {
@@ -86,6 +132,25 @@ describe("CRM Phase 4 access control", () => {
     expect(migration).toMatch(/CREATE POLICY crm_activities_update_role_scoped[\s\S]*?crm\.activities\.write[\s\S]*?crm\.leads\.read[\s\S]*?crm\.contacts\.read/i);
     expect(migration).toContain("c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id");
     expect(migration).toContain("m.company_id=crm_activities.company_id AND m.user_id=crm_activities.assigned_user_id AND m.status='Active'");
+  });
+
+  it("uses the activity contact-account foreign key instead of requiring contact RLS visibility", () => {
+    expect(crmContactsMigration).toMatch(/crm_activities_contact_account_fkey[\s\S]*?FOREIGN KEY \(company_id, customer_id, contact_id\)[\s\S]*?REFERENCES public\.crm_contacts\(company_id, customer_id, id\)/i);
+    for (const [policyName, nextPolicy] of [
+      ["crm_activities_select_role_scoped", "crm_activities_insert_role_scoped"],
+      ["crm_activities_insert_role_scoped", "crm_activities_update_role_scoped"],
+    ]) {
+      const start = migration.indexOf(`CREATE POLICY ${policyName}`);
+      const end = migration.indexOf(`DROP POLICY IF EXISTS ${nextPolicy}`, start);
+      const policy = migration.slice(start, end < 0 ? migration.length : end);
+      expect(policy).not.toMatch(/contact_id IS NULL OR EXISTS\(SELECT 1 FROM public\.crm_contacts/i);
+    }
+    const updateStart = migration.indexOf("CREATE POLICY crm_activities_update_role_scoped");
+    const updateEnd = migration.indexOf("-- Pipeline managers are CRM administrators", updateStart);
+    const updatePolicy = migration.slice(updateStart, updateEnd);
+    expect(updatePolicy).not.toMatch(/contact_id IS NULL OR EXISTS\(SELECT 1 FROM public\.crm_contacts/i);
+    expect(updatePolicy).toMatch(/USING[\s\S]*?crm_can_manage_deal[\s\S]*?WITH CHECK/);
+    expect(updatePolicy).toMatch(/deal_id IS NULL AND contact_id IS NOT NULL/);
   });
 
   it("uses one profile assignment authorization contract for individual and bundle calls", () => {
@@ -140,7 +205,9 @@ describe("CRM Phase 4 access control", () => {
     const start = migration.lastIndexOf("CREATE POLICY crm_activities_select_role_scoped");
     const end = migration.indexOf("DROP POLICY IF EXISTS crm_activities_insert_role_scoped", start);
     const policy = migration.slice(start, end);
-    expect(policy).toContain("c.customer_id=crm_activities.customer_id)) AND\n (");
+    expect(policy).toContain("deal_id IS NULL AND contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c");
+    expect(policy).toContain("c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()");
+    expect(policy).not.toMatch(/contact_id IS NULL OR EXISTS\(SELECT 1 FROM public\.crm_contacts/i);
     expect(policy).not.toMatch(/\bAND\s+AND\b/i);
     expect(policy.match(/\(/g)?.length).toBe(policy.match(/\)/g)?.length);
   });

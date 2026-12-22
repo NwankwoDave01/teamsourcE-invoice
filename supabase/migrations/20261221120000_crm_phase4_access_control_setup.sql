@@ -23,7 +23,7 @@ INSERT INTO public.crm_profile_permissions (profile, module_key, permission_key,
  ('sales_manager','deals','crm.deals.read','team'),('sales_manager','deals','crm.deals.write','team'),('sales_manager','deals','crm.deals.assign','team'),('sales_manager','custom_modules','crm.custom_records.read','team'),('sales_manager','custom_modules','crm.custom_records.write','team'),
  ('sales_rep','crm','crm.access','own'),('sales_rep','leads','crm.leads.read','own'),('sales_rep','leads','crm.leads.write','own'),('sales_rep','contacts','crm.contacts.read','own'),('sales_rep','contacts','crm.contacts.write','own'),
  ('sales_rep','activities','crm.activities.read','own'),('sales_rep','activities','crm.activities.write','own'),('sales_rep','deals','crm.deals.read','own'),('sales_rep','deals','crm.deals.write','own'),('sales_rep','custom_modules','crm.custom_records.read','own'),('sales_rep','custom_modules','crm.custom_records.write','own'),
- ('sales_support','crm','crm.access','own'),('sales_support','contacts','crm.contacts.read','own'),('sales_support','contacts','crm.contacts.write','own'),('sales_support','activities','crm.activities.read','own'),('sales_support','activities','crm.activities.write','own'),('sales_support','custom_modules','crm.custom_records.read','own'),('sales_support','custom_modules','crm.custom_records.write','own'),
+ ('sales_support','crm','crm.access','own'),('sales_support','contacts','crm.contacts.read','own'),('sales_support','contacts','crm.contacts.write','own'),('sales_support','activities','crm.activities.read','own'),('sales_support','activities','crm.activities.write','own'),
  ('crm_viewer','crm','crm.access','company'),('crm_viewer','leads','crm.leads.read','company'),('crm_viewer','contacts','crm.contacts.read','company'),('crm_viewer','activities','crm.activities.read','company'),('crm_viewer','deals','crm.deals.read','company'),('crm_viewer','custom_modules','crm.custom_records.read','company');
 
 CREATE TABLE public.crm_profile_assignments (
@@ -181,6 +181,22 @@ CREATE TABLE public.crm_layouts (
  module_key TEXT NOT NULL, name TEXT NOT NULL CHECK(char_length(btrim(name)) BETWEEN 1 AND 80), field_order JSONB NOT NULL DEFAULT '[]'::jsonb CHECK(jsonb_typeof(field_order)='array' AND jsonb_array_length(field_order)<=100),
  updated_by UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(company_id,module_key,name)
 );
+CREATE OR REPLACE FUNCTION public.crm_create_default_layout()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+ INSERT INTO public.crm_layouts(company_id,module_key,name,field_order)
+ VALUES(NEW.company_id,NEW.module_key,'Default','[]'::jsonb);
+ RETURN NEW;
+END $$;
+CREATE TRIGGER crm_custom_module_default_layout AFTER INSERT ON public.crm_custom_modules FOR EACH ROW EXECUTE FUNCTION public.crm_create_default_layout();
+CREATE OR REPLACE FUNCTION public.crm_append_field_to_default_layout()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+ UPDATE public.crm_layouts l SET field_order=CASE WHEN l.field_order ? NEW.field_key THEN l.field_order ELSE l.field_order||jsonb_build_array(NEW.field_key) END
+ WHERE l.company_id=NEW.company_id AND l.module_key=NEW.module_key AND l.name='Default';
+ RETURN NEW;
+END $$;
+CREATE TRIGGER crm_custom_field_default_layout AFTER INSERT ON public.crm_custom_fields FOR EACH ROW EXECUTE FUNCTION public.crm_append_field_to_default_layout();
 CREATE TABLE public.crm_custom_records (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
  module_key TEXT NOT NULL, "values" JSONB NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof("values")='object' AND pg_column_size("values")<=65536),
@@ -522,22 +538,23 @@ WITH CHECK (public.crm_can_manage_deal(company_id,owner_id)
 
 -- Activity access always validates its linked record in the same tenant. CRM
 -- scopes must pass both the activity permission and linked lead/contact scope.
+-- crm_activities_contact_account_fkey validates contact tenant/account linkage
+-- without requiring the actor to have SELECT visibility on the contact row.
 DROP POLICY IF EXISTS crm_activities_select_role_scoped ON public.crm_activities;
 CREATE POLICY crm_activities_select_role_scoped ON public.crm_activities FOR SELECT TO authenticated
  USING (
  (deal_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id)) AND
- (contact_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id)) AND
  (
  ((public.crm_is_company_admin(company_id) OR public.crm_is_finance_officer(company_id)) AND (
    (lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id))
    OR (customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id))))
  OR (public.crm_is_staff_user(company_id) AND (
    (lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND l.assigned_user_id=auth.uid()))
-   OR (contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
+   OR (deal_id IS NULL AND contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
  OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_can_read_deal(d.company_id,d.owner_id)))
  OR (public.crm_has_permission(company_id,'crm.activities.read',assigned_user_id) AND (
    (lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id)))
-   OR (contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id)))
+   OR (deal_id IS NULL AND contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id)))
    OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id)))))
  ));
 DROP POLICY IF EXISTS crm_activities_insert_role_scoped ON public.crm_activities;
@@ -545,31 +562,31 @@ CREATE POLICY crm_activities_insert_role_scoped ON public.crm_activities FOR INS
 WITH CHECK (created_by=auth.uid() AND (assigned_user_id IS NULL OR EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_activities.company_id AND m.user_id=crm_activities.assigned_user_id AND m.status='Active'))
  AND ((lead_id IS NOT NULL AND customer_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id)) OR (lead_id IS NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id)))
  AND (deal_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id))
- AND (contact_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id)) AND (
+ AND (
  (public.crm_is_company_admin(company_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id)) OR (lead_id IS NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id))))
  OR (public.crm_is_finance_officer(company_id) AND assigned_user_id=auth.uid() AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id)) OR (lead_id IS NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id))))
- OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND l.assigned_user_id=auth.uid())) OR (lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
+ OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND l.assigned_user_id=auth.uid())) OR (deal_id IS NULL AND lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
  OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_can_read_deal(d.company_id,d.owner_id)))
- OR (public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id))) OR (lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id))) OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id)))))
+ OR (public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id))) OR (deal_id IS NULL AND lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id))) OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id)))))
 ));
 DROP POLICY IF EXISTS crm_activities_update_role_scoped ON public.crm_activities;
 CREATE POLICY crm_activities_update_role_scoped ON public.crm_activities FOR UPDATE TO authenticated
-USING ((deal_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id)) AND (contact_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id)) AND (
+USING ((deal_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id)) AND (
  (((public.crm_is_company_admin(company_id) OR (public.crm_is_finance_officer(company_id) AND created_by=auth.uid())) AND ((lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id)) OR (customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id))))
- OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND ((lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND l.assigned_user_id=auth.uid())) OR (contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
+ OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND ((lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND l.assigned_user_id=auth.uid())) OR (deal_id IS NULL AND contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
  OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_can_manage_deal(d.company_id,d.owner_id)))
- OR (public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id))) OR (lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id))) OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id))))))
+ OR (public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id))) OR (deal_id IS NULL AND lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id))) OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id))))))
   )
  )
 WITH CHECK ((assigned_user_id IS NULL OR EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_activities.company_id AND m.user_id=crm_activities.assigned_user_id AND m.status='Active'))
  AND ((lead_id IS NOT NULL AND customer_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id)) OR (lead_id IS NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id)))
  AND (deal_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id))
- AND (contact_id IS NULL OR EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id)) AND (
+ AND (
  public.crm_is_company_admin(company_id)
  OR (public.crm_is_finance_officer(company_id) AND created_by=auth.uid() AND assigned_user_id=auth.uid())
- OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND ((lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND l.assigned_user_id=auth.uid())) OR (contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
+ OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND ((lead_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND l.assigned_user_id=auth.uid())) OR (deal_id IS NULL AND contact_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND c.assigned_user_id=auth.uid()))))
  OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_can_manage_deal(d.company_id,d.owner_id)))
- OR (public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id))) OR (lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id))) OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id)))))
+ OR (public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id))) OR (deal_id IS NULL AND lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id))) OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id)))))
 ));
 
 -- Pipeline managers are CRM administrators (or company administrators) and
@@ -653,5 +670,109 @@ REVOKE ALL ON FUNCTION public.crm_can_assign_record(UUID,TEXT,UUID,UUID) FROM PU
 GRANT EXECUTE ON FUNCTION public.crm_can_assign_record(UUID,TEXT,UUID,UUID) TO authenticated;
 REVOKE ALL ON FUNCTION public.crm_is_eligible_deal_owner(UUID,UUID) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.crm_is_eligible_deal_owner(UUID,UUID) TO authenticated;
+
+-- Per-field access overrides inherit module permissions when no override exists.
+CREATE TABLE public.crm_custom_field_permissions (
+ company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+ module_key TEXT NOT NULL, field_key TEXT NOT NULL,
+ profile TEXT NOT NULL CHECK(profile IN ('crm_admin','sales_manager','sales_rep','sales_support','crm_viewer')),
+ can_read BOOLEAN NOT NULL DEFAULT false, can_write BOOLEAN NOT NULL DEFAULT false,
+ updated_by UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,module_key,field_key,profile), CHECK(NOT can_write OR can_read),
+ FOREIGN KEY(company_id,module_key,field_key) REFERENCES public.crm_custom_fields(company_id,module_key,field_key) ON DELETE CASCADE
+);
+CREATE INDEX crm_custom_field_permissions_profile_idx ON public.crm_custom_field_permissions(company_id,profile,module_key,field_key);
+ALTER TABLE public.crm_custom_field_permissions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.crm_custom_field_permissions FROM PUBLIC,anon,authenticated;
+GRANT SELECT,INSERT(company_id,module_key,field_key,profile,can_read,can_write),UPDATE(can_read,can_write),DELETE ON public.crm_custom_field_permissions TO authenticated;
+CREATE POLICY crm_custom_field_permissions_read ON public.crm_custom_field_permissions FOR SELECT TO authenticated USING(public.crm_has_permission(company_id,'crm.custom_records.read',auth.uid()));
+CREATE POLICY crm_custom_field_permissions_manage ON public.crm_custom_field_permissions FOR ALL TO authenticated USING(public.crm_has_permission(company_id,'crm.customize',NULL)) WITH CHECK(public.crm_has_permission(company_id,'crm.customize',NULL));
+CREATE POLICY tsflow_mfa_aal2_gate ON public.crm_custom_field_permissions AS RESTRICTIVE FOR ALL TO authenticated USING(private.current_authenticated_session_is_active((SELECT auth.uid())) AND (NOT private.user_mfa_needs_aal2((SELECT auth.uid())) OR (SELECT auth.jwt()->>'aal')='aal2')) WITH CHECK(private.current_authenticated_session_is_active((SELECT auth.uid())) AND (NOT private.user_mfa_needs_aal2((SELECT auth.uid())) OR (SELECT auth.jwt()->>'aal')='aal2'));
+
+CREATE OR REPLACE FUNCTION public.crm_custom_field_allowed(_company_id UUID,_module_key TEXT,_field_key TEXT,_owner_id UUID,_write BOOLEAN)
+RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = '' AS $$
+ SELECT public.crm_has_permission(_company_id,'crm.customize',NULL) OR EXISTS(
+  SELECT 1 FROM public.crm_profile_assignments a LEFT JOIN public.crm_custom_field_permissions fp
+   ON fp.company_id=a.company_id AND fp.module_key=_module_key AND fp.field_key=_field_key AND fp.profile=a.profile
+  WHERE a.company_id=_company_id AND a.user_id=auth.uid() AND CASE WHEN fp.profile IS NULL
+   THEN public.crm_has_permission(_company_id,CASE WHEN _write THEN 'crm.custom_records.write' ELSE 'crm.custom_records.read' END,_owner_id)
+   WHEN _write THEN fp.can_write ELSE fp.can_read END)
+$$;
+
+CREATE OR REPLACE FUNCTION public.crm_list_custom_fields(_company_id UUID,_module_key TEXT,_owner_id UUID DEFAULT NULL)
+RETURNS TABLE(id UUID,field_key TEXT,label TEXT,field_type TEXT,is_required BOOLEAN,options JSONB,position INTEGER,can_read BOOLEAN,can_write BOOLEAN)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF NOT public.crm_is_member(_company_id) OR NOT public.crm_has_permission(_company_id,'crm.custom_records.read',COALESCE(_owner_id,auth.uid())) THEN RAISE EXCEPTION 'Custom field read access is not permitted' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT f.id,f.field_key,f.label,f.field_type,f.is_required,f.options,f.position,
+   public.crm_custom_field_allowed(_company_id,_module_key,f.field_key,COALESCE(_owner_id,auth.uid()),false),
+   public.crm_custom_field_allowed(_company_id,_module_key,f.field_key,COALESCE(_owner_id,auth.uid()),true)
+ FROM public.crm_custom_fields f WHERE f.company_id=_company_id AND f.module_key=_module_key AND public.crm_custom_field_allowed(_company_id,_module_key,f.field_key,COALESCE(_owner_id,auth.uid()),false) ORDER BY f.position,f.field_key;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_list_custom_records(_company_id UUID,_module_key TEXT)
+RETURNS TABLE(id UUID,"values" JSONB,created_at TIMESTAMPTZ,updated_at TIMESTAMPTZ)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF NOT public.crm_has_permission(_company_id,'crm.custom_records.read',auth.uid()) THEN RAISE EXCEPTION 'Custom record read access is not permitted' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT r.id,(SELECT jsonb_object_agg(k.key,k.value) FROM jsonb_each(r."values") k WHERE k.key='title' OR EXISTS(SELECT 1 FROM public.crm_custom_fields f WHERE f.company_id=r.company_id AND f.module_key=r.module_key AND f.field_key=k.key AND public.crm_custom_field_allowed(r.company_id,r.module_key,k.key,r.owner_id,false))),r.created_at,r.updated_at
+ FROM public.crm_custom_records r WHERE r.company_id=_company_id AND r.module_key=_module_key AND public.crm_has_permission(r.company_id,'crm.custom_records.read',r.owner_id) ORDER BY r.updated_at DESC;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_save_custom_record(_company_id UUID,_module_key TEXT,_record_id UUID,_values JSONB)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_actor UUID:=auth.uid(); v_owner UUID; v_existing JSONB; v_merged JSONB; v_pair RECORD; v_id UUID;
+BEGIN
+ IF v_actor IS NULL OR NOT private.current_authenticated_session_is_active(v_actor) OR (private.user_mfa_needs_aal2(v_actor) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF jsonb_typeof(_values)<>'object' OR NOT public.crm_is_member(_company_id) THEN RAISE EXCEPTION 'Invalid custom record request' USING ERRCODE='42501'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.crm_custom_modules m WHERE m.company_id=_company_id AND m.module_key=_module_key) THEN RAISE EXCEPTION 'Custom module does not exist in this company'; END IF;
+ IF _record_id IS NULL THEN v_owner:=v_actor; v_existing:='{}'::jsonb;
+ ELSE SELECT r.owner_id,r."values" INTO v_owner,v_existing FROM public.crm_custom_records r WHERE r.id=_record_id AND r.company_id=_company_id AND r.module_key=_module_key; END IF;
+ IF v_owner IS NULL OR NOT public.crm_has_permission(_company_id,'crm.custom_records.write',v_owner) THEN RAISE EXCEPTION 'Custom record write access is not permitted' USING ERRCODE='42501'; END IF;
+ v_merged:=COALESCE(v_existing,'{}'::jsonb);
+ FOR v_pair IN SELECT key,value FROM jsonb_each(_values) LOOP
+  IF v_pair.key='title' THEN v_merged:=jsonb_set(v_merged,'{title}',v_pair.value,true);
+  ELSIF NOT EXISTS(SELECT 1 FROM public.crm_custom_fields f WHERE f.company_id=_company_id AND f.module_key=_module_key AND f.field_key=v_pair.key) THEN RAISE EXCEPTION 'Unknown custom field %',v_pair.key;
+  ELSIF NOT public.crm_custom_field_allowed(_company_id,_module_key,v_pair.key,v_owner,true) THEN RAISE EXCEPTION 'Write access to custom field % is not permitted',v_pair.key USING ERRCODE='42501';
+  ELSE v_merged:=jsonb_set(v_merged,ARRAY[v_pair.key],v_pair.value,true); END IF;
+ END LOOP;
+ IF _record_id IS NULL THEN INSERT INTO public.crm_custom_records(company_id,module_key,"values",owner_id,created_by) VALUES(_company_id,_module_key,v_merged,v_actor,v_actor) RETURNING id INTO v_id;
+ ELSE UPDATE public.crm_custom_records SET "values"=v_merged WHERE id=_record_id AND company_id=_company_id RETURNING id INTO v_id; END IF;
+ RETURN v_id;
+END $$;
+
+CREATE TABLE public.crm_settings_audit (
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+ actor_id UUID REFERENCES auth.users(id), action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
+ before_state JSONB, after_state JSONB, occurred_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX crm_settings_audit_company_time_idx ON public.crm_settings_audit(company_id,occurred_at DESC);
+ALTER TABLE public.crm_settings_audit ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.crm_settings_audit FROM PUBLIC,anon,authenticated;
+GRANT SELECT ON public.crm_settings_audit TO authenticated;
+CREATE POLICY crm_settings_audit_read ON public.crm_settings_audit FOR SELECT TO authenticated USING(public.crm_has_permission(company_id,'crm.settings.manage',NULL));
+CREATE POLICY tsflow_mfa_aal2_gate ON public.crm_settings_audit AS RESTRICTIVE FOR SELECT TO authenticated USING(private.current_authenticated_session_is_active((SELECT auth.uid())) AND (NOT private.user_mfa_needs_aal2((SELECT auth.uid())) OR (SELECT auth.jwt()->>'aal')='aal2'));
+CREATE OR REPLACE FUNCTION public.crm_audit_settings_change()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_before JSONB; v_after JSONB; v_company UUID; v_id TEXT; v_action TEXT;
+BEGIN
+ IF TG_OP='INSERT' THEN v_after:=to_jsonb(NEW); v_company:=(v_after->>'company_id')::uuid; v_id:=COALESCE(v_after->>'id',v_after->>'user_id',concat_ws(':',v_after->>'profile',v_after->>'module_key',v_after->>'field_key',v_after->>'team_id')); v_action:='created';
+ ELSIF TG_OP='UPDATE' THEN v_before:=to_jsonb(OLD); v_after:=to_jsonb(NEW); v_company:=(v_after->>'company_id')::uuid; v_id:=COALESCE(v_after->>'id',v_after->>'user_id',concat_ws(':',v_after->>'profile',v_after->>'module_key',v_after->>'field_key',v_after->>'team_id')); v_action:='updated';
+ ELSE v_before:=to_jsonb(OLD); v_company:=(v_before->>'company_id')::uuid; v_id:=COALESCE(v_before->>'id',v_before->>'user_id',concat_ws(':',v_before->>'profile',v_before->>'module_key',v_before->>'field_key',v_before->>'team_id')); v_action:='deleted'; END IF;
+ INSERT INTO public.crm_settings_audit(company_id,actor_id,action,entity_type,entity_id,before_state,after_state) VALUES(v_company,auth.uid(),TG_TABLE_NAME||'.'||v_action,TG_TABLE_NAME,v_id,v_before,v_after);
+ IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+END $$;
+CREATE TRIGGER crm_settings_audit_profile_assignments AFTER INSERT OR UPDATE OR DELETE ON public.crm_profile_assignments FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
+CREATE TRIGGER crm_settings_audit_teams AFTER INSERT OR UPDATE OR DELETE ON public.crm_teams FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
+CREATE TRIGGER crm_settings_audit_team_members AFTER INSERT OR UPDATE OR DELETE ON public.crm_team_members FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
+CREATE TRIGGER crm_settings_audit_custom_modules AFTER INSERT OR UPDATE OR DELETE ON public.crm_custom_modules FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
+CREATE TRIGGER crm_settings_audit_custom_fields AFTER INSERT OR UPDATE OR DELETE ON public.crm_custom_fields FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
+CREATE TRIGGER crm_settings_audit_layouts AFTER INSERT OR UPDATE OR DELETE ON public.crm_layouts FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
+CREATE TRIGGER crm_settings_audit_field_permissions AFTER INSERT OR UPDATE OR DELETE ON public.crm_custom_field_permissions FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
+REVOKE ALL ON public.crm_custom_records FROM authenticated;
+REVOKE ALL ON FUNCTION public.crm_custom_field_allowed(UUID,TEXT,TEXT,UUID,BOOLEAN),public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB),public.crm_audit_settings_change() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB) TO authenticated;
 
 COMMIT;

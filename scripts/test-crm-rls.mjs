@@ -199,16 +199,19 @@ try {
   const staffA = await createUser("staff-a");
   const staffA2 = await createUser("staff-a2");
   const crmAdminA = await createUser("crm-admin-a");
+  const salesManagerA = await createUser("sales-manager-a");
+  const salesRepA = await createUser("sales-rep-a");
+  const salesSupportA = await createUser("sales-support-a");
+  const crmViewerA = await createUser("crm-viewer-a");
   const staffB = await createUser("staff-b");
   const superA = await createUser("super-a");
   const inactiveA = await createUser("inactive-a");
 
-  await addMembership(companyA, [adminA, financeA, staffA, staffA2, crmAdminA], {
+  await addMembership(companyA, [adminA, financeA, staffA, staffA2, crmAdminA, salesManagerA, salesRepA, salesSupportA, crmViewerA], {
     [adminA.id]: ["company_admin"],
     [financeA.id]: ["finance_officer"],
     [staffA.id]: ["staff_user"],
     [staffA2.id]: ["staff_user"],
-    [crmAdminA.id]: ["staff_user"],
   });
   await addMembership(companyB, [staffB], { [staffB.id]: ["staff_user"] });
   await addMembership(companyA, [inactiveA], { [inactiveA.id]: ["staff_user"] });
@@ -221,6 +224,130 @@ try {
   });
   assert(!crmAdminAssignment.error && Number(crmAdminAssignment.data) > 0,
     `Could not create isolated CRM administrator fixture: ${crmAdminAssignment.error?.message ?? `bundle assignment count was ${crmAdminAssignment.data ?? "null"}`}`);
+  for (const [user, profile] of [
+    [salesManagerA, "sales_manager"],
+    [salesRepA, "sales_rep"],
+    [salesSupportA, "sales_support"],
+    [crmViewerA, "crm_viewer"],
+  ]) {
+    const assignment = await adminA.client.rpc("crm_assign_profile_bundle", {
+      _company_id: companyA,
+      _user_id: user.id,
+      _profile: profile,
+    });
+    assert(!assignment.error && Number(assignment.data) > 0,
+      `Could not create isolated ${profile} fixture: ${assignment.error?.message ?? `bundle assignment count was ${assignment.data ?? "null"}`}`);
+  }
+
+  await test("the five CRM profiles keep their CRM-only permission boundaries", async () => {
+    const permission = async (user, key, recordUserId = null) => {
+      const result = await user.client.rpc("crm_has_permission", {
+        _company_id: companyA,
+        _permission: key,
+        _record_user_id: recordUserId,
+      });
+      assert(!result.error, `Permission check ${key} failed: ${result.error?.message ?? "unknown error"}`);
+      return result.data === true;
+    };
+    assert(await permission(crmAdminA, "crm.profiles.manage"), "CRM Admin lacks profile administration.");
+    assert(await permission(crmAdminA, "crm.settings.manage"), "CRM Admin lacks CRM settings access.");
+    assert(await permission(crmAdminA, "crm.customize"), "CRM Admin lacks CRM customization access.");
+    assert(await permission(salesRepA, "crm.leads.read", salesRepA.id), "Sales Rep lacks own lead read access.");
+    assert(!(await permission(salesRepA, "crm.leads.read", staffA.id)), "Sales Rep received teammate lead access.");
+    assert(await permission(salesSupportA, "crm.contacts.write", salesSupportA.id), "Sales Support lacks own contact write access.");
+    assert(!(await permission(salesSupportA, "crm.custom_records.read", salesSupportA.id)), "Sales Support received custom-record read access.");
+    assert(!(await permission(salesSupportA, "crm.custom_records.write", salesSupportA.id)), "Sales Support received custom-record write access.");
+    assert(await permission(crmViewerA, "crm.deals.read", staffA.id), "CRM Viewer lacks company-scoped deal read access.");
+    assert(!(await permission(crmViewerA, "crm.deals.write", staffA.id)), "CRM Viewer received deal write access.");
+    assert(!(await permission(crmViewerA, "crm.profiles.manage")), "CRM Viewer received profile administration.");
+    assert(await permission(crmViewerA, "crm.custom_records.read", staffA.id), "CRM Viewer lacks approved company-scoped custom-record read access.");
+    assert(!(await permission(crmViewerA, "crm.custom_records.write", staffA.id)), "CRM Viewer received custom-record write access.");
+    assert(!(await permission(crmViewerA, "crm.pipelines.manage")), "CRM Viewer received pipeline configuration access.");
+    const appRoles = await crmAdminA.client.from("user_roles").select("role").eq("company_id", companyA);
+    assert(!appRoles.error && appRoles.data?.length === 0, "CRM Admin acquired a company application role.");
+
+    const teamOne = await adminA.client.from("crm_teams").insert({ company_id: companyA, name: `CRM Sales Team ${randomUUID()}` }).select("id").single();
+    const teamTwo = await adminA.client.from("crm_teams").insert({ company_id: companyA, name: `CRM Support Team ${randomUUID()}` }).select("id").single();
+    assert(!teamOne.error && teamOne.data && !teamTwo.error && teamTwo.data, "Could not create two isolated CRM scope teams.");
+    const firstTeamMembers = await adminA.client.from("crm_team_members").insert([
+      { company_id: companyA, team_id: teamOne.data.id, user_id: salesManagerA.id },
+      { company_id: companyA, team_id: teamOne.data.id, user_id: salesRepA.id },
+    ]);
+    const secondTeamMembers = await adminA.client.from("crm_team_members").insert([
+      { company_id: companyA, team_id: teamTwo.data.id, user_id: salesSupportA.id },
+      { company_id: companyA, team_id: teamTwo.data.id, user_id: staffA2.id },
+    ]);
+    assert(!firstTeamMembers.error && !secondTeamMembers.error, "Could not create the isolated CRM team membership fixtures.");
+    assert(await permission(salesManagerA, "crm.leads.read", salesRepA.id), "Sales Manager cannot read a member of the same CRM team.");
+    assert(!(await permission(salesManagerA, "crm.leads.read", salesSupportA.id)), "Sales Manager scope exposed an unrelated CRM team.");
+    assert(!(await permission(salesRepA, "crm.leads.read", salesManagerA.id)), "Sales Rep own scope exposed a teammate's record.");
+  });
+
+  await test("profile assignment and revocation enforce delegation, tenant, membership and self-service boundaries", async () => {
+    const selfAssignment = await adminA.client.rpc("crm_assign_profile_bundle", {
+      _company_id: companyA, _user_id: adminA.id, _profile: "crm_viewer",
+    });
+    assert(selfAssignment.error, "Company Admin self-assigned a CRM profile.");
+    const selfSingleAssignment = await adminA.client.rpc("crm_assign_profile", {
+      _company_id: companyA, _user_id: adminA.id, _profile: "sales_rep", _module_key: "leads", _scope: "own",
+    });
+    assert(selfSingleAssignment.error, "Company Admin self-assigned an individual CRM permission.");
+    const selfBundleRevocation = await adminA.client.rpc("crm_revoke_profile_bundle", {
+      _company_id: companyA, _user_id: adminA.id, _profile: "sales_rep",
+    });
+    assert(selfBundleRevocation.error, "Company Admin revoked their own CRM profile.");
+    const inactiveAssignment = await adminA.client.rpc("crm_assign_profile_bundle", {
+      _company_id: companyA, _user_id: inactiveA.id, _profile: "sales_rep",
+    });
+    assert(inactiveAssignment.error, "An inactive company member received a CRM profile.");
+    const crossCompanyAssignment = await adminA.client.rpc("crm_assign_profile_bundle", {
+      _company_id: companyA, _user_id: staffB.id, _profile: "sales_rep",
+    });
+    assert(crossCompanyAssignment.error, "A user from another company received a CRM profile.");
+    const managerAdminAssignment = await salesManagerA.client.rpc("crm_assign_profile_bundle", {
+      _company_id: companyA, _user_id: salesRepA.id, _profile: "crm_admin",
+    });
+    assert(managerAdminAssignment.error, "Sales Manager granted CRM Admin privileges.");
+    const managerAdminSingleAssignment = await salesManagerA.client.rpc("crm_assign_profile", {
+      _company_id: companyA, _user_id: salesRepA.id, _profile: "crm_admin", _module_key: "crm", _scope: "team",
+    });
+    assert(managerAdminSingleAssignment.error, "Sales Manager granted CRM Admin privileges through individual assignment.");
+    const managerCompanyScopeAssignment = await salesManagerA.client.rpc("crm_assign_profile_bundle", {
+      _company_id: companyA, _user_id: salesRepA.id, _profile: "crm_viewer",
+    });
+    assert(managerCompanyScopeAssignment.error, "Sales Manager granted company-wide CRM access.");
+    const crmAdminCompanyScopeAssignment = await crmAdminA.client.rpc("crm_assign_profile", {
+      _company_id: companyA, _user_id: salesRepA.id, _profile: "sales_rep", _scope: "company", _module_key: "leads",
+    });
+    assert(crmAdminCompanyScopeAssignment.error, "CRM Admin granted a scope not present in the approved profile catalogue.");
+    const crmAdminAdminAssignment = await crmAdminA.client.rpc("crm_assign_profile_bundle", {
+      _company_id: companyA, _user_id: salesRepA.id, _profile: "crm_admin",
+    });
+    assert(crmAdminAdminAssignment.error, "CRM Admin delegated CRM Admin privileges.");
+    const directPermissionWrite = await crmAdminA.client.from("crm_profile_permissions").insert({
+      profile: "crm_viewer", module_key: "deals", permission_key: "crm.deals.write", scope: "company",
+    });
+    assert(directPermissionWrite.error, "A CRM Admin modified the fixed CRM permission catalogue directly.");
+    const directAppRoleWrite = await crmAdminA.client.from("user_roles").insert({
+      company_id: companyA, user_id: salesRepA.id, role: "company_admin",
+    });
+    assert(directAppRoleWrite.error, "A CRM Admin modified company application roles.");
+
+    const singleAssignment = await adminA.client.rpc("crm_assign_profile", {
+      _company_id: companyA, _user_id: salesRepA.id, _profile: "sales_rep", _scope: "own", _module_key: "settings",
+    });
+    assert(singleAssignment.error, "A single-profile assignment accepted an unsupported module/scope pair.");
+    const revoked = await adminA.client.rpc("crm_revoke_profile_bundle", {
+      _company_id: companyA, _user_id: crmViewerA.id, _profile: "crm_viewer",
+    });
+    assert(!revoked.error && Number(revoked.data) > 0,
+      `Company Admin could not revoke a complete CRM profile bundle: ${revoked.error?.message ?? "no assignments removed"}`);
+    const viewerAccessAfterRevocation = await crmViewerA.client.rpc("crm_has_permission", {
+      _company_id: companyA, _permission: "crm.access",
+    });
+    assert(!viewerAccessAfterRevocation.error && viewerAccessAfterRevocation.data === false,
+      "Revoking the CRM Viewer bundle did not remove CRM access.");
+  });
 
   await test("custom date fields reject impossible dates without raising cast errors", async () => {
     const [customizePermission, customRecordsReadPermission] = await Promise.all([
@@ -251,22 +378,65 @@ try {
     });
     assert(!field.error, `Could not create date field fixture: ${field.error?.message ?? "unknown error"}`);
 
-    const validDate = await crmAdminA.client.from("crm_custom_records").insert({
-      company_id: companyA,
-      module_key: moduleKey,
-      values: { title: "Valid date fixture", event_date: "2026-12-21" },
-      owner_id: crmAdminA.id,
-    }).select("id").single();
-    assert(!validDate.error && validDate.data, `A valid ISO date was rejected: ${validDate.error?.message ?? "no row returned"}`);
+    const defaultLayout = await crmAdminA.client.from("crm_layouts").select("field_order").eq("company_id", companyA).eq("module_key", moduleKey).eq("name", "Default").single();
+    assert(!defaultLayout.error && Array.isArray(defaultLayout.data?.field_order) && defaultLayout.data.field_order.includes("event_date"),
+      `The default layout did not include its new field: ${defaultLayout.error?.message ?? "field absent"}`);
+    const savedLayout = await crmAdminA.client.from("crm_layouts").insert({
+      company_id: companyA, module_key: moduleKey, name: "Event review", field_order: ["event_date"],
+    }).select("name,field_order").single();
+    assert(!savedLayout.error && savedLayout.data?.name === "Event review" && savedLayout.data.field_order?.[0] === "event_date",
+      `A named custom layout did not persist: ${savedLayout.error?.message ?? "layout mismatch"}`);
+    const invalidLayout = await crmAdminA.client.from("crm_layouts").insert({
+      company_id: companyA, module_key: moduleKey, name: "Invalid layout", field_order: ["unknown_field"],
+    });
+    assert(invalidLayout.error, "A saved layout accepted a field that does not exist in its module.");
+    const validDate = await crmAdminA.client.rpc("crm_save_custom_record", {
+      _company_id: companyA, _module_key: moduleKey, _record_id: null,
+      _values: { title: "Valid date fixture", event_date: "2026-12-21" },
+    });
+    assert(!validDate.error && typeof validDate.data === "string", `A valid ISO date was rejected: ${validDate.error?.message ?? "no row returned"}`);
 
-    const invalidDate = await crmAdminA.client.from("crm_custom_records").insert({
-      company_id: companyA,
-      module_key: moduleKey,
-      values: { title: "Invalid date fixture", event_date: "2026-02-30" },
-      owner_id: crmAdminA.id,
+    const invalidDate = await crmAdminA.client.rpc("crm_save_custom_record", {
+      _company_id: companyA, _module_key: moduleKey, _record_id: null,
+      _values: { title: "Invalid date fixture", event_date: "2026-02-30" },
     });
     assert(invalidDate.error?.message.includes("Invalid value for custom field event_date"),
       `An impossible date did not fail through custom-field validation: ${invalidDate.error?.message ?? "insert succeeded"}`);
+
+    const override = await crmAdminA.client.from("crm_custom_field_permissions").insert({
+      company_id: companyA, module_key: moduleKey, field_key: "event_date", profile: "sales_rep", can_read: false, can_write: false,
+    });
+    assert(!override.error, `Could not create field-level restriction: ${override.error?.message ?? "unknown error"}`);
+    const restrictedRecord = await admin.from("crm_custom_records").insert({
+      company_id: companyA, module_key: moduleKey, owner_id: salesRepA.id, created_by: adminA.id,
+      values: { title: "Restricted date fixture", event_date: "2026-12-22" },
+    }).select("id").single();
+    assert(!restrictedRecord.error && restrictedRecord.data, `Could not create field security fixture: ${restrictedRecord.error?.message ?? "no row returned"}`);
+    const partialUpdate = await crmAdminA.client.rpc("crm_save_custom_record", {
+      _company_id: companyA, _module_key: moduleKey, _record_id: restrictedRecord.data.id,
+      _values: { title: "Restricted date fixture updated" },
+    });
+    assert(!partialUpdate.error, `A partial custom-record update failed: ${partialUpdate.error?.message ?? "unknown error"}`);
+    const preservedValue = await admin.from("crm_custom_records").select("values").eq("id", restrictedRecord.data.id).single();
+    assert(!preservedValue.error && preservedValue.data.values?.event_date === "2026-12-22",
+      "A partial update erased a field inaccessible to the CRM user.");
+    const directJsonRead = await salesRepA.client.from("crm_custom_records").select("values").eq("id", restrictedRecord.data.id);
+    assert(directJsonRead.error, "Direct Data API access exposed custom-record JSONB despite field restrictions.");
+    const directJsonWrite = await salesRepA.client.from("crm_custom_records").update({ values: { title: "bypass" } }).eq("id", restrictedRecord.data.id);
+    assert(directJsonWrite.error, "Direct Data API access modified custom-record JSONB outside the secured RPC.");
+    const filteredRows = await salesRepA.client.rpc("crm_list_custom_records", { _company_id: companyA, _module_key: moduleKey });
+    const filteredRecord = filteredRows.data?.find((row) => row.id === restrictedRecord.data.id);
+    assert(!filteredRows.error && filteredRecord && !("event_date" in filteredRecord.values),
+      `The custom-record RPC exposed a restricted field: ${filteredRows.error?.message ?? "restricted key present"}`);
+    const forbiddenFieldWrite = await salesRepA.client.rpc("crm_save_custom_record", {
+      _company_id: companyA, _module_key: moduleKey, _record_id: restrictedRecord.data.id,
+      _values: { event_date: "2026-12-23" },
+    });
+    assert(forbiddenFieldWrite.error, "Custom record RPC accepted a field write denied by the profile override.");
+    const forgedAudit = await salesRepA.client.from("crm_settings_audit").insert({
+      company_id: companyA, action: "forged", entity_type: "crm_custom_fields", entity_id: "fake",
+    });
+    assert(forgedAudit.error, "An ordinary CRM user forged a settings audit event.");
   });
   const superRole = await admin.from("user_roles").insert({
     company_id: null,
@@ -1121,6 +1291,10 @@ try {
       created_by: adminA.id,
     }).select("id").single();
     assert(!dealContact.error && dealContact.data, `Could not create CRM contact fixture for deal access test: ${dealContact.error?.message ?? "no row returned"}`);
+    const dealOwnerCannotReadCoworkerContact = await staffA.client.from("crm_contacts")
+      .select("id").eq("id", dealContact.data.id);
+    assert(!dealOwnerCannotReadCoworkerContact.error && dealOwnerCannotReadCoworkerContact.data?.length === 0,
+      "Deal ownership exposed a coworker's contact outside its deal activity relationship.");
 
     const contactLinkedActivity = await staffA.client.from("crm_activities").insert({
       company_id: companyA,
@@ -1172,6 +1346,30 @@ try {
     }).select("id").single();
     assert(mismatchedContactActivity.error,
       "A deal activity accepted a contact belonging to a different customer account.");
+
+    const crossCompanyContact = await admin.from("crm_contacts").insert({
+      company_id: companyB,
+      customer_id: crossCompanyCustomer,
+      full_name: `Contact from another company ${randomUUID()}`,
+      assigned_user_id: staffB.id,
+      is_primary: false,
+      is_active: true,
+      created_by: staffB.id,
+    }).select("id").single();
+    assert(!crossCompanyContact.error && crossCompanyContact.data,
+      `Could not create cross-company contact fixture: ${crossCompanyContact.error?.message ?? "no row returned"}`);
+    const crossCompanyContactActivity = await staffA.client.from("crm_activities").insert({
+      company_id: companyA,
+      deal_id: staffOwnedDealId,
+      lead_id: null,
+      customer_id: dealAccount,
+      contact_id: crossCompanyContact.data.id,
+      assigned_user_id: staffA.id,
+      activity_type: "Note",
+      subject: `Cross-company contact should be rejected ${randomUUID()}`,
+    });
+    assert(crossCompanyContactActivity.error, "A deal activity linked a contact from another company.");
+
     const accountChangeBlocked = await admin.from("crm_deals")
       .update({ account_id: financeCustomer }).eq("id", staffOwnedDealId);
     assert(accountChangeBlocked.error, "The deal account changed after a deal-linked activity was recorded.");
@@ -1223,6 +1421,9 @@ try {
 
     const reparent = await staffA.client.from("crm_activities").update({ deal_id: adminAssignedDealId }).eq("id", staffCreated.data.id);
     assert(reparent.error, "An authenticated user changed the deal parent of an existing activity.");
+    const reparentContact = await staffA.client.from("crm_activities")
+      .update({ contact_id: mismatchedAccountContact.data.id }).eq("id", contactLinkedActivity.data.id);
+    assert(reparentContact.error, "An authenticated user changed the contact parent of an existing activity.");
   });
   console.log(`CRM database authorization tests passed: ${passed}`);
 } finally {
