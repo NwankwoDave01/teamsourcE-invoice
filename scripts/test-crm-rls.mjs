@@ -78,6 +78,14 @@ async function createUser(label) {
     throw new Error(`Could not create isolated local auth fixture (${label}): ${error?.message ?? "user was not returned"}`);
   }
   fixtures.users.push(data.user.id);
+  const provisionedCompany = await admin.from("companies").select("id")
+    .eq("created_by", data.user.id).maybeSingle();
+  if (provisionedCompany.error || !provisionedCompany.data?.id) {
+    throw new Error(`Could not locate the isolated company provisioned for auth fixture (${label}): ${provisionedCompany.error?.message ?? "company not found"}`);
+  }
+  if (!fixtures.companies.includes(provisionedCompany.data.id)) {
+    fixtures.companies.push(provisionedCompany.data.id);
+  }
   const client = userClient();
   const signedIn = await client.auth.signInWithPassword({ email, password });
   if (signedIn.error || !signedIn.data.user) throw new Error(`Could not authenticate local fixture (${label}).`);
@@ -145,18 +153,46 @@ async function createCustomer(companyId, values = {}) {
 
 async function cleanup() {
   const failures = [];
+  const errorDescription = (error) => [
+    error?.code,
+    error?.message,
+    error?.details,
+    error?.hint,
+  ].filter(Boolean).join(" | ") || "unknown error";
+
   const remove = async (label, query) => {
     const { error } = await query;
-    if (error) failures.push(`${label} (${error.code ?? "unknown error"})`);
+    if (error) failures.push(`${label} (${errorDescription(error)})`);
   };
 
   for (const companyId of fixtures.companies) {
+    // Remove activity/deal records before their customer, contact and pipeline parents.
     await remove("CRM activities", admin.from("crm_activities").delete().eq("company_id", companyId));
-    // Deals restrict account deletion, so remove them before contacts and customers.
     await remove("CRM deals", admin.from("crm_deals").delete().eq("company_id", companyId));
+
+    // Phase 3B tables reference pipelines/stages and must be cleared first.
+    await remove("CRM pipeline stage requirements", admin.from("crm_pipeline_stage_requirements").delete().eq("company_id", companyId));
+    await remove("CRM pipeline board preferences", admin.from("crm_pipeline_board_preferences").delete().eq("company_id", companyId));
     await remove("CRM pipelines", admin.from("crm_pipelines").delete().eq("company_id", companyId));
-    // Clear the lead-to-contact references before deleting contacts and leads.
-    await remove("reset converted CRM lead contact links", admin.from("crm_leads").update({
+
+    // Saved-view favourites reference saved views.
+    await remove("CRM saved-view favourites", admin.from("crm_saved_view_preferences").delete().eq("company_id", companyId));
+    await remove("CRM saved views", admin.from("crm_saved_views").delete().eq("company_id", companyId));
+
+    // Phase 4 custom records and permissions depend on the custom metadata.
+    await remove("CRM custom records", admin.from("crm_custom_records").delete().eq("company_id", companyId));
+    await remove("CRM custom-field permissions", admin.from("crm_custom_field_permissions").delete().eq("company_id", companyId));
+    await remove("CRM custom layouts", admin.from("crm_layouts").delete().eq("company_id", companyId));
+    await remove("CRM custom fields", admin.from("crm_custom_fields").delete().eq("company_id", companyId));
+    await remove("CRM custom modules", admin.from("crm_custom_modules").delete().eq("company_id", companyId));
+
+    // Profile/team rows have settings-audit triggers and user foreign keys.
+    await remove("CRM team members", admin.from("crm_team_members").delete().eq("company_id", companyId));
+    await remove("CRM teams", admin.from("crm_teams").delete().eq("company_id", companyId));
+    await remove("CRM profile assignments", admin.from("crm_profile_assignments").delete().eq("company_id", companyId));
+
+    // Clear converted lead references before deleting contact/customer parents.
+    await remove("reset converted CRM lead links", admin.from("crm_leads").update({
       email: null,
       status: "Qualified",
       converted_customer_id: null,
@@ -166,12 +202,18 @@ async function cleanup() {
     await remove("CRM contacts", admin.from("crm_contacts").delete().eq("company_id", companyId));
     await remove("CRM leads", admin.from("crm_leads").delete().eq("company_id", companyId));
     await remove("customers", admin.from("customers").delete().eq("company_id", companyId));
+
+    // Invitations may retain auth-user references; remove them before deleting users.
+    await remove("company invitations", admin.from("company_invitations").delete().eq("company_id", companyId));
     await remove("company audit rows", admin.from("audit_logs").delete().eq("company_id", companyId));
     await remove("company memberships", admin.from("company_members").delete().eq("company_id", companyId));
     await remove("company roles", admin.from("user_roles").delete().eq("company_id", companyId));
-    // New companies receive an accounting setup through a database trigger. Those
-    // rows deliberately use RESTRICT foreign keys, so remove only this test
-    // company's seeded accounting setup in dependency order before deleting it.
+
+    // Deletes above can emit settings-audit events. Remove the audit rows only
+    // after all audited CRM settings/team/profile changes have been cleaned.
+    await remove("CRM settings audit rows", admin.from("crm_settings_audit").delete().eq("company_id", companyId));
+
+    // New companies seed accounting defaults; these tables use RESTRICT FKs.
     await remove("seeded inventory locations", admin.from("accounting_inventory_locations").delete().eq("company_id", companyId));
     await remove("seeded accounting periods", admin.from("accounting_periods").delete().eq("company_id", companyId));
     await remove("seeded fiscal years", admin.from("accounting_fiscal_years").delete().eq("company_id", companyId));
@@ -180,14 +222,15 @@ async function cleanup() {
     await remove("seeded accounting settings", admin.from("accounting_settings").delete().eq("company_id", companyId));
     await remove("company", admin.from("companies").delete().eq("id", companyId));
   }
+
   for (const userId of fixtures.users) {
     await remove("user roles", admin.from("user_roles").delete().eq("user_id", userId));
     const { error } = await admin.auth.admin.deleteUser(userId);
-    if (error) failures.push(`auth user (${error.status ?? "unknown error"})`);
+    if (error) failures.push(`auth user (${error.status ?? "unknown status"} | ${error.message ?? "unknown error"})`);
   }
 
   if (failures.length) {
-    throw new Error(`Local CRM fixture cleanup failed at: ${[...new Set(failures)].join(", ")}.`);
+    throw new Error(`Local CRM fixture cleanup failed at: ${[...new Set(failures)].join("; ")}.`);
   }
 }
 
