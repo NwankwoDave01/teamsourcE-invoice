@@ -475,33 +475,44 @@ try {
     assert(invalidDate.error?.message.includes("Invalid value for custom field event_date"),
       `An impossible date did not fail through custom-field validation: ${invalidDate.error?.message ?? "insert succeeded"}`);
 
+    const salesRepCustomRecordWrite = await salesRepA.client.rpc("crm_has_permission", {
+      _company_id: companyA, _permission: "crm.custom_records.write", _record_user_id: salesRepA.id,
+    });
+    assert(!salesRepCustomRecordWrite.error && salesRepCustomRecordWrite.data === true,
+      `Sales Rep fixture lacks own custom-record write permission: ${salesRepCustomRecordWrite.error?.message ?? "permission was false"}`);
+    const restrictedRecord = await salesRepA.client.rpc("crm_save_custom_record", {
+      _company_id: companyA, _module_key: moduleKey, _record_id: null,
+      _values: { title: "Restricted date fixture", event_date: "2026-12-22" },
+    });
+    assert(!restrictedRecord.error && typeof restrictedRecord.data === "string",
+      `Could not create field security fixture through the authenticated CRM RPC: ${restrictedRecord.error?.message ?? "no record ID returned"}`);
+    const restrictedRecordId = restrictedRecord.data;
+    const restrictedRecordOwner = await readField("crm_custom_records", restrictedRecordId, "owner_id");
+    assert(restrictedRecordOwner === salesRepA.id,
+      "The authenticated Sales Rep custom-record fixture was not owned by that Sales Rep.");
+
     const override = await crmAdminA.client.from("crm_custom_field_permissions").insert({
       company_id: companyA, module_key: moduleKey, field_key: "event_date", profile: "sales_rep", can_read: false, can_write: false,
     });
     assert(!override.error, `Could not create field-level restriction: ${override.error?.message ?? "unknown error"}`);
-    const restrictedRecord = await admin.from("crm_custom_records").insert({
-      company_id: companyA, module_key: moduleKey, owner_id: salesRepA.id, created_by: adminA.id,
-      values: { title: "Restricted date fixture", event_date: "2026-12-22" },
-    }).select("id").single();
-    assert(!restrictedRecord.error && restrictedRecord.data, `Could not create field security fixture: ${restrictedRecord.error?.message ?? "no row returned"}`);
     const partialUpdate = await crmAdminA.client.rpc("crm_save_custom_record", {
-      _company_id: companyA, _module_key: moduleKey, _record_id: restrictedRecord.data.id,
+      _company_id: companyA, _module_key: moduleKey, _record_id: restrictedRecordId,
       _values: { title: "Restricted date fixture updated" },
     });
     assert(!partialUpdate.error, `A partial custom-record update failed: ${partialUpdate.error?.message ?? "unknown error"}`);
-    const preservedValue = await admin.from("crm_custom_records").select("values").eq("id", restrictedRecord.data.id).single();
+    const preservedValue = await admin.from("crm_custom_records").select("values").eq("id", restrictedRecordId).single();
     assert(!preservedValue.error && preservedValue.data.values?.event_date === "2026-12-22",
       "A partial update erased a field inaccessible to the CRM user.");
-    const directJsonRead = await salesRepA.client.from("crm_custom_records").select("values").eq("id", restrictedRecord.data.id);
+    const directJsonRead = await salesRepA.client.from("crm_custom_records").select("values").eq("id", restrictedRecordId);
     assert(directJsonRead.error, "Direct Data API access exposed custom-record JSONB despite field restrictions.");
-    const directJsonWrite = await salesRepA.client.from("crm_custom_records").update({ values: { title: "bypass" } }).eq("id", restrictedRecord.data.id);
+    const directJsonWrite = await salesRepA.client.from("crm_custom_records").update({ values: { title: "bypass" } }).eq("id", restrictedRecordId);
     assert(directJsonWrite.error, "Direct Data API access modified custom-record JSONB outside the secured RPC.");
     const filteredRows = await salesRepA.client.rpc("crm_list_custom_records", { _company_id: companyA, _module_key: moduleKey });
-    const filteredRecord = filteredRows.data?.find((row) => row.id === restrictedRecord.data.id);
+    const filteredRecord = filteredRows.data?.find((row) => row.id === restrictedRecordId);
     assert(!filteredRows.error && filteredRecord && !("event_date" in filteredRecord.values),
       `The custom-record RPC exposed a restricted field: ${filteredRows.error?.message ?? "restricted key present"}`);
     const forbiddenFieldWrite = await salesRepA.client.rpc("crm_save_custom_record", {
-      _company_id: companyA, _module_key: moduleKey, _record_id: restrictedRecord.data.id,
+      _company_id: companyA, _module_key: moduleKey, _record_id: restrictedRecordId,
       _values: { event_date: "2026-12-23" },
     });
     assert(forbiddenFieldWrite.error, "Custom record RPC accepted a field write denied by the profile override.");
@@ -511,7 +522,7 @@ try {
     assert(!archivedField.error && archivedField.data === true,
       `CRM Admin could not archive a custom field: ${archivedField.error?.message ?? "no field archived"}`);
     const retainedArchivedValue = await admin.from("crm_custom_records").select("values")
-      .eq("id", restrictedRecord.data.id).single();
+      .eq("id", restrictedRecordId).single();
     assert(!retainedArchivedValue.error && retainedArchivedValue.data.values?.event_date === "2026-12-22",
       "Archiving a custom field erased previously saved record data.");
     const restoredField = await crmAdminA.client.rpc("crm_restore_custom_field", {

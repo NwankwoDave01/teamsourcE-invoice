@@ -103,6 +103,15 @@ describe("CRM Phase 4 access control", () => {
     expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_list_custom_fields");
     expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_list_custom_records");
     expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_save_custom_record");
+    const fieldSecurityFixture = runtimeRls.slice(
+      runtimeRls.indexOf('const restrictedRecord = await salesRepA.client.rpc("crm_save_custom_record"'),
+      runtimeRls.indexOf('const partialUpdate = await crmAdminA.client.rpc("crm_save_custom_record"'),
+    );
+    expect(fieldSecurityFixture).toContain('salesRepA.client.rpc("crm_save_custom_record"');
+    expect(fieldSecurityFixture).toContain('restrictedRecordOwner === salesRepA.id');
+    expect(fieldSecurityFixture).not.toContain('admin.from("crm_custom_records").insert');
+    expect(fieldSecurityFixture.indexOf("crm_save_custom_record"))
+      .toBeLessThan(fieldSecurityFixture.indexOf("crm_custom_field_permissions"));
     expect(migration).toMatch(/REVOKE ALL ON public\.crm_custom_records FROM authenticated/);
     expect(migration).toMatch(/crm_custom_field_allowed\(r\.company_id,r\.module_key,k\.key,r\.owner_id,false\)/);
     expect(migration).toMatch(/Write access to custom field % is not permitted/);
