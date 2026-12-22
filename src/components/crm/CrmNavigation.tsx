@@ -6,6 +6,7 @@ import {
   ContactRound,
   GitBranch,
   LayoutDashboard,
+  Package,
   TrendingUp,
   Users,
   Clock3,
@@ -38,6 +39,11 @@ const pipelineTab: CrmTab = {
   to: "/app/crm/pipelines",
   icon: GitBranch,
 };
+const customModulesTab: CrmTab = {
+  label: "Custom Modules",
+  to: "/app/crm/custom-modules",
+  icon: Package,
+};
 
 export function CrmNavigation() {
   const { roles } = useAuth();
@@ -48,12 +54,14 @@ export function CrmNavigation() {
     roles.includes("finance_officer");
 
   const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
+  const canReadCustomRecords = Boolean(crmAccess.data?.canReadCustomRecords);
 
   const tabs: CrmTab[] = [
     ...baseTabs.slice(0, 2),
     ...(canViewAccounts ? [accountTab] : []),
     ...baseTabs.slice(2),
     ...(canManagePipelines ? [pipelineTab] : []),
+    ...(canReadCustomRecords ? [customModulesTab] : []),
   ];
 
   return (

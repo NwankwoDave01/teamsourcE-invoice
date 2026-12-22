@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmActivity, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactActivitiesPage, useCrmContactDetail } from "@/hooks/useCrmContactDetails";
@@ -39,10 +40,11 @@ export default function CrmContactDetails() {
   const updateActivity = useUpdateCrmActivity();
   const [formOpen, setFormOpen] = useState(false);
   const contact = contactQuery.data?.contact ?? null;
+  const assignmentTargets = useCrmAssignmentTargets("crm.contacts.assign", contact?.assigned_user_id);
   const account = contactQuery.data?.account ?? null;
   const activities = activitiesQuery.data?.rows ?? [];
   const activityCount = activitiesQuery.data?.totalCount ?? 0;
-  const canAssign = roles.includes("company_admin") || crmAccess.data?.profiles.includes("crm_admin") === true;
+  const canAssign = (assignmentTargets.data?.length ?? 0) > 0;
   const teamManager = crmAccess.data?.profiles.includes("sales_manager") === true;
   const ownProfile = crmAccess.data?.profiles.some((profile) => ["sales_rep", "sales_support"].includes(profile)) === true;
   const canEdit = canAssign || teamManager || (contact?.assigned_user_id === user?.id && (roles.includes("staff_user") || ownProfile));
@@ -110,13 +112,13 @@ export default function CrmContactDetails() {
               : activities.length === 0 ? <p className="py-6 text-sm text-muted-foreground">No activities have been recorded for this contact yet.</p>
               : activities.map((activity) => <div key={activity.id} className="flex flex-col gap-3 border-b border-border pb-3 last:border-0 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Clock3 className="h-4 w-4 text-muted-foreground" /><span className="font-medium">{activity.subject}</span><Badge variant="outline">{activity.activity_type}</Badge><Badge variant={activity.completed_at ? "outline" : "secondary"}>{activity.completed_at ? "Completed" : "Open"}</Badge></div><p className="mt-1 text-sm text-muted-foreground">{activity.details || "No additional details."}</p><p className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground"><CalendarClock className="h-3.5 w-3.5" />{activity.due_at ? dateLabel(activity.due_at) : `Logged ${dateLabel(activity.created_at)}`}</p></div>
-                {!activity.completed_at && (roles.includes("company_admin") || (roles.includes("staff_user") && activity.assigned_user_id === user?.id) || (roles.includes("finance_officer") && activity.created_by === user?.id)) && <Button size="sm" variant="outline" disabled={updateActivity.isPending} onClick={() => void markComplete(activity.id)}><Check data-icon="inline-start" />Mark complete</Button>}
+                {!activity.completed_at && (roles.includes("company_admin") || (roles.includes("staff_user") && activity.assigned_user_id === user?.id) || (roles.includes("finance_officer") && activity.created_by === user?.id) || crmAccess.data?.profiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile))) && <Button size="sm" variant="outline" disabled={updateActivity.isPending} onClick={() => void markComplete(activity.id)}><Check data-icon="inline-start" />Mark complete</Button>}
               </div>)}
             <CrmPagination page={page} pageSize={pageSize} totalCount={activityCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
           </CardContent>
         </Card>
       </main>
-      <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={contact} members={members} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={updateContact.isPending} onSave={saveContact} />
+      <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={contact} members={assignmentTargets.data ?? []} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={updateContact.isPending} onSave={saveContact} />
     </div>
   );
 }

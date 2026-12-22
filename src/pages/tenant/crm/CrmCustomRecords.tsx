@@ -35,7 +35,7 @@ export default function CrmCustomRecords() {
   });
   const layouts = useQuery({
     queryKey: ["crm-usable-layouts", companyId, moduleKey], enabled: !!companyId && !!moduleKey,
-    queryFn: async () => { const { data, error } = await supabase.from("crm_layouts").select("id,name,field_order").eq("company_id", companyId!).eq("module_key", moduleKey).order("name"); if (error) throw error; return (data ?? []).map((row) => ({ ...row, field_order: Array.isArray(row.field_order) ? row.field_order.map(String) : [] })) as Layout[]; },
+    queryFn: async () => { const { data, error } = await supabase.rpc("crm_list_custom_layouts", { _company_id: companyId!, _module_key: moduleKey, _owner_id: user!.id }); if (error) throw error; return (data ?? []).map((row) => ({ ...row, field_order: Array.isArray(row.field_order) ? row.field_order.map(String) : [] })) as Layout[]; },
   });
   const records = useQuery({
     queryKey: ["crm-usable-records", companyId, moduleKey], enabled: !!companyId && !!moduleKey,

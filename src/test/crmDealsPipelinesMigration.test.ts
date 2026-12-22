@@ -84,7 +84,8 @@ describe("CRM Phase 2 deals and pipelines migration contract", () => {
     expect(sidebar).toMatch(/useCrmAccess/);
     expect(sidebar).toMatch(/canManagePipelines = Boolean\(crmAccess\.data\?\.canManagePipelines\)/);
     expect(sidebar).toMatch(/child\.url !== "\/app\/crm\/pipelines" \|\| canManagePipelines/);
-    expect(dealsPage).toMatch(/member\.role === "company_admin" \|\| member\.role === "staff_user"/);
+    expect(dealsPage).toContain('useCrmAssignmentTargets("crm.deals.assign")');
+    expect(dealsPage).toContain("assignmentTargets.data ?? []");
     const pipelinesPage = readProjectFile("src/pages/tenant/crm/CrmPipelines.tsx");
     expect(pipelinesPage).toMatch(/disabled=\{!canManage \|\| stage\.is_won \|\| stage\.is_lost\}/);
     expect(pipelinesPage).toContain("Pipeline configuration requires CRM pipeline-management access.");

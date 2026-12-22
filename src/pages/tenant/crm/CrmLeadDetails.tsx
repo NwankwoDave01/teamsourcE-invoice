@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmActivity, useUpdateCrmLead, type CrmLeadInput } from "@/hooks/useCrm";
 import { useCrmLeadDetail, useCrmLeadNextAction, useCrmLeadTimeline } from "@/hooks/useCrmRecordDetails";
@@ -41,6 +42,8 @@ export default function CrmLeadDetails() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [conversionOpen, setConversionOpen] = useState(false);
   const lead = detailQuery.data?.lead ?? null;
+  const assignmentTargetsQuery = useCrmAssignmentTargets("crm.leads.assign", lead?.assigned_user_id ?? null, Boolean(lead));
+  const assignmentTargets = assignmentTargetsQuery.data ?? [];
   const members = teamQuery.data?.members ?? emptyMembers;
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
@@ -48,7 +51,7 @@ export default function CrmLeadDetails() {
   const crmProfiles = crmAccess.data?.profiles ?? [];
   const canEdit = Boolean(lead && lead.status !== "Converted" && (isAdmin || crmProfiles.includes("crm_admin") || crmProfiles.includes("sales_manager") || ((isStaff || crmProfiles.includes("sales_rep")) && lead.assigned_user_id === user?.id)));
   const canConvert = Boolean(lead && !isFinanceOfficer && lead.status !== "Converted" && lead.status !== "Unqualified"
-    && (isAdmin || (isStaff && lead.assigned_user_id === user?.id)));
+    && (isAdmin || crmProfiles.includes("crm_admin") || crmProfiles.includes("sales_manager") || ((isStaff || crmProfiles.includes("sales_rep")) && lead.assigned_user_id === user?.id)));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const activities = timelineQuery.data ?? [];
 
@@ -183,7 +186,7 @@ export default function CrmLeadDetails() {
           </CardContent>
         </Card>
       </main>
-      <CrmLeadFormDialog open={editOpen} onOpenChange={setEditOpen} lead={lead} members={members} currentUserId={user?.id ?? ""} canAssign={isAdmin} isPending={updateLead.isPending} onSave={saveLead} />
+      <CrmLeadFormDialog open={editOpen} onOpenChange={setEditOpen} lead={lead} members={assignmentTargets} currentUserId={user?.id ?? ""} canAssign={assignmentTargets.length > 0} isPending={updateLead.isPending} onSave={saveLead} />
       <CrmActivityFormDialog open={activityOpen} onOpenChange={setActivityOpen} allowCustomerActivities={false} allowContactActivities={false} initialLeadId={lead.id} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
       <LeadConversionDialog open={conversionOpen} onOpenChange={setConversionOpen} lead={lead} isPending={convertLead.isPending} onConvert={convert} />
     </div>

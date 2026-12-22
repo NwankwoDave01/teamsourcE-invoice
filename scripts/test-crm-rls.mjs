@@ -281,6 +281,20 @@ try {
     assert(await permission(salesManagerA, "crm.leads.read", salesRepA.id), "Sales Manager cannot read a member of the same CRM team.");
     assert(!(await permission(salesManagerA, "crm.leads.read", salesSupportA.id)), "Sales Manager scope exposed an unrelated CRM team.");
     assert(!(await permission(salesRepA, "crm.leads.read", salesManagerA.id)), "Sales Rep own scope exposed a teammate's record.");
+
+    const adminTargets = await crmAdminA.client.rpc("crm_list_assignment_targets", {
+      _company_id: companyA, _permission: "crm.deals.assign",
+    });
+    assert(!adminTargets.error && adminTargets.data.some((target) => target.user_id === salesRepA.id),
+      `CRM Admin could not find an eligible active CRM deal writer: ${adminTargets.error?.message ?? "target missing"}`);
+    assert(!adminTargets.data.some((target) => [inactiveA.id, staffB.id].includes(target.user_id)),
+      "CRM assignment target listing included an inactive or cross-company user.");
+    const managerTargets = await salesManagerA.client.rpc("crm_list_assignment_targets", {
+      _company_id: companyA, _permission: "crm.deals.assign", _current_owner: salesRepA.id,
+    });
+    assert(!managerTargets.error && managerTargets.data.some((target) => target.user_id === salesRepA.id)
+      && !managerTargets.data.some((target) => target.user_id === salesSupportA.id),
+    "Team-scoped CRM assignment crossed into an unrelated CRM team.");
   });
 
   await test("profile assignment and revocation enforce delegation, tenant, membership and self-service boundaries", async () => {
@@ -377,6 +391,18 @@ try {
       position: 0,
     });
     assert(!field.error, `Could not create date field fixture: ${field.error?.message ?? "unknown error"}`);
+    const directFieldMetadata = await salesRepA.client.from("crm_custom_fields").select("field_key")
+      .eq("company_id", companyA).eq("module_key", moduleKey);
+    const directLayoutMetadata = await salesRepA.client.from("crm_layouts").select("name")
+      .eq("company_id", companyA).eq("module_key", moduleKey);
+    const directFieldPermissionMetadata = await salesRepA.client.from("crm_custom_field_permissions").select("field_key")
+      .eq("company_id", companyA).eq("module_key", moduleKey);
+    assert(!directFieldMetadata.error && directFieldMetadata.data?.length === 0,
+      "A non-customizing CRM profile directly read custom field definitions.");
+    assert(!directLayoutMetadata.error && directLayoutMetadata.data?.length === 0,
+      "A non-customizing CRM profile directly read custom layouts.");
+    assert(!directFieldPermissionMetadata.error && directFieldPermissionMetadata.data?.length === 0,
+      "A non-customizing CRM profile directly read field permission metadata.");
 
     const defaultLayout = await crmAdminA.client.from("crm_layouts").select("field_order").eq("company_id", companyA).eq("module_key", moduleKey).eq("name", "Default").single();
     assert(!defaultLayout.error && Array.isArray(defaultLayout.data?.field_order) && defaultLayout.data.field_order.includes("event_date"),
@@ -433,6 +459,20 @@ try {
       _values: { event_date: "2026-12-23" },
     });
     assert(forbiddenFieldWrite.error, "Custom record RPC accepted a field write denied by the profile override.");
+    const archivedField = await crmAdminA.client.rpc("crm_delete_custom_field", {
+      _company_id: companyA, _module_key: moduleKey, _field_key: "event_date",
+    });
+    assert(!archivedField.error && archivedField.data === true,
+      `CRM Admin could not archive a custom field: ${archivedField.error?.message ?? "no field archived"}`);
+    const retainedArchivedValue = await admin.from("crm_custom_records").select("values")
+      .eq("id", restrictedRecord.data.id).single();
+    assert(!retainedArchivedValue.error && retainedArchivedValue.data.values?.event_date === "2026-12-22",
+      "Archiving a custom field erased previously saved record data.");
+    const restoredField = await crmAdminA.client.rpc("crm_restore_custom_field", {
+      _company_id: companyA, _module_key: moduleKey, _field_key: "event_date",
+    });
+    assert(!restoredField.error && restoredField.data === true,
+      `CRM Admin could not restore an archived custom field: ${restoredField.error?.message ?? "no field restored"}`);
     const forgedAudit = await salesRepA.client.from("crm_settings_audit").insert({
       company_id: companyA, action: "forged", entity_type: "crm_custom_fields", entity_id: "fake",
     });
@@ -903,6 +943,23 @@ try {
   });
 
   const financeCustomer = await createCustomer(companyA);
+  await test("CRM Admins can log and complete customer-account activities within the tenant", async () => {
+    const created = await crmAdminA.client.from("crm_activities").insert({
+      company_id: companyA, lead_id: null, customer_id: financeCustomer, contact_id: null, deal_id: null,
+      assigned_user_id: crmAdminA.id, activity_type: "Task", subject: `CRM Admin account activity ${randomUUID()}`,
+    }).select("id").single();
+    assert(!created.error && created.data, `CRM Admin could not log an account activity: ${created.error?.message ?? "no row returned"}`);
+    fixtures.activities.push(created.data.id);
+    const completed = await crmAdminA.client.from("crm_activities").update({ completed_at: new Date().toISOString() })
+      .eq("id", created.data.id).select("completed_at").single();
+    assert(!completed.error && completed.data?.completed_at, `CRM Admin could not complete an account activity: ${completed.error?.message ?? "no row returned"}`);
+    const foreignCustomer = await createCustomer(companyB);
+    const crossTenant = await crmAdminA.client.from("crm_activities").insert({
+      company_id: companyA, lead_id: null, customer_id: foreignCustomer, contact_id: null, deal_id: null,
+      assigned_user_id: crmAdminA.id, activity_type: "Task", subject: `Cross-tenant account activity ${randomUUID()}`,
+    });
+    assert(crossTenant.error, "CRM Admin linked a customer activity to another tenant's account.");
+  });
   await test("finance can create lead and customer activities but only edit its own activities", async () => {
     const leadSubject = `Finance lead activity ${randomUUID()}`;
     const leadCreated = await financeA.client.from("crm_activities").insert({

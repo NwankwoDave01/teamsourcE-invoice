@@ -76,7 +76,7 @@ describe("CRM Phase 4 access control", () => {
     expect(setup).not.toContain("updated_by: user?.id");
     expect(customRecordsPage).toContain("crm_list_custom_records");
     expect(customRecordsPage).toContain("crm_save_custom_record");
-    expect(customRecordsPage).toContain("crm_layouts");
+    expect(customRecordsPage).toContain('rpc("crm_list_custom_layouts"');
     expect(customRecordsPage).not.toContain('.from("crm_custom_records")');
     expect(app).toMatch(/path="crm\/custom-modules" element=\{<CrmCustomRecords \/>\}/);
   });
@@ -213,11 +213,11 @@ describe("CRM Phase 4 access control", () => {
   });
 
   it("allows Company Admins to assign deals to active CRM deal writers without company-role gating", () => {
-    const ownerHelper = migration.slice(migration.lastIndexOf("CREATE OR REPLACE FUNCTION public.crm_is_eligible_deal_owner"), migration.lastIndexOf("DROP POLICY IF EXISTS crm_leads_insert_role_scoped"));
-    expect(ownerHelper).toContain("target.status='Active'");
-    expect(ownerHelper).toContain("public.crm_has_permission(_company_id,'crm.deals.write',_candidate_user_id)");
-    expect(ownerHelper).toContain("p.permission_key='crm.deals.write'");
-    expect(ownerHelper).toContain("target.company_id=_company_id");
+    const ownerHelper = migration.slice(migration.lastIndexOf("CREATE OR REPLACE FUNCTION public.crm_is_eligible_crm_owner"), migration.lastIndexOf("CREATE OR REPLACE FUNCTION public.crm_can_assign_record"));
+    expect(ownerHelper).toContain("m.status='Active'");
+    expect(ownerHelper).toContain("_write_permission IN ('crm.leads.write','crm.contacts.write','crm.deals.write','crm.custom_records.write')");
+    expect(ownerHelper).toContain("p.permission_key=_write_permission");
+    expect(ownerHelper).toContain("m.company_id=_company_id AND m.user_id=_candidate_user_id");
     const deals = migration.slice(migration.lastIndexOf("DROP POLICY IF EXISTS crm_deals_insert_roles"), migration.lastIndexOf("-- Activity access always"));
     expect(deals).toContain("public.crm_is_eligible_deal_owner(company_id,owner_id)");
     expect(deals).toContain("public.crm_is_company_admin(company_id)");
@@ -233,5 +233,39 @@ describe("CRM Phase 4 access control", () => {
     expect(pipelineRequirementsMigration).toMatch(/CREATE POLICY crm_pipeline_stage_requirements_mfa_gate[\s\S]*?AS RESTRICTIVE FOR ALL TO authenticated/i);
     expect(pipelineRequirementsMigration).toContain("private.user_mfa_needs_aal2");
     expect(migration).toContain("public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id,'crm.pipelines.manage',NULL)");
+  });
+
+  it("keeps custom metadata restricted, filters layouts by field access, and archives values without deleting them", () => {
+    expect(migration).toContain("CREATE POLICY crm_custom_fields_read ON public.crm_custom_fields FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.customize',NULL))");
+    expect(migration).toContain("CREATE POLICY crm_layouts_read ON public.crm_layouts FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.customize',NULL))");
+    expect(migration).toMatch(/CREATE OR REPLACE FUNCTION public\.crm_list_custom_layouts[\s\S]*?crm_custom_field_allowed\([\s\S]*?f\.is_archived=false/);
+    const archive = migration.slice(migration.lastIndexOf("CREATE OR REPLACE FUNCTION public.crm_delete_custom_field"), migration.lastIndexOf("CREATE OR REPLACE FUNCTION public.crm_is_eligible_crm_owner"));
+    expect(archive).toContain("SET is_archived=true");
+    expect(archive).toContain("CREATE OR REPLACE FUNCTION public.crm_restore_custom_field");
+    expect(archive).not.toMatch(/jsonb_set|jsonb_strip_nulls|DELETE FROM public\.crm_custom_records/i);
+    expect(customRecordsPage).toContain('rpc("crm_list_custom_layouts"');
+    expect(setup).toContain("crm_restore_custom_field");
+    expect(setup).toContain("Existing record values will be retained.");
+  });
+
+  it("uses the server assignment target RPC for CRM contacts and deals and adds direct customer activity scope", () => {
+    const contactsPage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmContacts.tsx"), "utf8");
+    const contactDetails = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmContactDetails.tsx"), "utf8");
+    const dealsPage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmDeals.tsx"), "utf8");
+    const dealDetails = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmDealDetails.tsx"), "utf8");
+    expect(migration).toMatch(/CREATE OR REPLACE FUNCTION public\.crm_list_assignment_targets[\s\S]*?crm_can_assign_record\(_company_id,_permission,_current_owner,m\.user_id\)/);
+    expect(migration).toContain("crm_activities_customer_account_crm_read");
+    expect(migration).toContain("crm_activities_customer_account_crm_insert");
+    expect(migration).toContain("crm_activities_customer_account_crm_update");
+    expect(migration).toContain("public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id)");
+    for (const page of [contactsPage, contactDetails, dealsPage, dealDetails]) expect(page).toContain("useCrmAssignmentTargets");
+    expect(dealsPage).not.toContain("members.filter((member) => member.status === \"Active\" && (member.role === \"company_admin\" || member.role === \"staff_user\"))");
+  });
+
+  it("searches loaded CRM setup entities and groups the setup sections", () => {
+    expect(setup).toContain("Matching settings");
+    expect(setup).toContain("permission_key");
+    expect(setup).toContain("No matches in the settings currently loaded for this company.");
+    for (const group of ["General", "Security", "Customization", "Governance"]) expect(setup).toContain(group);
   });
 });

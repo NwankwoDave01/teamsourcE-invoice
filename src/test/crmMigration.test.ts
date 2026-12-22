@@ -75,8 +75,9 @@ describe("CRM role authorization contract", () => {
     expect(protectedRoute).toMatch(/requireCrmAccess[\s\S]*?roles\.includes\("finance_officer"\)/);
     expect(sidebar).toMatch(/roles\.includes\("company_admin"\)[\s\S]*?roles\.includes\("staff_user"\)[\s\S]*?roles\.includes\("finance_officer"\)/);
     expect(crmNavigation).toMatch(/roles\.includes\("company_admin"\).*roles\.includes\("finance_officer"\)/s);
-    expect(leadsPage).toMatch(/roles\.includes\("company_admin"\)/);
-    expect(leadsPage).toMatch(/roles\.includes\("staff_user"\) && lead\.assigned_user_id === user\?\.id/);
+    expect(leadsPage).toContain('useCrmAssignmentTargets("crm.leads.assign")');
+    expect(leadsPage).toContain("const canAssign = assignmentTargets.length > 0");
+    expect(leadsPage).toMatch(/\(roles\.includes\("staff_user"\) \|\| salesRep\) && lead\.assigned_user_id === user\?\.id/);
     expect(leadsPage).toMatch(/isFinanceOfficer/);
     expect(leadsPage).not.toMatch(/isSuperAdmin/);
     expect(activitiesPage).toMatch(/isFinanceOfficer[\s\S]*?activity\.created_by === user\?\.id/);

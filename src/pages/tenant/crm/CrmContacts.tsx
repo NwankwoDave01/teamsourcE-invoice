@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
@@ -44,6 +45,7 @@ export default function CrmContacts() {
 
   const contactsQuery = useCrmContactsPage({ search, filters, sort, page, pageSize, activeOnly: activeOnly && !containsFilterField(filters, "is_active") });
   const teamQuery = useTeam();
+  const assignmentTargets = useCrmAssignmentTargets("crm.contacts.assign");
   const createContact = useCreateCrmContact();
   const updateContact = useUpdateCrmContact();
 
@@ -53,7 +55,7 @@ export default function CrmContacts() {
   const members = teamQuery.data?.members ?? emptyMembers;
   const crmProfiles = crmAccess.data?.profiles ?? [];
   const canManage = roles.includes("company_admin") || roles.includes("staff_user") || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
-  const canAssign = roles.includes("company_admin");
+  const canAssign = (assignmentTargets.data?.length ?? 0) > 0;
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const dynamicOptions = useMemo(() => ({
     users: [
@@ -165,7 +167,7 @@ export default function CrmContacts() {
           </div>
         </div>
       </main>
-      <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={editingContact} members={members} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={createContact.isPending || updateContact.isPending} onSave={saveContact} />
+      <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={editingContact} members={assignmentTargets.data ?? []} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={createContact.isPending || updateContact.isPending} onSave={saveContact} />
     </div>
   );
 }

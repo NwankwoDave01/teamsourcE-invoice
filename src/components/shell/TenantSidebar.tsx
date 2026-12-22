@@ -86,6 +86,7 @@ export function TenantSidebar() {
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
   const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
+  const canReadCustomRecords = Boolean(crmAccess.data?.canReadCustomRecords);
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
@@ -179,7 +180,7 @@ export function TenantSidebar() {
               ? groupedMain.map((item) => item.url === "/app/crm"
                 ? {
                     ...item,
-                    children: [...item.children.filter((child) => child.url !== "/app/crm/pipelines" || canManagePipelines), { title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, end: true }, ...(crmProfiles.includes("crm_admin") || roles.includes("company_admin") ? [{ title: "CRM Setup", url: "/app/crm/setup", icon: Settings, end: true }] : [])],
+                    children: [...item.children.filter((child) => child.url !== "/app/crm/pipelines" || canManagePipelines), ...(canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, end: true }] : []), ...(crmProfiles.includes("crm_admin") || roles.includes("company_admin") ? [{ title: "CRM Setup", url: "/app/crm/setup", icon: Settings, end: true }] : [])],
                   }
                 : item)
               : groupedMain.filter((item) => item.url !== "/app/crm"))}

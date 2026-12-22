@@ -66,7 +66,7 @@ AS $$
    OR EXISTS (
      SELECT 1 FROM public.company_members m JOIN public.user_roles r ON r.user_id=m.user_id AND r.company_id=m.company_id
      WHERE m.company_id=_company_id AND m.user_id=auth.uid() AND m.status='Active'
-       AND r.role='finance_officer'::public.app_role AND _permission LIKE 'crm.%.read'
+       AND r.role='finance_officer'::public.app_role AND _permission IN ('crm.leads.read','crm.contacts.read','crm.activities.read','crm.deals.read')
    )
    OR EXISTS (
      SELECT 1 FROM public.crm_profile_assignments a JOIN public.crm_profile_permissions p
@@ -172,6 +172,7 @@ CREATE TABLE public.crm_custom_fields (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
  module_key TEXT NOT NULL, field_key TEXT NOT NULL CHECK (field_key ~ '^[a-z][a-z0-9_]{1,39}$'), label TEXT NOT NULL CHECK (char_length(btrim(label)) BETWEEN 1 AND 80),
  field_type TEXT NOT NULL CHECK (field_type IN ('text','number','date','boolean','select')), is_required BOOLEAN NOT NULL DEFAULT false,
+ is_archived BOOLEAN NOT NULL DEFAULT false,
  options JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(options)='array' AND jsonb_array_length(options)<=100), position INTEGER NOT NULL DEFAULT 0 CHECK(position BETWEEN 0 AND 500),
  created_by UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id), created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  UNIQUE(company_id,module_key,field_key)
@@ -239,7 +240,7 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.crm_custom_modules m WHERE m.company_id=NEW.company_id AND m.module_key=NEW.module_key)
  THEN RAISE EXCEPTION 'Custom module does not exist in this company'; END IF;
  IF COALESCE(jsonb_typeof(NEW."values"->'title')<>'string',true) OR COALESCE(char_length(btrim(NEW."values"->>'title')) NOT BETWEEN 1 AND 160,true) THEN RAISE EXCEPTION 'Record title is required and must be at most 160 characters'; END IF;
- FOR f IN SELECT field_key,field_type,is_required,options FROM public.crm_custom_fields WHERE company_id=NEW.company_id AND module_key=NEW.module_key LOOP
+ FOR f IN SELECT field_key,field_type,is_required,options FROM public.crm_custom_fields WHERE company_id=NEW.company_id AND module_key=NEW.module_key AND is_archived=false LOOP
    v:=NEW."values"->f.field_key;
    IF f.is_required AND (v IS NULL OR v='null'::jsonb OR (jsonb_typeof(v)='string' AND btrim(v#>>'{}')='')) THEN RAISE EXCEPTION 'Required custom field % is missing',f.field_key; END IF;
    IF v IS NOT NULL AND v<>'null'::jsonb AND NOT (CASE f.field_type
@@ -257,16 +258,40 @@ CREATE TRIGGER crm_custom_record_validate BEFORE INSERT OR UPDATE ON public.crm_
 CREATE OR REPLACE FUNCTION public.crm_delete_custom_field(_company_id UUID,_module_key TEXT,_field_key TEXT)
 RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
+DECLARE v_changed BOOLEAN;
 BEGIN
  IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
  IF NOT public.crm_has_permission(_company_id,'crm.customize',NULL) THEN RAISE EXCEPTION 'CRM customization is not permitted'; END IF;
- UPDATE public.crm_custom_fields SET is_required=false WHERE company_id=_company_id AND module_key=_module_key AND field_key=_field_key;
- UPDATE public.crm_custom_records SET "values"="values"-_field_key WHERE company_id=_company_id AND module_key=_module_key AND "values" ? _field_key;
- UPDATE public.crm_layouts l SET field_order=COALESCE((SELECT jsonb_agg(item.value ORDER BY item.ordinality) FROM jsonb_array_elements(l.field_order) WITH ORDINALITY AS item(value,ordinality) WHERE item.value<>to_jsonb(_field_key)),'[]'::jsonb),updated_at=now()
- WHERE l.company_id=_company_id AND l.module_key=_module_key AND l.field_order @> jsonb_build_array(_field_key);
- DELETE FROM public.crm_custom_fields WHERE company_id=_company_id AND module_key=_module_key AND field_key=_field_key;
- RETURN FOUND;
+ UPDATE public.crm_custom_fields SET is_archived=true WHERE company_id=_company_id AND module_key=_module_key AND field_key=_field_key AND is_archived=false;
+ v_changed:=FOUND;
+ RETURN v_changed;
 END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_restore_custom_field(_company_id UUID,_module_key TEXT,_field_key TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_changed BOOLEAN;
+BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF NOT public.crm_has_permission(_company_id,'crm.customize',NULL) THEN RAISE EXCEPTION 'CRM customization is not permitted'; END IF;
+ UPDATE public.crm_custom_fields SET is_archived=false WHERE company_id=_company_id AND module_key=_module_key AND field_key=_field_key AND is_archived=true;
+ v_changed:=FOUND;
+ RETURN v_changed;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_is_eligible_crm_owner(_company_id UUID,_candidate_user_id UUID,_write_permission TEXT)
+RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = '' AS $$
+ SELECT auth.uid() IS NOT NULL
+  AND EXISTS(SELECT 1 FROM public.company_members actor WHERE actor.company_id=_company_id AND actor.user_id=auth.uid() AND actor.status='Active')
+  AND private.current_authenticated_session_is_active(auth.uid())
+  AND (NOT private.user_mfa_needs_aal2(auth.uid()) OR COALESCE(auth.jwt()->>'aal','')='aal2')
+  AND _candidate_user_id IS NOT NULL
+  AND _write_permission IN ('crm.leads.write','crm.contacts.write','crm.deals.write','crm.custom_records.write')
+  AND EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=_company_id AND m.user_id=_candidate_user_id AND m.status='Active')
+  AND (EXISTS(SELECT 1 FROM public.user_roles r WHERE r.company_id=_company_id AND r.user_id=_candidate_user_id AND r.role IN ('company_admin'::public.app_role,'staff_user'::public.app_role))
+   OR EXISTS(SELECT 1 FROM public.crm_profile_assignments a JOIN public.crm_profile_permissions p ON p.profile=a.profile AND p.module_key=a.module_key AND p.permission_key=_write_permission AND p.scope=a.scope
+    WHERE a.company_id=_company_id AND a.user_id=_candidate_user_id
+     AND (a.scope IN ('own','company') OR (a.scope='team' AND EXISTS(SELECT 1 FROM public.crm_team_members tm WHERE tm.company_id=_company_id AND tm.user_id=_candidate_user_id)))))
+$$;
 
 CREATE OR REPLACE FUNCTION public.crm_can_assign_record(_company_id UUID,_permission TEXT,_current_owner UUID,_new_owner UUID)
 RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = ''
@@ -347,9 +372,9 @@ CREATE POLICY crm_team_members_read ON public.crm_team_members FOR SELECT TO aut
 CREATE POLICY crm_team_members_manage ON public.crm_team_members FOR ALL TO authenticated USING (public.crm_has_permission(company_id,'crm.settings.manage',NULL)) WITH CHECK (public.crm_has_permission(company_id,'crm.settings.manage',NULL));
 CREATE POLICY crm_custom_modules_read ON public.crm_custom_modules FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.custom_records.read',auth.uid()));
 CREATE POLICY crm_custom_modules_manage ON public.crm_custom_modules FOR ALL TO authenticated USING (public.crm_has_permission(company_id,'crm.customize',NULL)) WITH CHECK (public.crm_has_permission(company_id,'crm.customize',NULL));
-CREATE POLICY crm_custom_fields_read ON public.crm_custom_fields FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.custom_records.read',auth.uid()));
+CREATE POLICY crm_custom_fields_read ON public.crm_custom_fields FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.customize',NULL));
 CREATE POLICY crm_custom_fields_manage ON public.crm_custom_fields FOR ALL TO authenticated USING (public.crm_has_permission(company_id,'crm.customize',NULL)) WITH CHECK (public.crm_has_permission(company_id,'crm.customize',NULL));
-CREATE POLICY crm_layouts_read ON public.crm_layouts FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.custom_records.read',auth.uid()));
+CREATE POLICY crm_layouts_read ON public.crm_layouts FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.customize',NULL));
 CREATE POLICY crm_layouts_manage ON public.crm_layouts FOR ALL TO authenticated USING (public.crm_has_permission(company_id,'crm.customize',NULL)) WITH CHECK (public.crm_has_permission(company_id,'crm.customize',NULL));
 CREATE POLICY crm_custom_records_select ON public.crm_custom_records FOR SELECT TO authenticated USING (public.crm_has_permission(company_id,'crm.custom_records.read',owner_id));
 CREATE POLICY crm_custom_records_insert ON public.crm_custom_records FOR INSERT TO authenticated WITH CHECK (created_by=auth.uid() AND public.crm_has_permission(company_id,'crm.custom_records.write',owner_id));
@@ -468,7 +493,10 @@ RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = ''
 AS $$
  SELECT _new_owner IS NOT NULL
    AND EXISTS(SELECT 1 FROM public.company_members target WHERE target.company_id=_company_id AND target.user_id=_new_owner AND target.status='Active')
-   AND (public.crm_is_company_admin(_company_id) OR EXISTS(
+   AND public.crm_is_eligible_crm_owner(_company_id,_new_owner,CASE _permission WHEN 'crm.leads.assign' THEN 'crm.leads.write' WHEN 'crm.contacts.assign' THEN 'crm.contacts.write' WHEN 'crm.deals.assign' THEN 'crm.deals.write' ELSE _permission END)
+   AND (public.crm_is_company_admin(_company_id)
+     OR (public.crm_is_staff_user(_company_id) AND (_current_owner IS NULL OR _current_owner=auth.uid()) AND _new_owner=auth.uid())
+     OR EXISTS(
      SELECT 1 FROM public.crm_profile_assignments a
      JOIN public.crm_profile_permissions p ON p.profile=a.profile AND p.module_key=a.module_key AND p.permission_key=_permission AND p.scope=a.scope
      WHERE a.company_id=_company_id AND a.user_id=auth.uid()
@@ -482,42 +510,56 @@ $$;
 -- writes. The legacy role paths remain explicit to preserve their prior access.
 CREATE OR REPLACE FUNCTION public.crm_is_eligible_deal_owner(_company_id UUID,_candidate_user_id UUID)
 RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = ''
-AS $$
- SELECT _candidate_user_id IS NOT NULL
-   AND EXISTS(SELECT 1 FROM public.company_members target WHERE target.company_id=_company_id AND target.user_id=_candidate_user_id AND target.status='Active')
-   AND (public.crm_is_company_admin(_company_id) OR public.crm_has_permission(_company_id,'crm.deals.write',_candidate_user_id))
-   AND EXISTS(
-     SELECT 1 FROM public.crm_profile_assignments a
-     JOIN public.crm_profile_permissions p ON p.profile=a.profile AND p.module_key=a.module_key AND p.permission_key='crm.deals.write' AND p.scope=a.scope
-     WHERE a.company_id=_company_id AND a.user_id=_candidate_user_id
-       AND (a.scope IN ('own','company') OR (a.scope='team' AND EXISTS(SELECT 1 FROM public.crm_team_members t WHERE t.company_id=_company_id AND t.user_id=_candidate_user_id)))
-   )
-$$;
+AS $$ SELECT public.crm_is_eligible_crm_owner(_company_id,_candidate_user_id,'crm.deals.write') $$;
+
+CREATE OR REPLACE FUNCTION public.crm_can_convert_lead(_company_id UUID,_assigned_user_id UUID)
+RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = ''
+AS $$ SELECT public.crm_can_manage_lead(_company_id,_assigned_user_id) $$;
+
+CREATE OR REPLACE FUNCTION public.crm_list_assignment_targets(_company_id UUID,_permission TEXT,_current_owner UUID DEFAULT NULL)
+RETURNS TABLE(user_id UUID,display_name TEXT)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF NOT public.crm_is_member(_company_id) OR _permission NOT IN ('crm.leads.assign','crm.contacts.assign','crm.deals.assign') THEN RAISE EXCEPTION 'CRM assignment target request is not permitted' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT m.user_id,profile.display_name FROM public.company_members m LEFT JOIN public.profiles profile ON profile.id=m.user_id
+ WHERE m.company_id=_company_id AND m.status='Active' AND public.crm_can_assign_record(_company_id,_permission,_current_owner,m.user_id)
+ ORDER BY profile.display_name NULLS LAST,m.user_id;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_guard_custom_record_owner()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=NEW.company_id AND m.user_id=NEW.owner_id AND m.status='Active') THEN RAISE EXCEPTION 'Custom record owner must be an active member of this company'; END IF;
+ IF TG_OP='INSERT' AND NOT public.crm_is_eligible_crm_owner(NEW.company_id,NEW.owner_id,'crm.custom_records.write') THEN RAISE EXCEPTION 'Custom record owner is not eligible for this module'; END IF;
+ IF TG_OP='UPDATE' AND NEW.owner_id IS DISTINCT FROM OLD.owner_id AND NOT public.crm_can_assign_record(OLD.company_id,'crm.custom_records.write',OLD.owner_id,NEW.owner_id) THEN RAISE EXCEPTION 'Custom record assignment is not permitted'; END IF;
+ RETURN NEW;
+END $$;
 
 DROP POLICY IF EXISTS crm_leads_insert_role_scoped ON public.crm_leads;
 CREATE POLICY crm_leads_insert_role_scoped ON public.crm_leads FOR INSERT TO authenticated
 WITH CHECK (created_by=auth.uid() AND status<>'Converted' AND public.crm_can_manage_lead(company_id,assigned_user_id)
- AND (assigned_user_id IS NULL OR EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_leads.company_id AND m.user_id=crm_leads.assigned_user_id AND m.status='Active')));
+ AND (assigned_user_id IS NULL OR public.crm_is_eligible_crm_owner(company_id,assigned_user_id,'crm.leads.write')));
 DROP POLICY IF EXISTS crm_leads_update_role_scoped ON public.crm_leads;
 CREATE POLICY crm_leads_update_role_scoped ON public.crm_leads FOR UPDATE TO authenticated
 USING (public.crm_can_manage_lead(company_id,assigned_user_id))
 WITH CHECK (public.crm_can_manage_lead(company_id,assigned_user_id)
- AND (assigned_user_id IS NULL OR EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_leads.company_id AND m.user_id=crm_leads.assigned_user_id AND m.status='Active')));
+ AND (assigned_user_id IS NULL OR public.crm_is_eligible_crm_owner(company_id,assigned_user_id,'crm.leads.write')));
 
 DROP POLICY IF EXISTS crm_contacts_insert_role_scoped ON public.crm_contacts;
 CREATE POLICY crm_contacts_insert_role_scoped ON public.crm_contacts FOR INSERT TO authenticated
 WITH CHECK (created_by=auth.uid() AND public.crm_can_manage_contact(company_id,assigned_user_id)
- AND (assigned_user_id IS NULL OR EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_contacts.company_id AND m.user_id=crm_contacts.assigned_user_id AND m.status='Active')));
+ AND (assigned_user_id IS NULL OR public.crm_is_eligible_crm_owner(company_id,assigned_user_id,'crm.contacts.write')));
 DROP POLICY IF EXISTS crm_contacts_update_owner_or_admin ON public.crm_contacts;
 CREATE POLICY crm_contacts_update_owner_or_admin ON public.crm_contacts FOR UPDATE TO authenticated
 USING (public.crm_can_manage_contact(company_id,assigned_user_id))
 WITH CHECK (public.crm_can_manage_contact(company_id,assigned_user_id)
- AND (assigned_user_id IS NULL OR EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_contacts.company_id AND m.user_id=crm_contacts.assigned_user_id AND m.status='Active')));
+ AND (assigned_user_id IS NULL OR public.crm_is_eligible_crm_owner(company_id,assigned_user_id,'crm.contacts.write')));
 
 DROP POLICY IF EXISTS crm_deals_insert_roles ON public.crm_deals;
 CREATE POLICY crm_deals_insert_roles ON public.crm_deals FOR INSERT TO authenticated
 WITH CHECK (created_by=auth.uid() AND public.crm_can_manage_deal(company_id,owner_id)
- AND EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_deals.company_id AND m.user_id=crm_deals.owner_id AND m.status='Active')
+ AND public.crm_is_eligible_crm_owner(company_id,owner_id,'crm.deals.write')
  AND ((public.crm_is_company_admin(company_id) AND (public.crm_is_eligible_deal_owner(company_id,owner_id) OR EXISTS(SELECT 1 FROM public.user_roles ur WHERE ur.company_id=crm_deals.company_id AND ur.user_id=crm_deals.owner_id AND ur.role IN ('company_admin'::public.app_role,'staff_user'::public.app_role))))
    OR (public.crm_is_staff_user(company_id) AND owner_id=auth.uid())
    OR public.crm_is_eligible_deal_owner(company_id,owner_id))
@@ -529,7 +571,7 @@ DROP POLICY IF EXISTS crm_deals_update_roles ON public.crm_deals;
 CREATE POLICY crm_deals_update_roles ON public.crm_deals FOR UPDATE TO authenticated
 USING (public.crm_can_manage_deal(company_id,owner_id))
 WITH CHECK (public.crm_can_manage_deal(company_id,owner_id)
- AND EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_deals.company_id AND m.user_id=crm_deals.owner_id AND m.status='Active')
+ AND public.crm_is_eligible_crm_owner(company_id,owner_id,'crm.deals.write')
  AND ((public.crm_is_company_admin(company_id) AND (public.crm_is_eligible_deal_owner(company_id,owner_id) OR EXISTS(SELECT 1 FROM public.user_roles ur WHERE ur.company_id=crm_deals.company_id AND ur.user_id=crm_deals.owner_id AND ur.role IN ('company_admin'::public.app_role,'staff_user'::public.app_role))))
    OR (public.crm_is_staff_user(company_id) AND owner_id=auth.uid())
    OR public.crm_is_eligible_deal_owner(company_id,owner_id))
@@ -588,6 +630,30 @@ WITH CHECK ((assigned_user_id IS NULL OR EXISTS(SELECT 1 FROM public.company_mem
  OR (public.crm_is_staff_user(company_id) AND assigned_user_id=auth.uid() AND deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_can_manage_deal(d.company_id,d.owner_id)))
  OR (public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id) AND ((lead_id IS NOT NULL AND customer_id IS NULL AND contact_id IS NULL AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=crm_activities.lead_id AND l.company_id=crm_activities.company_id AND public.crm_has_permission(l.company_id,'crm.leads.read',l.assigned_user_id))) OR (deal_id IS NULL AND lead_id IS NULL AND contact_id IS NOT NULL AND customer_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_contacts c WHERE c.id=crm_activities.contact_id AND c.company_id=crm_activities.company_id AND c.customer_id=crm_activities.customer_id AND public.crm_has_permission(c.company_id,'crm.contacts.read',c.assigned_user_id))) OR (deal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=crm_activities.deal_id AND d.company_id=crm_activities.company_id AND d.account_id=crm_activities.customer_id AND public.crm_has_permission(d.company_id,'crm.deals.read',d.owner_id)))))
 ));
+
+-- CRM users can log and complete activities attached directly to a customer
+-- account. The account must belong to this tenant and the actor's activity
+-- scope is still checked against the assigned member.
+DROP POLICY IF EXISTS crm_activities_customer_account_crm_read ON public.crm_activities;
+CREATE POLICY crm_activities_customer_account_crm_read ON public.crm_activities FOR SELECT TO authenticated
+USING (lead_id IS NULL AND deal_id IS NULL AND contact_id IS NULL AND customer_id IS NOT NULL
+ AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id)
+ AND public.crm_has_permission(company_id,'crm.activities.read',assigned_user_id));
+DROP POLICY IF EXISTS crm_activities_customer_account_crm_insert ON public.crm_activities;
+CREATE POLICY crm_activities_customer_account_crm_insert ON public.crm_activities FOR INSERT TO authenticated
+WITH CHECK (created_by=auth.uid() AND lead_id IS NULL AND deal_id IS NULL AND contact_id IS NULL AND customer_id IS NOT NULL
+ AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id)
+ AND EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_activities.company_id AND m.user_id=crm_activities.assigned_user_id AND m.status='Active')
+ AND public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id));
+DROP POLICY IF EXISTS crm_activities_customer_account_crm_update ON public.crm_activities;
+CREATE POLICY crm_activities_customer_account_crm_update ON public.crm_activities FOR UPDATE TO authenticated
+USING (lead_id IS NULL AND deal_id IS NULL AND contact_id IS NULL AND customer_id IS NOT NULL
+ AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id)
+ AND public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id))
+WITH CHECK (lead_id IS NULL AND deal_id IS NULL AND contact_id IS NULL AND customer_id IS NOT NULL
+ AND EXISTS(SELECT 1 FROM public.customers c WHERE c.id=crm_activities.customer_id AND c.company_id=crm_activities.company_id)
+ AND EXISTS(SELECT 1 FROM public.company_members m WHERE m.company_id=crm_activities.company_id AND m.user_id=crm_activities.assigned_user_id AND m.status='Active')
+ AND public.crm_has_permission(company_id,'crm.activities.write',assigned_user_id));
 
 -- Pipeline managers are CRM administrators (or company administrators) and
 -- receive no company application role. RLS protects direct table mutations.
@@ -685,7 +751,7 @@ CREATE INDEX crm_custom_field_permissions_profile_idx ON public.crm_custom_field
 ALTER TABLE public.crm_custom_field_permissions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.crm_custom_field_permissions FROM PUBLIC,anon,authenticated;
 GRANT SELECT,INSERT(company_id,module_key,field_key,profile,can_read,can_write),UPDATE(can_read,can_write),DELETE ON public.crm_custom_field_permissions TO authenticated;
-CREATE POLICY crm_custom_field_permissions_read ON public.crm_custom_field_permissions FOR SELECT TO authenticated USING(public.crm_has_permission(company_id,'crm.custom_records.read',auth.uid()));
+CREATE POLICY crm_custom_field_permissions_read ON public.crm_custom_field_permissions FOR SELECT TO authenticated USING(public.crm_has_permission(company_id,'crm.customize',NULL));
 CREATE POLICY crm_custom_field_permissions_manage ON public.crm_custom_field_permissions FOR ALL TO authenticated USING(public.crm_has_permission(company_id,'crm.customize',NULL)) WITH CHECK(public.crm_has_permission(company_id,'crm.customize',NULL));
 CREATE POLICY tsflow_mfa_aal2_gate ON public.crm_custom_field_permissions AS RESTRICTIVE FOR ALL TO authenticated USING(private.current_authenticated_session_is_active((SELECT auth.uid())) AND (NOT private.user_mfa_needs_aal2((SELECT auth.uid())) OR (SELECT auth.jwt()->>'aal')='aal2')) WITH CHECK(private.current_authenticated_session_is_active((SELECT auth.uid())) AND (NOT private.user_mfa_needs_aal2((SELECT auth.uid())) OR (SELECT auth.jwt()->>'aal')='aal2'));
 
@@ -700,7 +766,7 @@ RETURNS BOOLEAN LANGUAGE SQL STABLE SECURITY DEFINER SET search_path = '' AS $$
 $$;
 
 CREATE OR REPLACE FUNCTION public.crm_list_custom_fields(_company_id UUID,_module_key TEXT,_owner_id UUID DEFAULT NULL)
-RETURNS TABLE(id UUID,field_key TEXT,label TEXT,field_type TEXT,is_required BOOLEAN,options JSONB,position INTEGER,can_read BOOLEAN,can_write BOOLEAN)
+RETURNS TABLE(id UUID,field_key TEXT,label TEXT,field_type TEXT,is_required BOOLEAN,options JSONB,"position" INTEGER,can_read BOOLEAN,can_write BOOLEAN)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
  IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
@@ -708,7 +774,20 @@ BEGIN
  RETURN QUERY SELECT f.id,f.field_key,f.label,f.field_type,f.is_required,f.options,f.position,
    public.crm_custom_field_allowed(_company_id,_module_key,f.field_key,COALESCE(_owner_id,auth.uid()),false),
    public.crm_custom_field_allowed(_company_id,_module_key,f.field_key,COALESCE(_owner_id,auth.uid()),true)
- FROM public.crm_custom_fields f WHERE f.company_id=_company_id AND f.module_key=_module_key AND public.crm_custom_field_allowed(_company_id,_module_key,f.field_key,COALESCE(_owner_id,auth.uid()),false) ORDER BY f.position,f.field_key;
+ FROM public.crm_custom_fields f WHERE f.company_id=_company_id AND f.module_key=_module_key AND f.is_archived=false AND public.crm_custom_field_allowed(_company_id,_module_key,f.field_key,COALESCE(_owner_id,auth.uid()),false) ORDER BY f.position,f.field_key;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_list_custom_layouts(_company_id UUID,_module_key TEXT,_owner_id UUID DEFAULT NULL)
+RETURNS TABLE(id UUID,name TEXT,field_order JSONB,updated_at TIMESTAMPTZ)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF NOT public.crm_is_member(_company_id) OR NOT public.crm_has_permission(_company_id,'crm.custom_records.read',COALESCE(_owner_id,auth.uid())) THEN RAISE EXCEPTION 'Custom layout read access is not permitted' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT l.id,l.name,
+  COALESCE((SELECT jsonb_agg(items.field_key ORDER BY items.ordinality) FROM jsonb_array_elements_text(l.field_order) WITH ORDINALITY AS items(field_key,ordinality)
+   WHERE EXISTS(SELECT 1 FROM public.crm_custom_fields f WHERE f.company_id=l.company_id AND f.module_key=l.module_key AND f.field_key=items.field_key AND f.is_archived=false AND public.crm_custom_field_allowed(l.company_id,l.module_key,items.field_key,COALESCE(_owner_id,auth.uid()),false))),'[]'::jsonb),
+  l.updated_at
+ FROM public.crm_layouts l WHERE l.company_id=_company_id AND l.module_key=_module_key ORDER BY (l.name='Default') DESC,l.name;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.crm_list_custom_records(_company_id UUID,_module_key TEXT)
@@ -734,13 +813,42 @@ BEGIN
  v_merged:=COALESCE(v_existing,'{}'::jsonb);
  FOR v_pair IN SELECT key,value FROM jsonb_each(_values) LOOP
   IF v_pair.key='title' THEN v_merged:=jsonb_set(v_merged,'{title}',v_pair.value,true);
-  ELSIF NOT EXISTS(SELECT 1 FROM public.crm_custom_fields f WHERE f.company_id=_company_id AND f.module_key=_module_key AND f.field_key=v_pair.key) THEN RAISE EXCEPTION 'Unknown custom field %',v_pair.key;
+  ELSIF NOT EXISTS(SELECT 1 FROM public.crm_custom_fields f WHERE f.company_id=_company_id AND f.module_key=_module_key AND f.field_key=v_pair.key AND f.is_archived=false) THEN RAISE EXCEPTION 'Unknown or archived custom field %',v_pair.key;
   ELSIF NOT public.crm_custom_field_allowed(_company_id,_module_key,v_pair.key,v_owner,true) THEN RAISE EXCEPTION 'Write access to custom field % is not permitted',v_pair.key USING ERRCODE='42501';
   ELSE v_merged:=jsonb_set(v_merged,ARRAY[v_pair.key],v_pair.value,true); END IF;
  END LOOP;
  IF _record_id IS NULL THEN INSERT INTO public.crm_custom_records(company_id,module_key,"values",owner_id,created_by) VALUES(_company_id,_module_key,v_merged,v_actor,v_actor) RETURNING id INTO v_id;
  ELSE UPDATE public.crm_custom_records SET "values"=v_merged WHERE id=_record_id AND company_id=_company_id RETURNING id INTO v_id; END IF;
  RETURN v_id;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_bulk_update_leads(p_lead_ids UUID[],p_status TEXT,p_update_assignee BOOLEAN,p_assigned_user_id UUID)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+DECLARE v_ids UUID[]:=COALESCE(p_lead_ids,ARRAY[]::UUID[]); v_company UUID; v_count INTEGER; v_updated INTEGER;
+BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF cardinality(v_ids)<1 OR cardinality(v_ids)>50 OR (SELECT count(DISTINCT id) FROM unnest(v_ids) AS ids(id))<>cardinality(v_ids) THEN RAISE EXCEPTION 'Select between 1 and 50 unique leads'; END IF;
+ IF p_status IS NULL AND NOT COALESCE(p_update_assignee,false) THEN RAISE EXCEPTION 'Choose a status or owner change'; END IF;
+ IF p_status IS NOT NULL AND p_status NOT IN ('New','Contacted','Qualified','Unqualified') THEN RAISE EXCEPTION 'Requested lead status is not available for bulk updates'; END IF;
+ SELECT (array_agg(DISTINCT l.company_id))[1],count(*) INTO v_company,v_count FROM public.crm_leads l WHERE l.id=ANY(v_ids);
+ IF v_count<>cardinality(v_ids) OR NOT public.crm_is_member(v_company) OR EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=ANY(v_ids) AND l.company_id<>v_company) THEN RAISE EXCEPTION 'One or more selected leads are unavailable or outside this company' USING ERRCODE='42501'; END IF;
+ IF EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=ANY(v_ids) AND (l.status='Converted' OR NOT public.crm_can_manage_lead(l.company_id,l.assigned_user_id))) THEN RAISE EXCEPTION 'A selected lead is converted or outside the caller write scope' USING ERRCODE='42501'; END IF;
+ IF p_update_assignee AND EXISTS(SELECT 1 FROM public.crm_leads l WHERE l.id=ANY(v_ids) AND NOT public.crm_can_assign_record(v_company,'crm.leads.assign',l.assigned_user_id,p_assigned_user_id)) THEN RAISE EXCEPTION 'Lead assignment is not permitted for the complete batch' USING ERRCODE='42501'; END IF;
+ UPDATE public.crm_leads l SET status=COALESCE(p_status,l.status),assigned_user_id=CASE WHEN p_update_assignee THEN p_assigned_user_id ELSE l.assigned_user_id END WHERE l.company_id=v_company AND l.id=ANY(v_ids);
+ GET DIAGNOSTICS v_updated=ROW_COUNT; IF v_updated<>cardinality(v_ids) THEN RAISE EXCEPTION 'Bulk lead update did not apply to every row' USING ERRCODE='42501'; END IF; RETURN v_updated;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.crm_bulk_assign_deals(p_deal_ids UUID[],p_owner_id UUID)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+DECLARE v_ids UUID[]:=COALESCE(p_deal_ids,ARRAY[]::UUID[]); v_company UUID; v_count INTEGER; v_updated INTEGER;
+BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF cardinality(v_ids)<1 OR cardinality(v_ids)>50 OR (SELECT count(DISTINCT id) FROM unnest(v_ids) AS ids(id))<>cardinality(v_ids) THEN RAISE EXCEPTION 'Select between 1 and 50 unique deals'; END IF;
+ SELECT (array_agg(DISTINCT d.company_id))[1],count(*) INTO v_company,v_count FROM public.crm_deals d WHERE d.id=ANY(v_ids);
+ IF v_count<>cardinality(v_ids) OR NOT public.crm_is_member(v_company) OR EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=ANY(v_ids) AND d.company_id<>v_company) THEN RAISE EXCEPTION 'One or more selected deals are unavailable or outside this company' USING ERRCODE='42501'; END IF;
+ IF EXISTS(SELECT 1 FROM public.crm_deals d WHERE d.id=ANY(v_ids) AND (NOT public.crm_can_manage_deal(d.company_id,d.owner_id) OR NOT public.crm_can_assign_record(v_company,'crm.deals.assign',d.owner_id,p_owner_id))) THEN RAISE EXCEPTION 'Deal assignment is not permitted for the complete batch' USING ERRCODE='42501'; END IF;
+ UPDATE public.crm_deals d SET owner_id=p_owner_id WHERE d.company_id=v_company AND d.id=ANY(v_ids);
+ GET DIAGNOSTICS v_updated=ROW_COUNT; IF v_updated<>cardinality(v_ids) THEN RAISE EXCEPTION 'Bulk deal assignment did not apply to every row' USING ERRCODE='42501'; END IF; RETURN v_updated;
 END $$;
 
 CREATE TABLE public.crm_settings_audit (
@@ -772,7 +880,9 @@ CREATE TRIGGER crm_settings_audit_custom_fields AFTER INSERT OR UPDATE OR DELETE
 CREATE TRIGGER crm_settings_audit_layouts AFTER INSERT OR UPDATE OR DELETE ON public.crm_layouts FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
 CREATE TRIGGER crm_settings_audit_field_permissions AFTER INSERT OR UPDATE OR DELETE ON public.crm_custom_field_permissions FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
 REVOKE ALL ON public.crm_custom_records FROM authenticated;
-REVOKE ALL ON FUNCTION public.crm_custom_field_allowed(UUID,TEXT,TEXT,UUID,BOOLEAN),public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB),public.crm_audit_settings_change() FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB) TO authenticated;
+REVOKE ALL ON FUNCTION public.crm_custom_field_allowed(UUID,TEXT,TEXT,UUID,BOOLEAN),public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_layouts(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB),public.crm_audit_settings_change() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_layouts(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB) TO authenticated;
+REVOKE ALL ON FUNCTION public.crm_is_eligible_crm_owner(UUID,UUID,TEXT),public.crm_list_assignment_targets(UUID,TEXT,UUID),public.crm_restore_custom_field(UUID,TEXT,TEXT) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.crm_is_eligible_crm_owner(UUID,UUID,TEXT),public.crm_list_assignment_targets(UUID,TEXT,UUID),public.crm_restore_custom_field(UUID,TEXT,TEXT) TO authenticated;
 
 COMMIT;

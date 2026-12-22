@@ -21,6 +21,7 @@ import { useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
 import { useBulkUpdateCrmLeads } from "@/hooks/useCrmBulkActions";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import type { CrmLead, CrmLeadSearchRow, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import type { CrmLeadInput } from "@/hooks/useCrm";
 import type { TeamMember } from "@/lib/tenantAdmin";
@@ -44,6 +45,7 @@ function statusVariant(status: CrmLeadStatus) {
 export default function CrmLeads() {
   const { user, roles } = useAuth();
   const crmAccess = useCrmAccess();
+  const assignmentTargetsQuery = useCrmAssignmentTargets("crm.leads.assign");
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
   const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.leads.defaultSort);
@@ -71,14 +73,15 @@ export default function CrmLeads() {
     if (!leadsQuery.isLoading && page > pageCount) setPage(pageCount);
   }, [leadsQuery.isLoading, page, pageCount]);
   const members = teamQuery.data?.members ?? emptyMembers;
-  const canAssign = roles.includes("company_admin");
+  const assignmentTargets = assignmentTargetsQuery.data ?? [];
+  const canAssign = assignmentTargets.length > 0;
   const crmAdmin = crmAccess.data?.profiles.includes("crm_admin") ?? false;
   const salesManager = crmAccess.data?.profiles.includes("sales_manager") ?? false;
   const salesRep = crmAccess.data?.profiles.includes("sales_rep") ?? false;
   const isFinanceOfficer = roles.includes("finance_officer");
   const canCreateLead = canAssign || roles.includes("staff_user") || crmAdmin || salesManager || salesRep;
   const canEditLead = (lead: CrmLead) => canAssign || crmAdmin || salesManager || ((roles.includes("staff_user") || salesRep) && lead.assigned_user_id === user?.id);
-  const canConvertLead = (lead: CrmLead) => !isFinanceOfficer && (canAssign || (roles.includes("staff_user") && lead.assigned_user_id === user?.id));
+  const canConvertLead = (lead: CrmLead) => !isFinanceOfficer && (canAssign || crmAdmin || salesManager || (lead.assigned_user_id === user?.id && (roles.includes("staff_user") || salesRep)));
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const dynamicOptions = useMemo(() => ({
     users: [
@@ -183,7 +186,7 @@ export default function CrmLeads() {
           {canAssign && <>
             <Select value={bulkLeadOwner} onValueChange={setBulkLeadOwner}>
               <SelectTrigger className="h-9 w-48" aria-label="Bulk lead owner"><SelectValue placeholder="Change owner" /></SelectTrigger>
-              <SelectContent><SelectItem value="__unchanged__">Choose owner…</SelectItem><SelectItem value="__unassigned__">Unassigned</SelectItem>{members.filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user")).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}</SelectContent>
+              <SelectContent><SelectItem value="__unchanged__">Choose owner…</SelectItem>{assignmentTargets.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}</SelectContent>
             </Select>
             <Button size="sm" variant="outline" disabled={bulkLeadOwner === "__unchanged__" || bulkUpdateLeads.isPending} onClick={() => void runBulkLeadOwner()}>Update owner</Button>
           </>}
@@ -253,9 +256,9 @@ export default function CrmLeads() {
         open={formOpen}
         onOpenChange={setFormOpen}
         lead={editingLead}
-        members={members}
         currentUserId={user?.id ?? ""}
         canAssign={canAssign}
+        members={assignmentTargets}
         isPending={createLead.isPending || updateLead.isPending}
         onSave={saveLead}
       />

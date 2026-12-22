@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCrmDealsPage } from "@/hooks/useCrmPagedLists";
 import { useCrmDealDateMetrics, useCrmDealPipelineMetrics } from "@/hooks/useCrmMetrics";
@@ -69,12 +70,13 @@ export default function CrmDeals() {
   const { companyId, user, roles } = useAuth();
   const crmAccess = useCrmAccess();
   const crmProfiles = crmAccess.data?.profiles ?? [];
+  const assignmentTargets = useCrmAssignmentTargets("crm.deals.assign");
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
   const crmAdmin = crmProfiles.includes("crm_admin");
   const salesManager = crmProfiles.includes("sales_manager");
   const salesRep = crmProfiles.includes("sales_rep");
-  const canAssignDeals = isAdmin || crmAdmin || salesManager;
+  const canAssignDeals = (assignmentTargets.data?.length ?? 0) > 0;
   const canCreate = isAdmin || isStaff || crmAdmin || salesManager || salesRep;
   const [view, setView] = useState<"kanban" | "list">("kanban");
   const [search, setSearch] = useState("");
@@ -98,7 +100,7 @@ export default function CrmDeals() {
 
   const pipelines = pipelinesQuery.data ?? emptyPipelines;
   const stages = stagesQuery.data ?? emptyStages;
-  const members = (teamQuery.data?.members ?? emptyMembers).filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user"));
+  const members = (teamQuery.data?.members ?? emptyMembers).filter((member) => member.status === "Active");
   const defaultPipelineId = pipelines.find((pipeline) => pipeline.is_default)?.id ?? pipelines[0]?.id ?? "";
   const [selectedPipelineId, setSelectedPipelineId] = useState("");
   const activePipelineId = selectedPipelineId || defaultPipelineId;
@@ -229,15 +231,14 @@ export default function CrmDeals() {
     const payload = {
       account_id: draft.account_id, contact_id: draft.contact_id || null, title: draft.title.trim(),
       description: draft.description.trim() || null, amount, currency: draft.currency.trim().toUpperCase(),
-      owner_id: isAdmin ? draft.owner_id : user?.id ?? draft.owner_id,
       expected_close_date: draft.expected_close_date || null,
     };
     try {
       if (editingDeal) {
-        await updateDeal.mutateAsync({ id: editingDeal.id, ...payload });
+        await updateDeal.mutateAsync({ id: editingDeal.id, ...payload, ...(canAssignDeals ? { owner_id: draft.owner_id } : {}) });
         toast.success("Deal updated");
       } else {
-        await createDeal.mutateAsync({ ...payload, pipeline_id: draft.pipeline_id, stage_id: draft.stage_id });
+        await createDeal.mutateAsync({ ...payload, pipeline_id: draft.pipeline_id, stage_id: draft.stage_id, owner_id: canAssignDeals ? draft.owner_id : user?.id ?? draft.owner_id });
         toast.success("Deal created");
       }
       setDialogOpen(false);
@@ -380,10 +381,10 @@ export default function CrmDeals() {
            <SelectContent>{bulkEligibleStages.map((stage) => <SelectItem key={stage.id} value={stage.id}>{stage.name}</SelectItem>)}</SelectContent>
          </Select>
          <Button size="sm" disabled={!bulkDealStageId || bulkMoveDeals.isPending} onClick={() => void runBulkDealStageMove()}>Move stage</Button>
-         {isAdmin && <>
+         {canAssignDeals && <>
            <Select value={bulkDealOwner} onValueChange={setBulkDealOwner}>
              <SelectTrigger className="h-9 w-48" aria-label="Bulk deal owner"><SelectValue placeholder="Assign owner" /></SelectTrigger>
-             <SelectContent>{members.filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user")).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}</SelectContent>
+             <SelectContent>{(assignmentTargets.data ?? []).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}</SelectContent>
            </Select>
            <Button size="sm" variant="outline" disabled={!bulkDealOwner || bulkAssignDeals.isPending} onClick={() => void runBulkDealAssignment()}>Assign owner</Button>
          </>}
@@ -449,7 +450,7 @@ export default function CrmDeals() {
         <div className="flex flex-col gap-2"><Label>Deal amount *</Label><Input type="number" min="0" step="0.01" value={draft.amount} onChange={(event) => setDraft((current) => ({ ...current, amount: event.target.value }))} required /></div>
         <div className="flex flex-col gap-2"><Label>Currency *</Label><Input value={draft.currency} onChange={(event) => setDraft((current) => ({ ...current, currency: event.target.value.toUpperCase().slice(0, 3) }))} maxLength={3} minLength={3} required /></div>
         <div className="flex flex-col gap-2"><Label>Expected close date</Label><Input type="date" value={draft.expected_close_date} onChange={(event) => setDraft((current) => ({ ...current, expected_close_date: event.target.value }))} /></div>
-        <div className="flex flex-col gap-2"><Label>Deal owner *</Label><Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))} disabled={!canAssignDeals}><SelectTrigger><SelectValue placeholder="Choose owner" /></SelectTrigger><SelectContent>{members.length ? members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>) : user ? <SelectItem key={user.id} value={user.id}>Me</SelectItem> : null}</SelectContent></Select></div>
+        <div className="flex flex-col gap-2"><Label>Deal owner *</Label>{canAssignDeals ? <Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))}><SelectTrigger><SelectValue placeholder="Choose owner" /></SelectTrigger><SelectContent>{(assignmentTargets.data ?? []).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}</SelectContent></Select> : <Input readOnly value={draft.owner_id === user?.id ? "Me" : memberNames.get(draft.owner_id) ?? "Deal owner"} aria-label="Deal owner" />}</div>
         <div className="flex flex-col gap-2 sm:col-span-2"><Label htmlFor="crm-deal-description">Description / next step</Label><Textarea id="crm-deal-description" value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} rows={3} maxLength={5000} placeholder="Add context, requirements or the next action." /></div>
       </div><DialogFooter><Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editingDeal ? "Save changes" : "Create deal"}</Button></DialogFooter></form>
     </DialogContent></Dialog>

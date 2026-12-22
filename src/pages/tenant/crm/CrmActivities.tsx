@@ -107,7 +107,8 @@ export default function CrmActivities() {
                 const isOpen = !activity.completed_at;
                 const canComplete = isCompanyAdmin
                   || (isStaffUser && activity.assigned_user_id === user?.id)
-                  || (isFinanceOfficer && activity.created_by === user?.id);
+                  || (isFinanceOfficer && activity.created_by === user?.id)
+                  || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
                 const relatedUrl = activity.deal_id ? `/app/crm/deals/${activity.deal_id}`
                   : activity.lead_id ? `/app/crm/leads/${activity.lead_id}`
                     : activity.contact_id ? `/app/crm/contacts/${activity.contact_id}` : "/app/customers";

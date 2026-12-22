@@ -109,7 +109,9 @@ const App = () => (
               <Route path="crm/deals" element={<CrmDeals />} />
               <Route path="crm/deals/:id" element={<CrmDealDetails />} />
               <Route path="crm/pipelines" element={<CrmPipelines />} />
-              <Route path="crm/custom-modules" element={<CrmCustomRecords />} />
+              <Route element={<ProtectedRoute requireCrmCustomRecordsAccess />}>
+                <Route path="crm/custom-modules" element={<CrmCustomRecords />} />
+              </Route>
               <Route element={<ProtectedRoute requireCrmSettings />}>
                 <Route path="crm/setup" element={<CrmSetup />} />
               </Route>
