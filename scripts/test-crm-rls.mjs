@@ -263,7 +263,7 @@ try {
     assert(await permission(crmViewerA, "crm.custom_records.read", staffA.id), "CRM Viewer lacks approved company-scoped custom-record read access.");
     assert(!(await permission(crmViewerA, "crm.custom_records.write", staffA.id)), "CRM Viewer received custom-record write access.");
     assert(!(await permission(crmViewerA, "crm.pipelines.manage")), "CRM Viewer received pipeline configuration access.");
-    const appRoles = await crmAdminA.client.from("user_roles").select("role").eq("company_id", companyA);
+    const appRoles = await admin.from("user_roles").select("role").eq("company_id", companyA).eq("user_id", crmAdminA.id);
     assert(!appRoles.error && appRoles.data?.length === 0, "CRM Admin acquired a company application role.");
 
     const teamOne = await adminA.client.from("crm_teams").insert({ company_id: companyA, name: `CRM Sales Team ${randomUUID()}` }).select("id").single();
