@@ -23,6 +23,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCrmDealsPage } from "@/hooks/useCrmPagedLists";
 import { useCrmDealDateMetrics, useCrmDealPipelineMetrics } from "@/hooks/useCrmMetrics";
@@ -66,9 +68,17 @@ function dateLabel(value: string | null) {
 
 export default function CrmDeals() {
   const { companyId, user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
+  const crmProfiles = crmAccess.data?.profiles ?? [];
+  const assignmentTargets = useCrmAssignmentTargets("crm.deals.assign");
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
-  const canCreate = isAdmin || isStaff;
+  const crmAdmin = crmProfiles.includes("crm_admin");
+  const salesManager = crmProfiles.includes("sales_manager");
+  const salesRep = crmProfiles.includes("sales_rep");
+  const canAssignDeals = (assignmentTargets.data?.length ?? 0) > 0;
+  const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
+  const canCreate = isAdmin || isStaff || crmAdmin || salesManager || salesRep;
   const [view, setView] = useState<"kanban" | "list">("kanban");
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
@@ -91,7 +101,7 @@ export default function CrmDeals() {
 
   const pipelines = pipelinesQuery.data ?? emptyPipelines;
   const stages = stagesQuery.data ?? emptyStages;
-  const members = (teamQuery.data?.members ?? emptyMembers).filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user"));
+  const members = (teamQuery.data?.members ?? emptyMembers).filter((member) => member.status === "Active");
   const defaultPipelineId = pipelines.find((pipeline) => pipeline.is_default)?.id ?? pipelines[0]?.id ?? "";
   const [selectedPipelineId, setSelectedPipelineId] = useState("");
   const activePipelineId = selectedPipelineId || defaultPipelineId;
@@ -116,7 +126,7 @@ export default function CrmDeals() {
   const totalFilteredDeals = dealsQuery.data?.totalCount ?? 0;
   const pageCount = dealsQuery.data?.pageCount ?? 1;
   const selectableDealIds = deals.filter((deal) =>
-    (isAdmin || (isStaff && deal.owner_id === user?.id))
+    (isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id))
     && !activeStages.some((stage) => stage.id === deal.stage_id && (stage.is_won || stage.is_lost))
   ).slice(0, 50).map((deal) => deal.id);
   const allSelectableDealsSelected = selectableDealIds.length > 0 && selectableDealIds.every((id) => selectedDealIds.includes(id));
@@ -222,15 +232,14 @@ export default function CrmDeals() {
     const payload = {
       account_id: draft.account_id, contact_id: draft.contact_id || null, title: draft.title.trim(),
       description: draft.description.trim() || null, amount, currency: draft.currency.trim().toUpperCase(),
-      owner_id: isAdmin ? draft.owner_id : user?.id ?? draft.owner_id,
       expected_close_date: draft.expected_close_date || null,
     };
     try {
       if (editingDeal) {
-        await updateDeal.mutateAsync({ id: editingDeal.id, ...payload });
+        await updateDeal.mutateAsync({ id: editingDeal.id, ...payload, ...(canAssignDeals ? { owner_id: draft.owner_id } : {}) });
         toast.success("Deal updated");
       } else {
-        await createDeal.mutateAsync({ ...payload, pipeline_id: draft.pipeline_id, stage_id: draft.stage_id });
+        await createDeal.mutateAsync({ ...payload, pipeline_id: draft.pipeline_id, stage_id: draft.stage_id, owner_id: canAssignDeals ? draft.owner_id : user?.id ?? draft.owner_id });
         toast.success("Deal created");
       }
       setDialogOpen(false);
@@ -292,7 +301,7 @@ export default function CrmDeals() {
   };
 
   const runBulkDealAssignment = async () => {
-    if (!isAdmin || !bulkDealOwner || selectedDealIds.length === 0) return;
+    if (!canAssignDeals || !bulkDealOwner || selectedDealIds.length === 0) return;
     try {
       const updated = await bulkAssignDeals.mutateAsync({ dealIds: selectedDealIds, ownerId: bulkDealOwner });
       toast.success(`${updated} deal${updated === 1 ? "" : "s"} reassigned.`);
@@ -325,7 +334,7 @@ export default function CrmDeals() {
 
   const renderDealCard = (deal: CrmDealSearchRow) => {
     const stage = stageById.get(deal.stage_id);
-    const canEdit = isAdmin || (isStaff && deal.owner_id === user?.id);
+    const canEdit = isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id);
     const show = (field: CrmBoardCardField) => boardFields.includes(field);
     return <Card key={deal.id} draggable={canEdit} onDragStart={(event) => event.dataTransfer.setData("text/plain", deal.id)} className="min-w-0 cursor-default">
       <CardContent className="flex flex-col gap-3 p-3">
@@ -365,7 +374,7 @@ export default function CrmDeals() {
         <div className="flex self-start rounded-md border p-1 sm:self-auto"><Button aria-label="Kanban view" variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
       </div>
       <Card className="p-3"><CrmSavedViewsToolbar moduleKey="deals" showAdvancedFilterButton={false} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Search deal, account or contact" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions} /></Card>
-      {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} pipelineId={activePipelineId} stages={activeStages} canManage={isAdmin} showBoardFields={view === "kanban"} />}
+      {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} pipelineId={activePipelineId} stages={activeStages} canManage={canManagePipelines} showBoardFields={view === "kanban"} />}
        {view === "list" && selectedDealIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
          <span className="mr-2 text-sm font-medium">{selectedDealIds.length} selected (maximum 50)</span>
          <Select value={bulkDealStageId} onValueChange={setBulkDealStageId}>
@@ -373,10 +382,10 @@ export default function CrmDeals() {
            <SelectContent>{bulkEligibleStages.map((stage) => <SelectItem key={stage.id} value={stage.id}>{stage.name}</SelectItem>)}</SelectContent>
          </Select>
          <Button size="sm" disabled={!bulkDealStageId || bulkMoveDeals.isPending} onClick={() => void runBulkDealStageMove()}>Move stage</Button>
-         {isAdmin && <>
+         {canAssignDeals && <>
            <Select value={bulkDealOwner} onValueChange={setBulkDealOwner}>
              <SelectTrigger className="h-9 w-48" aria-label="Bulk deal owner"><SelectValue placeholder="Assign owner" /></SelectTrigger>
-             <SelectContent>{members.filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user")).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}</SelectContent>
+             <SelectContent>{(assignmentTargets.data ?? []).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}</SelectContent>
            </Select>
            <Button size="sm" variant="outline" disabled={!bulkDealOwner || bulkAssignDeals.isPending} onClick={() => void runBulkDealAssignment()}>Assign owner</Button>
          </>}
@@ -413,7 +422,7 @@ export default function CrmDeals() {
             : !activePipeline ? <div className="py-12 text-center"><Target className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">No sales pipeline yet</h2><p className="mt-1 text-sm text-muted-foreground">The CRM pipeline migration creates a default pipeline for each company.</p></div>
               : view === "kanban" ? <div className="flex gap-4 overflow-x-auto pb-3">{activeStages.map((stage) => <CrmKanbanStageColumn key={stage.id} pipelineId={activePipelineId} stage={stage} search={search} filters={filters} sort={sort} stats={stageColumnStats.get(stage.id)} renderDeal={renderDealCard} onDropDeal={(dealId) => { if (canCreate) void moveToStage(dealId, stage.id); }} />)}</div>
                 : totalFilteredDeals === 0 ? <div className="py-12 text-center"><Activity className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">{pipelineDealCount ? "No deals match these filters" : "No deals in this pipeline yet"}</h2><p className="mt-1 text-sm text-muted-foreground">Adjust your search or create a deal to start tracking sales opportunities.</p>{canCreate && !pipelineDealCount && <Button className="mt-4" size="sm" onClick={openCreate}><Plus className="mr-1 h-4 w-4" />Create first deal</Button>}</div>
-                  : <><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-sm"><thead className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="w-10 px-3 py-3"><Checkbox checked={allSelectableDealsSelected} onCheckedChange={(checked) => setSelectedDealIds(checked ? [...selectableDealIds] : [])} aria-label="Select up to 50 editable deals on this page" /></th><th className="px-3 py-3">Deal</th>{visibleColumns.includes("account_id") && <th className="px-3 py-3">Account</th>}{visibleColumns.includes("stage_id") && <th className="px-3 py-3">Stage</th>}{visibleColumns.includes("amount") && <th className="px-3 py-3">Amount</th>}{visibleColumns.includes("owner_id") && <th className="px-3 py-3">Owner</th>}{visibleColumns.includes("expected_close_date") && <th className="px-3 py-3">Expected close</th>}{visibleColumns.includes("created_at") && <th className="px-3 py-3">Created</th>}<th className="px-3 py-3 text-right">Actions</th></tr></thead><tbody>{deals.map((deal) => { const stage = stageById.get(deal.stage_id); const canEdit = isAdmin || (isStaff && deal.owner_id === user?.id); return <tr key={deal.id} className="border-b last:border-0"><td className="w-10 px-3 py-3"><Checkbox checked={selectedDealIds.includes(deal.id)} disabled={!canEdit || activeStages.some((stage) => stage.id === deal.stage_id && (stage.is_won || stage.is_lost)) || (selectedDealIds.length >= 50 && !selectedDealIds.includes(deal.id))} onCheckedChange={(checked) => setSelectedDealIds((current) => checked ? [...current, deal.id] : current.filter((id) => id !== deal.id))} aria-label={`Select ${deal.title}`} /></td><td className="px-3 py-3"><p className="font-medium"><Link className="hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></p><p className="mt-1 text-xs text-muted-foreground">{deal.description || "—"}</p></td>{visibleColumns.includes("account_id") && <td className="px-3 py-3">{deal.account_name ?? "Account"}</td>}{visibleColumns.includes("stage_id") && <td className="px-3 py-3"><Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown"}</Badge></td>}{visibleColumns.includes("amount") && <td className="px-3 py-3 font-medium tabular-nums">{money(Number(deal.amount), deal.currency)}</td>}{visibleColumns.includes("owner_id") && <td className="px-3 py-3">{memberNames.get(deal.owner_id) ?? (deal.owner_id === user?.id ? "Me" : "Owner")}</td>}{visibleColumns.includes("expected_close_date") && <td className="px-3 py-3">{dateLabel(deal.expected_close_date)}</td>}{visibleColumns.includes("created_at") && <td className="px-3 py-3">{dateLabel(deal.created_at)}</td>}<td className="px-3 py-3"><div className="flex justify-end gap-1">{canEdit && <Button size="sm" variant="outline" onClick={() => openEdit(deal)}>Edit</Button>}<Button size="sm" variant="ghost" onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}><History className="h-4 w-4" /></Button></div>{expandedHistory === deal.id && renderHistory()}</td></tr>; })}</tbody></table></div><CrmPagination page={dealPage} pageSize={dealPageSize} totalCount={totalFilteredDeals} onPageChange={setDealPage} onPageSizeChange={(size) => { setDealPageSize(size); setDealPage(1); }} /></>}
+                  : <><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-sm"><thead className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="w-10 px-3 py-3"><Checkbox checked={allSelectableDealsSelected} onCheckedChange={(checked) => setSelectedDealIds(checked ? [...selectableDealIds] : [])} aria-label="Select up to 50 editable deals on this page" /></th><th className="px-3 py-3">Deal</th>{visibleColumns.includes("account_id") && <th className="px-3 py-3">Account</th>}{visibleColumns.includes("stage_id") && <th className="px-3 py-3">Stage</th>}{visibleColumns.includes("amount") && <th className="px-3 py-3">Amount</th>}{visibleColumns.includes("owner_id") && <th className="px-3 py-3">Owner</th>}{visibleColumns.includes("expected_close_date") && <th className="px-3 py-3">Expected close</th>}{visibleColumns.includes("created_at") && <th className="px-3 py-3">Created</th>}<th className="px-3 py-3 text-right">Actions</th></tr></thead><tbody>{deals.map((deal) => { const stage = stageById.get(deal.stage_id); const canEdit = isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id); return <tr key={deal.id} className="border-b last:border-0"><td className="w-10 px-3 py-3"><Checkbox checked={selectedDealIds.includes(deal.id)} disabled={!canEdit || activeStages.some((stage) => stage.id === deal.stage_id && (stage.is_won || stage.is_lost)) || (selectedDealIds.length >= 50 && !selectedDealIds.includes(deal.id))} onCheckedChange={(checked) => setSelectedDealIds((current) => checked ? [...current, deal.id] : current.filter((id) => id !== deal.id))} aria-label={`Select ${deal.title}`} /></td><td className="px-3 py-3"><p className="font-medium"><Link className="hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></p><p className="mt-1 text-xs text-muted-foreground">{deal.description || "—"}</p></td>{visibleColumns.includes("account_id") && <td className="px-3 py-3">{deal.account_name ?? "Account"}</td>}{visibleColumns.includes("stage_id") && <td className="px-3 py-3"><Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown"}</Badge></td>}{visibleColumns.includes("amount") && <td className="px-3 py-3 font-medium tabular-nums">{money(Number(deal.amount), deal.currency)}</td>}{visibleColumns.includes("owner_id") && <td className="px-3 py-3">{memberNames.get(deal.owner_id) ?? (deal.owner_id === user?.id ? "Me" : "Owner")}</td>}{visibleColumns.includes("expected_close_date") && <td className="px-3 py-3">{dateLabel(deal.expected_close_date)}</td>}{visibleColumns.includes("created_at") && <td className="px-3 py-3">{dateLabel(deal.created_at)}</td>}<td className="px-3 py-3"><div className="flex justify-end gap-1">{canEdit && <Button size="sm" variant="outline" onClick={() => openEdit(deal)}>Edit</Button>}<Button size="sm" variant="ghost" onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}><History className="h-4 w-4" /></Button></div>{expandedHistory === deal.id && renderHistory()}</td></tr>; })}</tbody></table></div><CrmPagination page={dealPage} pageSize={dealPageSize} totalCount={totalFilteredDeals} onPageChange={setDealPage} onPageSizeChange={(size) => { setDealPageSize(size); setDealPage(1); }} /></>}
         </CardContent>
       </Card>
 
@@ -442,7 +451,7 @@ export default function CrmDeals() {
         <div className="flex flex-col gap-2"><Label>Deal amount *</Label><Input type="number" min="0" step="0.01" value={draft.amount} onChange={(event) => setDraft((current) => ({ ...current, amount: event.target.value }))} required /></div>
         <div className="flex flex-col gap-2"><Label>Currency *</Label><Input value={draft.currency} onChange={(event) => setDraft((current) => ({ ...current, currency: event.target.value.toUpperCase().slice(0, 3) }))} maxLength={3} minLength={3} required /></div>
         <div className="flex flex-col gap-2"><Label>Expected close date</Label><Input type="date" value={draft.expected_close_date} onChange={(event) => setDraft((current) => ({ ...current, expected_close_date: event.target.value }))} /></div>
-        <div className="flex flex-col gap-2"><Label>Deal owner *</Label><Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))} disabled={!isAdmin}><SelectTrigger><SelectValue placeholder="Choose owner" /></SelectTrigger><SelectContent>{members.length ? members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>) : user ? <SelectItem key={user.id} value={user.id}>Me</SelectItem> : null}</SelectContent></Select></div>
+        <div className="flex flex-col gap-2"><Label>Deal owner *</Label>{canAssignDeals ? <Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))}><SelectTrigger><SelectValue placeholder="Choose owner" /></SelectTrigger><SelectContent>{(assignmentTargets.data ?? []).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}</SelectContent></Select> : <Input readOnly value={draft.owner_id === user?.id ? "Me" : memberNames.get(draft.owner_id) ?? "Deal owner"} aria-label="Deal owner" />}</div>
         <div className="flex flex-col gap-2 sm:col-span-2"><Label htmlFor="crm-deal-description">Description / next step</Label><Textarea id="crm-deal-description" value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} rows={3} maxLength={5000} placeholder="Add context, requirements or the next action." /></div>
       </div><DialogFooter><Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editingDeal ? "Save changes" : "Create deal"}</Button></DialogFooter></form>
     </DialogContent></Dialog>

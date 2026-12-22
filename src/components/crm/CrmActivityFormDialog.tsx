@@ -15,11 +15,12 @@ const activityTypes: CrmActivityType[] = ["Call", "Email", "Meeting", "Note", "T
 type SubjectType = "lead" | "customer" | "contact";
 
 export function CrmActivityFormDialog({
-  open, onOpenChange, allowCustomerActivities, allowContactActivities,
+  open, onOpenChange, allowLeadActivities, allowCustomerActivities, allowContactActivities,
   initialLeadId, initialContactId, currentUserId, isPending, onSave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  allowLeadActivities: boolean;
   allowCustomerActivities: boolean;
   allowContactActivities: boolean;
   initialLeadId?: string;
@@ -40,11 +41,11 @@ export function CrmActivityFormDialog({
 
   useEffect(() => {
     if (!open) return;
-    const nextType: SubjectType = initialContactId ? "contact" : "lead";
+    const nextType: SubjectType = initialContactId && allowContactActivities ? "contact" : initialLeadId && allowLeadActivities ? "lead" : allowLeadActivities ? "lead" : allowContactActivities ? "contact" : "customer";
     setSubjectType(nextType);
-    setSubjectId(initialContactId ?? initialLeadId ?? "");
+    setSubjectId(nextType === "contact" ? initialContactId ?? "" : nextType === "lead" ? initialLeadId ?? "" : "");
     setSubject(""); setDetails(""); setDueAt(""); setErrorMessage(null);
-  }, [open, initialLeadId, initialContactId]);
+  }, [open, initialLeadId, initialContactId, allowLeadActivities, allowContactActivities]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) { setSubject(""); setDetails(""); setDueAt(""); setErrorMessage(null); }
@@ -57,6 +58,7 @@ export function CrmActivityFormDialog({
       setErrorMessage("Add an activity title and choose the related record.");
       return;
     }
+    if (subjectType === "lead" && !allowLeadActivities) { setErrorMessage("You do not have permission to log lead activities."); return; }
     if (subjectType === "customer" && !allowCustomerActivities) {
       setErrorMessage("You do not have permission to log account-level activities."); return;
     }
@@ -98,7 +100,7 @@ export function CrmActivityFormDialog({
         <form onSubmit={submit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2"><Label>Activity type</Label><Select value={activityType} onValueChange={(value) => setActivityType(value as CrmActivityType)}><SelectTrigger aria-label="Activity type"><SelectValue /></SelectTrigger><SelectContent><SelectGroup>{activityTypes.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectGroup></SelectContent></Select></div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-2"><Label>Related to</Label><Select value={subjectType} onValueChange={(value) => { setSubjectType(value as SubjectType); setSubjectId(""); }}><SelectTrigger aria-label="Related record type"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="lead">Lead</SelectItem>{allowCustomerActivities && <SelectItem value="customer">Customer account</SelectItem>}{allowContactActivities && <SelectItem value="contact">Contact</SelectItem>}</SelectGroup></SelectContent></Select></div>
+            <div className="flex flex-col gap-2"><Label>Related to</Label><Select value={subjectType} onValueChange={(value) => { setSubjectType(value as SubjectType); setSubjectId(""); }}><SelectTrigger aria-label="Related record type"><SelectValue /></SelectTrigger><SelectContent><SelectGroup>{allowLeadActivities && <SelectItem value="lead">Lead</SelectItem>}{allowCustomerActivities && <SelectItem value="customer">Customer account</SelectItem>}{allowContactActivities && <SelectItem value="contact">Contact</SelectItem>}</SelectGroup></SelectContent></Select></div>
             <div className="flex flex-col gap-2"><Label>Record</Label><CrmAsyncRecordSelect recordType={selectedRecordType} value={subjectId} onValueChange={setSubjectId} placeholder={`Search ${subjectType}s`} /></div>
           </div>
           <div className="flex flex-col gap-2"><Label htmlFor="crm-activity-subject">Title</Label><Input id="crm-activity-subject" required maxLength={200} value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="e.g. Follow up on proposal" /></div>

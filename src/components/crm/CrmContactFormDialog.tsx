@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import type { CrmContact } from "@/integrations/supabase/appSchema";
 import type { CrmContactInput } from "@/hooks/useCrm";
-import type { TeamMember } from "@/lib/tenantAdmin";
+import type { CrmAssignmentTarget } from "@/hooks/useCrmAssignmentTargets";
 
 export function CrmContactFormDialog({
   open, onOpenChange, contact, members, currentUserId, canAssign, isPending, onSave,
@@ -17,7 +17,7 @@ export function CrmContactFormDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   contact: CrmContact | null;
-  members: TeamMember[];
+  members: CrmAssignmentTarget[];
   currentUserId: string;
   canAssign: boolean;
   isPending: boolean;
@@ -115,7 +115,7 @@ export function CrmContactFormDialog({
                   <SelectTrigger aria-label="Contact owner"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectGroup>
                     <SelectItem value="unassigned">Unassigned</SelectItem>
-                    {members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}
+                    {members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}
                     {currentUserId && !members.some((member) => member.user_id === currentUserId) && <SelectItem value={currentUserId}>Me</SelectItem>}
                   </SelectGroup></SelectContent>
                 </Select>

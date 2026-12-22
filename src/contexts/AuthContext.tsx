@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from "react";
 import { getCurrentUser, signOutFromSession, type SessionUser, type MfaAccessState } from "@/lib/authSession";
 import { loadActiveMembership, loadUserRoles } from "@/lib/tenantAdmin";
+import { supabase } from "@/integrations/supabase/client";
 import { SIGN_OUT_KEY, writeIdle } from "@/lib/idleSession";
 
 type Role = "super_admin" | "company_admin" | "finance_officer" | "staff_user";
@@ -16,6 +17,7 @@ interface AuthCtx {
   refreshNoticeKind: "session" | "membership" | null;
   companyId: string | null;
   roles: Role[];
+  crmProfiles: string[];
   isSuperAdmin: boolean;
   signOut: (reason?: "signed_out" | "session_expired") => Promise<void>;
   signOutReason: "signed_out" | "session_expired" | null;
@@ -47,6 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [refreshNoticeKind, setRefreshNoticeKind] = useState<"session" | "membership" | null>(null);
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [crmProfiles, setCrmProfiles] = useState<string[]>([]);
   const currentUid = useRef<string | null>(null);
   const membershipRequest = useRef(0);
   const sessionRequest = useRef(0);
@@ -78,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // A failed membership check cannot continue to authorize using stale tenant access.
       setCompanyId(null);
       setRoles([]);
+      setCrmProfiles([]);
       setMembershipError("Company membership could not be loaded. Retry to check company access.");
       return;
     }
@@ -89,6 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The company relationship was retrieved successfully, but roles are unknown.
       // Retain that confirmed company ID while clearing any stale role grants.
       setRoles([]);
+      setCrmProfiles([]);
       setMembershipError("User roles could not be loaded. Retry to check company access.");
       return;
     }
@@ -99,6 +104,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         && (role.role === "super_admin" || (activeCompanyId && role.companyId === activeCompanyId)))
       .map((role) => role.role as Role);
     setRoles(loadedRoles);
+
+    if (!activeCompanyId) {
+      setCrmProfiles([]);
+    } else {
+      setCrmProfiles([]);
+      void Promise.resolve(supabase.from("crm_profile_assignments").select("profile")
+        .eq("company_id", activeCompanyId).eq("user_id", uid))
+        .then(({ data: profileAssignments, error: profileError }) => {
+          if (currentUid.current !== uid || request !== membershipRequest.current) return;
+          setCrmProfiles(profileError ? [] : [...new Set((profileAssignments ?? []).map((assignment) => assignment.profile))]);
+        }).catch(() => {
+          if (currentUid.current === uid && request === membershipRequest.current) setCrmProfiles([]);
+        });
+    }
 
     setMembershipError(null);
     setRefreshNotice(null);
@@ -136,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setRefreshNoticeKind(null);
         setCompanyId(null);
         setRoles([]);
+        setCrmProfiles([]);
         setLoading(false);
         return null;
       }
@@ -225,6 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMfa(null);
     setCompanyId(null);
     setRoles([]);
+    setCrmProfiles([]);
     setAuthError(null);
     setMembershipError(null);
     setRefreshNotice(null);
@@ -271,6 +292,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshNoticeKind,
         companyId,
         roles,
+        crmProfiles,
         isSuperAdmin: roles.includes("super_admin"),
         signOut,
         signOutReason,

@@ -1,10 +1,12 @@
 import { NavLink } from "@/components/NavLink";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import {
   Building2,
   ContactRound,
   GitBranch,
   LayoutDashboard,
+  Package,
   TrendingUp,
   Users,
   Clock3,
@@ -37,21 +39,29 @@ const pipelineTab: CrmTab = {
   to: "/app/crm/pipelines",
   icon: GitBranch,
 };
+const customModulesTab: CrmTab = {
+  label: "Custom Modules",
+  to: "/app/crm/custom-modules",
+  icon: Package,
+};
 
 export function CrmNavigation() {
   const { roles } = useAuth();
+  const crmAccess = useCrmAccess();
 
   const canViewAccounts =
     roles.includes("company_admin") ||
     roles.includes("finance_officer");
 
-  const canManagePipelines = roles.includes("company_admin");
+  const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
+  const canReadCustomRecords = Boolean(crmAccess.data?.canReadCustomRecords);
 
   const tabs: CrmTab[] = [
     ...baseTabs.slice(0, 2),
     ...(canViewAccounts ? [accountTab] : []),
     ...baseTabs.slice(2),
     ...(canManagePipelines ? [pipelineTab] : []),
+    ...(canReadCustomRecords ? [customModulesTab] : []),
   ];
 
   return (

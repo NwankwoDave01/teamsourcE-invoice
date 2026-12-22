@@ -45,7 +45,7 @@ describe("CRM Phase 2 record details migration contract", () => {
     expect(schema).toMatch(/deal_id: string \| null/);
     expect(schema).toMatch(/crm_deal_timeline: ViewDef<CrmDealTimelineRow>/);
     expect(activities).toMatch(/deal_id: input\.deal_id \?\? null/);
-    expect(dealDetails).toMatch(/isAdmin \? \{ owner_id: draft\.owner_id \} : \{\}/);
+    expect(dealDetails).toMatch(/assignableMembers\.length > 0 \? \{ owner_id: draft\.owner_id \} : \{\}/);
     expect(dealDetails).toMatch(/assignableMembers\.map/);
   });
 });

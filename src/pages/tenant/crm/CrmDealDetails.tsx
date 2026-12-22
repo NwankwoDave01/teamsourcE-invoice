@@ -17,6 +17,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmActivity } from "@/hooks/useCrm";
 import { useCrmDealDetail, useCrmDealNextAction, useCrmDealTimeline } from "@/hooks/useCrmRecordDetails";
@@ -43,6 +45,7 @@ function money(amount: number, currency: string) {
 export default function CrmDealDetails() {
   const { id } = useParams<{ id: string }>();
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const detailQuery = useCrmDealDetail(id);
   const deal = detailQuery.data ?? null;
   const timelineQuery = useCrmDealTimeline(id);
@@ -51,6 +54,7 @@ export default function CrmDealDetails() {
   const stageRequirementsQuery = useCrmPipelineStageRequirements(deal?.pipeline_id);
   const pipelinesQuery = useCrmPipelines();
   const teamQuery = useTeam();
+  const assignmentTargets = useCrmAssignmentTargets("crm.deals.assign", deal?.owner_id);
   const updateDeal = useUpdateCrmDeal();
   const moveDeal = useMoveCrmDealStage();
   const createActivity = useCreateCrmActivity();
@@ -67,12 +71,13 @@ export default function CrmDealDetails() {
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
   const isFinanceOfficer = roles.includes("finance_officer");
-  const canManage = Boolean(deal && (isAdmin || (isStaff && deal.owner_id === user?.id)));
+  const crmProfiles = crmAccess.data?.profiles ?? [];
+  const canManage = Boolean(deal && (isAdmin || crmProfiles.includes("crm_admin") || crmProfiles.includes("sales_manager") || ((isStaff || crmProfiles.includes("sales_rep")) && deal.owner_id === user?.id)));
   const canLogActivity = Boolean(deal && (canManage || isFinanceOfficer));
   const stages = stagesQuery.data ?? [];
   const pipelineName = pipelinesQuery.data?.find((pipeline) => pipeline.id === deal?.pipeline_id)?.name ?? "Sales pipeline";
   const members = teamQuery.data?.members ?? EMPTY_MEMBERS;
-  const assignableMembers = members.filter((member) => member.status === "Active" && (member.role === "company_admin" || member.role === "staff_user"));
+  const assignableMembers = assignmentTargets.data ?? [];
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const stageById = useMemo(() => new Map(stages.map((stage) => [stage.id, stage])), [stages]);
   const requirementsByStage = useMemo(() => new Map((stageRequirementsQuery.data ?? []).map((item) => [item.stage_id, item])), [stageRequirementsQuery.data]);
@@ -167,7 +172,7 @@ export default function CrmDealDetails() {
       amount,
       currency,
       expected_close_date: draft.expected_close_date || null,
-      ...(isAdmin ? { owner_id: draft.owner_id } : {}),
+      ...(assignableMembers.length > 0 ? { owner_id: draft.owner_id } : {}),
     };
     try {
       await updateDeal.mutateAsync(patch);
@@ -331,7 +336,7 @@ export default function CrmDealDetails() {
               <div className="flex flex-col gap-2"><Label htmlFor="crm-deal-detail-amount">Deal amount</Label><Input id="crm-deal-detail-amount" type="number" min="0" step="0.01" required value={draft.amount} onChange={(event) => setDraft((current) => ({ ...current, amount: event.target.value }))} /></div>
               <div className="flex flex-col gap-2"><Label htmlFor="crm-deal-detail-currency">Currency</Label><Input id="crm-deal-detail-currency" required minLength={3} maxLength={3} value={draft.currency} onChange={(event) => setDraft((current) => ({ ...current, currency: event.target.value.toUpperCase().slice(0, 3) }))} /></div>
               <div className="flex flex-col gap-2"><Label htmlFor="crm-deal-detail-close">Expected close date</Label><Input id="crm-deal-detail-close" type="date" value={draft.expected_close_date} onChange={(event) => setDraft((current) => ({ ...current, expected_close_date: event.target.value }))} /></div>
-              <div className="flex flex-col gap-2"><Label>Deal owner</Label>{isAdmin ? <Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))}><SelectTrigger aria-label="Deal owner"><SelectValue placeholder="Choose deal owner" /></SelectTrigger><SelectContent>{assignableMembers.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}{draft.owner_id && !assignableMembers.some((member) => member.user_id === draft.owner_id) && <SelectItem value={draft.owner_id}>{memberNames.get(draft.owner_id) ?? "Current owner"}</SelectItem>}</SelectContent></Select> : <Input value={memberNames.get(draft.owner_id) ?? "Deal owner"} readOnly aria-label="Deal owner" />}</div>
+              <div className="flex flex-col gap-2"><Label>Deal owner</Label>{assignableMembers.length > 0 ? <Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))}><SelectTrigger aria-label="Deal owner"><SelectValue placeholder="Choose deal owner" /></SelectTrigger><SelectContent>{assignableMembers.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}{draft.owner_id && !assignableMembers.some((member) => member.user_id === draft.owner_id) && <SelectItem value={draft.owner_id}>{memberNames.get(draft.owner_id) ?? "Current owner"}</SelectItem>}</SelectContent></Select> : <Input value={draft.owner_id === user?.id ? "Me" : memberNames.get(draft.owner_id) ?? "Deal owner"} readOnly aria-label="Deal owner" />}</div>
               <div className="flex flex-col gap-2 sm:col-span-2"><Label htmlFor="crm-deal-detail-description">Description / next step</Label><Textarea id="crm-deal-detail-description" rows={4} maxLength={5000} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} /></div>
             </div>
             <DialogFooter><Button type="button" variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button><Button type="submit" disabled={updateDeal.isPending}>{updateDeal.isPending && <Loader2 data-icon="inline-start" className="animate-spin" />}Save deal</Button></DialogFooter>

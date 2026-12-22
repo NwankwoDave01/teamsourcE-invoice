@@ -387,7 +387,17 @@ type ViewDef<R> = { Row: R; Relationships: [] };
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "crm_saved_view_preferences" | "crm_pipeline_board_preferences" | "crm_pipeline_stage_requirements"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "crm_saved_view_preferences" | "crm_pipeline_board_preferences" | "crm_pipeline_stage_requirements" | "crm_profile_permissions" | "crm_profile_assignments" | "crm_teams" | "crm_team_members" | "crm_custom_modules" | "crm_custom_fields" | "crm_layouts" | "crm_custom_records" | "crm_custom_field_permissions" | "crm_settings_audit"> & {
+      crm_profile_permissions: { Row: { profile: string; module_key: string; permission_key: string; scope: string }; Insert: never; Update: never; Relationships: [] };
+      crm_profile_assignments: { Row: { id: string; company_id: string; user_id: string; profile: string; module_key: string; scope: string; assigned_by: string; created_at: string }; Insert: never; Update: never; Relationships: [] };
+      crm_teams: { Row: { id: string; company_id: string; name: string; created_at: string }; Insert: { company_id: string; name: string }; Update: { name?: string }; Relationships: [] };
+      crm_team_members: { Row: { company_id: string; team_id: string; user_id: string }; Insert: { company_id: string; team_id: string; user_id: string }; Update: never; Relationships: [] };
+      crm_custom_modules: { Row: { id: string; company_id: string; module_key: string; label: string; description: string | null; created_by: string; created_at: string; updated_at: string }; Insert: { company_id: string; module_key: string; label: string; description?: string | null; created_by?: string }; Update: { label?: string; description?: string | null }; Relationships: [] };
+      crm_custom_fields: { Row: { id: string; company_id: string; module_key: string; field_key: string; label: string; field_type: string; is_required: boolean; is_archived: boolean; options: Json; position: number; created_by: string; created_at: string }; Insert: { company_id: string; module_key: string; field_key: string; label: string; field_type: string; is_required?: boolean; is_archived?: boolean; options?: Json; position?: number; created_by?: string }; Update: { label?: string; field_type?: string; is_required?: boolean; options?: Json; position?: number }; Relationships: [] };
+      crm_layouts: { Row: { id: string; company_id: string; module_key: string; name: string; field_order: Json; updated_by: string; updated_at: string }; Insert: { company_id: string; module_key: string; name: string; field_order?: Json; updated_by?: string }; Update: { name?: string; field_order?: Json; updated_by?: string }; Relationships: [] };
+      crm_custom_records: { Row: { id: string; company_id: string; module_key: string; values: Json; owner_id: string; created_by: string; created_at: string; updated_at: string }; Insert: never; Update: never; Relationships: [] };
+      crm_custom_field_permissions: { Row: { company_id: string; module_key: string; field_key: string; profile: string; can_read: boolean; can_write: boolean; updated_by: string; updated_at: string }; Insert: { company_id: string; module_key: string; field_key: string; profile: string; can_read?: boolean; can_write?: boolean }; Update: { can_read?: boolean; can_write?: boolean }; Relationships: [] };
+      crm_settings_audit: { Row: { id: number; company_id: string; actor_id: string | null; action: string; entity_type: string; entity_id: string; before_state: Json | null; after_state: Json | null; occurred_at: string }; Insert: never; Update: never; Relationships: [] };
       customers: Database["public"]["Tables"]["customers"] & {
         Row: Database["public"]["Tables"]["customers"]["Row"] & {
           notes: string | null;
@@ -560,6 +570,19 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_deal_stage_ageing_metrics: ViewDef<CrmDealStageAgeingMetric>;
     };
     Functions: Database["public"]["Functions"] & {
+      crm_has_permission: { Args: { _company_id: string; _permission: string; _record_user_id?: string | null }; Returns: boolean };
+      crm_assign_profile: { Args: { _company_id: string; _user_id: string; _profile: string; _scope: string; _module_key?: string }; Returns: string };
+      crm_revoke_profile: { Args: { _company_id: string; _user_id: string; _profile: string; _module_key?: string }; Returns: boolean };
+      crm_assign_profile_bundle: { Args: { _company_id: string; _user_id: string; _profile: string }; Returns: number };
+      crm_revoke_profile_bundle: { Args: { _company_id: string; _user_id: string; _profile: string }; Returns: number };
+      crm_delete_custom_field: { Args: { _company_id: string; _module_key: string; _field_key: string }; Returns: boolean };
+      crm_list_members: { Args: { _company_id: string }; Returns: { user_id: string; display_name: string | null; company_role: string | null; crm_profiles: string[] }[] };
+      crm_list_custom_fields: { Args: { _company_id: string; _module_key: string; _owner_id?: string | null }; Returns: { id: string; field_key: string; label: string; field_type: string; is_required: boolean; options: Json; position: number; can_read: boolean; can_write: boolean }[] };
+      crm_list_custom_layouts: { Args: { _company_id: string; _module_key: string; _owner_id?: string | null }; Returns: { id: string; name: string; field_order: Json; updated_at: string }[] };
+      crm_list_custom_records: { Args: { _company_id: string; _module_key: string }; Returns: { id: string; values: Json; created_at: string; updated_at: string }[] };
+      crm_save_custom_record: { Args: { _company_id: string; _module_key: string; _record_id: string | null; _values: Json }; Returns: string };
+      crm_list_assignment_targets: { Args: { _company_id: string; _permission: string; _current_owner?: string | null }; Returns: { user_id: string; display_name: string | null }[] };
+      crm_restore_custom_field: { Args: { _company_id: string; _module_key: string; _field_key: string }; Returns: boolean };
       crm_convert_lead: {
         Args: { p_lead_id: string; p_existing_customer_id?: string | null };
         Returns: Json;

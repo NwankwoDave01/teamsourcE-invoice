@@ -6,12 +6,30 @@ on:
     paths:
       - "supabase/**"
       - "scripts/test-crm-rls.mjs"
+      - "src/test/crmPhase4AccessControlMigration.test.ts"
+      - "src/pages/tenant/crm/**"
+      - "src/components/crm/**"
+      - "src/hooks/useCrm*.ts"
+      - "src/hooks/useCrm*.tsx"
+      - "src/contexts/AuthContext.tsx"
+      - "src/App.tsx"
+      - "src/integrations/supabase/appSchema.ts"
+      - "src/test/crmMigration.test.ts"
       - ".github/workflows/crm-database-tests.yml"
   push:
-    branches: [feat/crm-finance-officer-access, feat/crm-server-pagination-related-search]
+    branches: [feat/crm-finance-officer-access, feat/crm-server-pagination-related-search, feat/crm-phase4-access-control-setup]
     paths:
       - "supabase/**"
       - "scripts/test-crm-rls.mjs"
+      - "src/test/crmPhase4AccessControlMigration.test.ts"
+      - "src/pages/tenant/crm/**"
+      - "src/components/crm/**"
+      - "src/hooks/useCrm*.ts"
+      - "src/hooks/useCrm*.tsx"
+      - "src/contexts/AuthContext.tsx"
+      - "src/App.tsx"
+      - "src/integrations/supabase/appSchema.ts"
+      - "src/test/crmMigration.test.ts"
       - ".github/workflows/crm-database-tests.yml"
   workflow_dispatch:
 
@@ -19,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: crm-db-tests-${{ github.ref }}
+  group: crm-db-tests-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -42,9 +60,9 @@ jobs:
         run: npm ci
 
       - name: Install Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v3
         with:
-          version: latest
+          version: 2.122.1
 
       - name: Start isolated local Supabase
         run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
@@ -67,7 +85,7 @@ jobs:
           npm run test:crm-rls
 
       - name: Run CRM filter and privilege regression tests
-        run: npx vitest run src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts src/test/crmPipelineExperience.test.ts src/test/crmPhase3ASavedViewPreferencesMigration.test.ts src/test/crmPhase3CompletionMigration.test.ts src/test/crmPhase3FilterRegistry.test.ts
+        run: npx vitest run src/test/crmMigration.test.ts src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts src/test/crmPipelineExperience.test.ts src/test/crmPhase3ASavedViewPreferencesMigration.test.ts src/test/crmPhase3CompletionMigration.test.ts src/test/crmPhase3FilterRegistry.test.ts src/test/crmPhase4AccessControlMigration.test.ts
 
       - name: TypeScript typecheck
         run: npm run typecheck
@@ -76,4 +94,10 @@ jobs:
         run: npm run build
       - name: Stop isolated Supabase
         if: always()
-        run: supabase stop --no-backup
+        shell: bash
+        run: |
+          if command -v supabase >/dev/null 2>&1; then
+            supabase stop --no-backup
+          else
+            echo "Supabase CLI was not installed; skipping local stack cleanup."
+          fi

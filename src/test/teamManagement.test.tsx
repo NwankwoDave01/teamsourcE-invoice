@@ -8,9 +8,10 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import { parseTeam, tenantRoles } from "@/lib/tenantAdmin";
 import { useInviteTeamMember } from "@/hooks/useCompanyData";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), roles: ["company_admin"], refreshMembership: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), roles: ["company_admin"], refreshMembership: vi.fn(), canManagePipelines: false }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: mocks.invoke } } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "admin-a" }, companyId: "company-a", roles: mocks.roles, isSuperAdmin: false, refreshMembership: mocks.refreshMembership }) }));
+vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: { canManagePipelines: mocks.canManagePipelines } }) }));
 const member = { id: "member-a", user_id: "user-a", status: "Active", last_active_at: null, created_at: "2026-10-01", email: "member@example.test", display_name: "Member A", role: "staff_user" };
 const invitation = { id: "invite-a", email: "invitee@example.test", role: "finance_officer", status: "pending", created_at: "2026-10-20", expires_at: "2026-10-28" };
 let client: QueryClient;
@@ -19,10 +20,12 @@ function openTeam() {
   render(<QueryClientProvider client={client}><Team /></QueryClientProvider>);
 }
 function openSidebar() {
-  render(<MemoryRouter initialEntries={["/app/team"]}><SidebarProvider><TenantSidebar /></SidebarProvider></MemoryRouter>);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/app/team"]}><SidebarProvider><TenantSidebar /></SidebarProvider></MemoryRouter></QueryClientProvider>);
 }
 beforeEach(() => {
   mocks.roles = ["company_admin"];
+  mocks.canManagePipelines = false;
   mocks.invoke.mockReset();
   mocks.refreshMembership.mockReset();
   mocks.invoke.mockImplementation(async (_name, { body }) => ({ data: body.action === "list" ? { ok: true, members: [member], invitations: [invitation] } : { ok: true }, error: null }));
@@ -55,6 +58,13 @@ describe("tenant team management", () => {
     mocks.roles = ["staff_user"];
     openSidebar();
     expect(screen.queryByRole("link", { name: "Team" })).not.toBeInTheDocument();
+  });
+  it("shows Pipelines navigation to a CRM pipeline manager without a Company Admin role", () => {
+    mocks.roles = ["staff_user"];
+    mocks.canManagePipelines = true;
+    openSidebar();
+    fireEvent.click(screen.getByRole("button", { name: "CRM" }));
+    expect(screen.getByRole("link", { name: "Pipelines" })).toHaveAttribute("href", "/app/crm/pipelines");
   });
   it("offers exactly the three supported tenant roles, never super_admin", () => {
     expect([...tenantRoles]).toEqual(["company_admin", "finance_officer", "staff_user"]);

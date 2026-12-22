@@ -115,7 +115,7 @@ export function CrmPipelineExperienceControls({
       toast.success("Stage transition requirements saved.");
       setRulesOpen(false);
     } catch (error) {
-      toast.error("Stage requirements could not be saved", { description: error instanceof Error ? error.message : "Only a company administrator can manage stage requirements." });
+      toast.error("Stage requirements could not be saved", { description: error instanceof Error ? error.message : "CRM pipeline-management access is required to manage stage requirements." });
     }
   };
 

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import type { TeamMember } from "@/lib/tenantAdmin";
+import type { CrmAssignmentTarget } from "@/hooks/useCrmAssignmentTargets";
 import type { CrmLead, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import type { CrmLeadInput } from "@/hooks/useCrm";
 
@@ -32,7 +32,7 @@ export function CrmLeadFormDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   lead: CrmLead | null;
-  members: TeamMember[];
+  members: CrmAssignmentTarget[];
   currentUserId: string;
   canAssign: boolean;
   isPending: boolean;
@@ -156,7 +156,7 @@ export function CrmLeadFormDialog({
                   <SelectTrigger aria-label="Assigned staff member"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectGroup>
                     <SelectItem value="unassigned">Unassigned</SelectItem>
-                    {members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || member.email || "Team member"}</SelectItem>)}
+                    {members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}
                     {!members.some((member) => member.user_id === currentUserId) && <SelectItem value={currentUserId}>Me</SelectItem>}
                   </SelectGroup></SelectContent>
                 </Select>

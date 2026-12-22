@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
@@ -28,10 +29,11 @@ function activityDate(value: string | null) {
 
 export default function CrmActivities() {
   const { user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const [searchParams] = useSearchParams();
   const initialLeadId = searchParams.get("lead") ?? undefined;
   const initialContactId = searchParams.get("contact") ?? undefined;
-  const [dialogOpen, setDialogOpen] = useState(Boolean(initialLeadId || initialContactId));
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
   const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.activities.defaultSort);
@@ -48,8 +50,14 @@ export default function CrmActivities() {
   const isCompanyAdmin = roles.includes("company_admin");
   const isStaffUser = roles.includes("staff_user");
   const isFinanceOfficer = roles.includes("finance_officer");
-  const canCreateCustomerActivity = isCompanyAdmin || isFinanceOfficer;
-  const canCreateContactActivity = isCompanyAdmin || isFinanceOfficer || isStaffUser;
+  const crmProfiles = crmAccess.data?.profiles ?? [];
+  const canCreateLeadActivity = isCompanyAdmin || isFinanceOfficer || isStaffUser || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep"].includes(profile));
+  const canCreateCustomerActivity = isCompanyAdmin || isFinanceOfficer || crmProfiles.includes("crm_admin");
+  const canCreateContactActivity = isCompanyAdmin || isFinanceOfficer || isStaffUser || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
+  const canOpenActivityDialog = canCreateLeadActivity || canCreateCustomerActivity || canCreateContactActivity;
+  useEffect(() => {
+    if ((initialLeadId && canCreateLeadActivity) || (initialContactId && canCreateContactActivity)) setDialogOpen(true);
+  }, [initialLeadId, initialContactId, canCreateLeadActivity, canCreateContactActivity]);
   const dynamicOptions = useMemo(() => ({
     users: [
       ...(teamQuery.data?.members ?? []).map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),
@@ -73,7 +81,7 @@ export default function CrmActivities() {
 
   return (
     <div>
-      <PageHeader title="Activities & follow-ups" description="Keep calls, emails, meetings, notes and next steps attached to the right record." actions={<Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log activity</Button>} />
+      <PageHeader title="Activities & follow-ups" description="Keep calls, emails, meetings, notes and next steps attached to the right record." actions={canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log activity</Button> : undefined} />
       <CrmNavigation />
       <main className="flex flex-col gap-4 p-6">
         {activitiesQuery.isError && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">CRM activity data could not be loaded. Confirm your company access and CRM database connection.</p>}
@@ -95,7 +103,7 @@ export default function CrmActivities() {
         </Card>
         <section aria-label="Activity history" className="flex flex-col gap-3">
           {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity history</CardContent></Card>
-            : activities.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 p-12 text-center"><span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><Clock3 className="h-5 w-5" /></span><div><h2 className="font-medium">{totalCount ? "No activities match your search" : "No activities recorded"}</h2><p className="mt-1 text-sm text-muted-foreground">Calls, emails, meetings, notes and follow-up tasks appear here.</p></div>{!totalCount && <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button>}</CardContent></Card>
+            : activities.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 p-12 text-center"><span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><Clock3 className="h-5 w-5" /></span><div><h2 className="font-medium">{totalCount ? "No activities match your search" : "No activities recorded"}</h2><p className="mt-1 text-sm text-muted-foreground">Calls, emails, meetings, notes and follow-up tasks appear here.</p></div>{!totalCount && canOpenActivityDialog && <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button>}</CardContent></Card>
               : activities.map((activity) => {
                 const relatedName = activity.deal_id
                   ? activity.deal_title || "Deal"
@@ -104,7 +112,8 @@ export default function CrmActivities() {
                 const isOpen = !activity.completed_at;
                 const canComplete = isCompanyAdmin
                   || (isStaffUser && activity.assigned_user_id === user?.id)
-                  || (isFinanceOfficer && activity.created_by === user?.id);
+                  || (isFinanceOfficer && activity.created_by === user?.id)
+                  || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
                 const relatedUrl = activity.deal_id ? `/app/crm/deals/${activity.deal_id}`
                   : activity.lead_id ? `/app/crm/leads/${activity.lead_id}`
                     : activity.contact_id ? `/app/crm/contacts/${activity.contact_id}` : "/app/customers";
@@ -113,7 +122,7 @@ export default function CrmActivities() {
         </section>
         <Card><CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} /></Card>
       </main>
-      <CrmActivityFormDialog open={dialogOpen} onOpenChange={setDialogOpen} allowCustomerActivities={canCreateCustomerActivity} allowContactActivities={canCreateContactActivity} initialLeadId={initialLeadId} initialContactId={initialContactId} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
+      <CrmActivityFormDialog open={dialogOpen} onOpenChange={setDialogOpen} allowLeadActivities={canCreateLeadActivity} allowCustomerActivities={canCreateCustomerActivity} allowContactActivities={canCreateContactActivity} initialLeadId={initialLeadId} initialContactId={initialContactId} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
     </div>
   );
 }

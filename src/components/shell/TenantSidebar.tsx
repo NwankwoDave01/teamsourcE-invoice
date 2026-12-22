@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "@/components/shared/BrandMark";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 
 const main = [
   { title: "Dashboard", url: "/app/dashboard", icon: LayoutDashboard },
@@ -77,13 +78,15 @@ const accounting = [
 
 export function TenantSidebar() {
   const { state, toggleSidebar } = useSidebar();
-  const { roles } = useAuth();
+  const { roles, crmProfiles = [] } = useAuth();
+  const crmAccess = useCrmAccess();
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
-  const canAccessCrm = roles.includes("company_admin")
+  const canAccessCrm = crmProfiles.length > 0 || roles.includes("company_admin")
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
-  const canManagePipelines = roles.includes('company_admin');
+  const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
+  const canReadCustomRecords = Boolean(crmAccess.data?.canReadCustomRecords);
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
@@ -177,9 +180,7 @@ export function TenantSidebar() {
               ? groupedMain.map((item) => item.url === "/app/crm"
                 ? {
                     ...item,
-                    children: item.children.filter(
-                      (child) => child.url !== "/app/crm/pipelines" || canManagePipelines,
-                    ),
+                    children: [...item.children.filter((child) => child.url !== "/app/crm/pipelines" || canManagePipelines), ...(canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, end: true }] : []), ...(crmProfiles.includes("crm_admin") || roles.includes("company_admin") ? [{ title: "CRM Setup", url: "/app/crm/setup", icon: Settings, end: true }] : [])],
                   }
                 : item)
               : groupedMain.filter((item) => item.url !== "/app/crm"))}

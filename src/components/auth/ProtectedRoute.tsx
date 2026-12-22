@@ -1,8 +1,9 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 
-export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = false, requireAccountingAccess = false }: { requireSuperAdmin?: boolean; requireCrmAccess?: boolean; requireAccountingAccess?: boolean }) {
+export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = false, requireCrmSettings = false, requireCrmCustomRecordsAccess = false, requireAccountingAccess = false }: { requireSuperAdmin?: boolean; requireCrmAccess?: boolean; requireCrmSettings?: boolean; requireCrmCustomRecordsAccess?: boolean; requireAccountingAccess?: boolean }) {
   const {
     user,
     mfaRequired,
@@ -18,6 +19,7 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
     roles,
   } = useAuth();
   const location = useLocation();
+  const crmAccess = useCrmAccess(requireCrmAccess || requireCrmSettings || requireCrmCustomRecordsAccess);
 
   if (authError) {
     return (
@@ -51,15 +53,24 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
 
   if (mfaRequired) return <Navigate to="/auth/mfa" state={{ from: location.pathname }} replace />;
 
+  if ((requireCrmAccess || requireCrmSettings || requireCrmCustomRecordsAccess) && crmAccess.isLoading) {
+    return <div className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+
   if (requireSuperAdmin && !isSuperAdmin) {
     return <Navigate to={companyId ? "/app/dashboard" : "/auth/login"} replace />;
   }
 
-  if (requireCrmAccess
-    && !roles.includes("company_admin")
-    && !roles.includes("staff_user")
-    && !roles.includes("finance_officer")) {
+  if (requireCrmAccess && (!crmAccess.data?.canAccess || crmAccess.isError)) {
     return <Navigate to={companyId ? "/app/dashboard" : isSuperAdmin ? "/admin/overview" : "/auth/login"} replace />;
+  }
+
+  if (requireCrmSettings && (!crmAccess.data?.canManageProfiles && !crmAccess.data?.canCustomize || crmAccess.isError)) {
+    return <Navigate to="/app/crm" replace />;
+  }
+
+  if (requireCrmCustomRecordsAccess && (!crmAccess.data?.canReadCustomRecords || crmAccess.isError)) {
+    return <Navigate to="/app/crm" replace />;
   }
 
   if (requireAccountingAccess
