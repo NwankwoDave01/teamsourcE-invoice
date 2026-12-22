@@ -415,6 +415,17 @@ try {
       label: "Date validation test",
     }).select("id").single();
     assert(!module.error && module.data, `Could not create custom module fixture: ${module.error?.message ?? "no row returned"}`);
+    const unauthorizedField = await salesRepA.client.from("crm_custom_fields").insert({
+      company_id: companyA,
+      module_key: moduleKey,
+      field_key: "blocked_date",
+      label: "Blocked date",
+      field_type: "date",
+      is_required: false,
+      options: [],
+      position: 0,
+    });
+    assert(unauthorizedField.error, "A non-customizing CRM profile created custom field metadata.");
     const field = await crmAdminA.client.from("crm_custom_fields").insert({
       company_id: companyA,
       module_key: moduleKey,

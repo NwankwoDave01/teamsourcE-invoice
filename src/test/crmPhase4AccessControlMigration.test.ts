@@ -93,6 +93,12 @@ describe("CRM Phase 4 access control", () => {
   it("protects custom-field values through filtered RPCs and denies direct JSONB access", () => {
     expect(migration).toContain("CREATE TABLE public.crm_custom_field_permissions");
     expect(migration).toContain("CHECK(NOT can_write OR can_read)");
+    const customFieldValidator = migration.slice(migration.indexOf("CREATE OR REPLACE FUNCTION public.crm_validate_custom_field()"), migration.indexOf("CREATE TRIGGER crm_custom_field_validate"));
+    expect(customFieldValidator).toMatch(/RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''/);
+    expect(customFieldValidator).toContain("private.current_authenticated_session_is_active(auth.uid())");
+    expect(customFieldValidator).toContain("public.crm_has_permission(NEW.company_id,'crm.customize',NULL)");
+    expect(customFieldValidator.indexOf("public.crm_has_permission(NEW.company_id,'crm.customize',NULL)")).toBeLessThan(customFieldValidator.indexOf("public.crm_custom_records"));
+    expect(migration).toContain("REVOKE ALL ON FUNCTION public.crm_validate_custom_field() FROM PUBLIC,anon,authenticated");
     expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_custom_field_allowed");
     expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_list_custom_fields");
     expect(migration).toContain("CREATE OR REPLACE FUNCTION public.crm_list_custom_records");

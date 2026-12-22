@@ -207,9 +207,11 @@ CREATE TABLE public.crm_custom_records (
 CREATE INDEX crm_custom_records_company_module_idx ON public.crm_custom_records(company_id,module_key,updated_at DESC);
 
 CREATE OR REPLACE FUNCTION public.crm_validate_custom_field()
-RETURNS TRIGGER LANGUAGE plpgsql SET search_path = ''
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
 BEGIN
+ IF auth.uid() IS NULL OR NOT private.current_authenticated_session_is_active(auth.uid()) OR (private.user_mfa_needs_aal2(auth.uid()) AND COALESCE(auth.jwt()->>'aal','')<>'aal2') THEN RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE='42501'; END IF;
+ IF NOT public.crm_has_permission(NEW.company_id,'crm.customize',NULL) THEN RAISE EXCEPTION 'CRM customization is not permitted' USING ERRCODE='42501'; END IF;
  IF NOT EXISTS(SELECT 1 FROM public.crm_custom_modules m WHERE m.company_id=NEW.company_id AND m.module_key=NEW.module_key) THEN RAISE EXCEPTION 'Custom module does not exist in this company'; END IF;
  IF NEW.field_key='title' THEN RAISE EXCEPTION 'The title key is reserved for the record title'; END IF;
  IF NEW.field_type='select' AND (jsonb_array_length(NEW.options)=0 OR EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.options) AS items(option) WHERE jsonb_typeof(items.option)<>'string' OR btrim(items.option#>>'{}')='')) THEN RAISE EXCEPTION 'Select fields require non-empty text options'; END IF;
@@ -880,6 +882,7 @@ CREATE TRIGGER crm_settings_audit_custom_fields AFTER INSERT OR UPDATE OR DELETE
 CREATE TRIGGER crm_settings_audit_layouts AFTER INSERT OR UPDATE OR DELETE ON public.crm_layouts FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
 CREATE TRIGGER crm_settings_audit_field_permissions AFTER INSERT OR UPDATE OR DELETE ON public.crm_custom_field_permissions FOR EACH ROW EXECUTE FUNCTION public.crm_audit_settings_change();
 REVOKE ALL ON public.crm_custom_records FROM authenticated;
+REVOKE ALL ON FUNCTION public.crm_validate_custom_field() FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.crm_custom_field_allowed(UUID,TEXT,TEXT,UUID,BOOLEAN),public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_layouts(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB),public.crm_audit_settings_change() FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.crm_list_custom_fields(UUID,TEXT,UUID),public.crm_list_custom_layouts(UUID,TEXT,UUID),public.crm_list_custom_records(UUID,TEXT),public.crm_save_custom_record(UUID,TEXT,UUID,JSONB) TO authenticated;
 REVOKE ALL ON FUNCTION public.crm_is_eligible_crm_owner(UUID,UUID,TEXT),public.crm_list_assignment_targets(UUID,TEXT,UUID),public.crm_restore_custom_field(UUID,TEXT,TEXT) FROM PUBLIC,anon,authenticated;
