@@ -49,6 +49,7 @@ export default function CrmLeadDetails() {
   const isStaff = roles.includes("staff_user");
   const isFinanceOfficer = roles.includes("finance_officer");
   const crmProfiles = crmAccess.data?.profiles ?? [];
+  const canLogActivity = Boolean(lead && (isAdmin || isStaff || isFinanceOfficer || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep"].includes(profile))));
   const canEdit = Boolean(lead && lead.status !== "Converted" && (isAdmin || crmProfiles.includes("crm_admin") || crmProfiles.includes("sales_manager") || ((isStaff || crmProfiles.includes("sales_rep")) && lead.assigned_user_id === user?.id)));
   const canConvert = Boolean(lead && !isFinanceOfficer && lead.status !== "Converted" && lead.status !== "Unqualified"
     && (isAdmin || crmProfiles.includes("crm_admin") || crmProfiles.includes("sales_manager") || ((isStaff || crmProfiles.includes("sales_rep")) && lead.assigned_user_id === user?.id)));
@@ -129,7 +130,7 @@ export default function CrmLeadDetails() {
     <div>
       <PageHeader title={lead.business_name || lead.full_name} description={`${lead.full_name} · ${lead.source}`} actions={
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setActivityOpen(true)}><ClipboardList data-icon="inline-start" />Log activity</Button>
+          {canLogActivity && <Button size="sm" variant="outline" onClick={() => setActivityOpen(true)}><ClipboardList data-icon="inline-start" />Log activity</Button>}
           {canEdit && <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}><Pencil data-icon="inline-start" />Edit lead</Button>}
           {canConvert && <Button size="sm" onClick={() => setConversionOpen(true)}>Convert to customer</Button>}
         </div>
@@ -163,7 +164,7 @@ export default function CrmLeadDetails() {
                     : nextAction ? <div className="flex flex-col gap-2"><div className="flex items-center gap-2"><CalendarClock className="h-4 w-4 text-muted-foreground" /><span className="font-medium">{nextAction.subject}</span></div><p className="text-sm text-muted-foreground">Due {dateLabel(nextAction.due_at)}</p><Badge variant="secondary">{nextAction.activity_type}</Badge></div>
                       : lead.follow_up_at ? <div className="flex items-center gap-2 text-sm"><CalendarClock className="h-4 w-4 text-muted-foreground" />Lead follow-up: {dateLabel(lead.follow_up_at)}</div>
                         : <p className="text-sm text-muted-foreground">No next action is scheduled. Add an activity with a due date.</p>}
-                <Button className="mt-4 w-full" size="sm" variant="outline" onClick={() => setActivityOpen(true)}>Add next activity</Button>
+                {canLogActivity && <Button className="mt-4 w-full" size="sm" variant="outline" onClick={() => setActivityOpen(true)}>Add next activity</Button>}
               </CardContent>
             </Card>
             <Card>
@@ -187,7 +188,7 @@ export default function CrmLeadDetails() {
         </Card>
       </main>
       <CrmLeadFormDialog open={editOpen} onOpenChange={setEditOpen} lead={lead} members={assignmentTargets} currentUserId={user?.id ?? ""} canAssign={assignmentTargets.length > 0} isPending={updateLead.isPending} onSave={saveLead} />
-      <CrmActivityFormDialog open={activityOpen} onOpenChange={setActivityOpen} allowCustomerActivities={false} allowContactActivities={false} initialLeadId={lead.id} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
+      <CrmActivityFormDialog open={activityOpen} onOpenChange={setActivityOpen} allowLeadActivities={canLogActivity} allowCustomerActivities={false} allowContactActivities={false} initialLeadId={lead.id} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
       <LeadConversionDialog open={conversionOpen} onOpenChange={setConversionOpen} lead={lead} isPending={convertLead.isPending} onConvert={convert} />
     </div>
   );

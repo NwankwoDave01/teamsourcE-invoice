@@ -8,7 +8,13 @@ on:
       - "scripts/test-crm-rls.mjs"
       - "src/test/crmPhase4AccessControlMigration.test.ts"
       - "src/pages/tenant/crm/**"
-      - "src/hooks/useCrmAssignmentTargets.ts"
+      - "src/components/crm/**"
+      - "src/hooks/useCrm*.ts"
+      - "src/hooks/useCrm*.tsx"
+      - "src/contexts/AuthContext.tsx"
+      - "src/App.tsx"
+      - "src/integrations/supabase/appSchema.ts"
+      - "src/test/crmMigration.test.ts"
       - ".github/workflows/crm-database-tests.yml"
   push:
     branches: [feat/crm-finance-officer-access, feat/crm-server-pagination-related-search, feat/crm-phase4-access-control-setup]
@@ -17,7 +23,13 @@ on:
       - "scripts/test-crm-rls.mjs"
       - "src/test/crmPhase4AccessControlMigration.test.ts"
       - "src/pages/tenant/crm/**"
-      - "src/hooks/useCrmAssignmentTargets.ts"
+      - "src/components/crm/**"
+      - "src/hooks/useCrm*.ts"
+      - "src/hooks/useCrm*.tsx"
+      - "src/contexts/AuthContext.tsx"
+      - "src/App.tsx"
+      - "src/integrations/supabase/appSchema.ts"
+      - "src/test/crmMigration.test.ts"
       - ".github/workflows/crm-database-tests.yml"
   workflow_dispatch:
 
@@ -73,7 +85,7 @@ jobs:
           npm run test:crm-rls
 
       - name: Run CRM filter and privilege regression tests
-        run: npx vitest run src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts src/test/crmPipelineExperience.test.ts src/test/crmPhase3ASavedViewPreferencesMigration.test.ts src/test/crmPhase3CompletionMigration.test.ts src/test/crmPhase3FilterRegistry.test.ts src/test/crmPhase4AccessControlMigration.test.ts
+        run: npx vitest run src/test/crmMigration.test.ts src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts src/test/crmPipelineExperience.test.ts src/test/crmPhase3ASavedViewPreferencesMigration.test.ts src/test/crmPhase3CompletionMigration.test.ts src/test/crmPhase3FilterRegistry.test.ts src/test/crmPhase4AccessControlMigration.test.ts
 
       - name: TypeScript typecheck
         run: npm run typecheck

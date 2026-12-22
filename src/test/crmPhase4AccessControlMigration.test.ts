@@ -11,9 +11,18 @@ const pipelinePage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/C
 const pipelineRequirementsMigration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261219222251_crm_phase3b_pipeline_experience.sql"), "utf8");
 const customRecordsPage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmCustomRecords.tsx"), "utf8");
 const app = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
+const runtimeRls = readFileSync(resolve(process.cwd(), "scripts/test-crm-rls.mjs"), "utf8");
 const profiles = ["crm_admin", "sales_manager", "sales_rep", "sales_support", "crm_viewer"];
 
 describe("CRM Phase 4 access control", () => {
+  it("keeps auth fixtures independent of business-registration company provisioning", () => {
+    const createUser = runtimeRls.slice(runtimeRls.indexOf("async function createUser("), runtimeRls.indexOf("async function createCompany("));
+    expect(createUser).toContain("fixtures.users.push(data.user.id)");
+    expect(createUser).not.toContain('.from("companies")');
+    expect(runtimeRls).toContain('async function createCompany(label)');
+    expect(runtimeRls).toContain('const { data, error } = await admin.from("companies")');
+    expect(runtimeRls).toContain('const appRoles = await admin.from("user_roles").select("role").eq("company_id", companyA).eq("user_id", crmAdminA.id);');
+  });
   it("keeps CRM profiles separate from company roles and defines a fixed CRM-only permission catalogue", () => {
     for (const profile of ["crm_admin", "sales_manager", "sales_rep", "sales_support", "crm_viewer"]) expect(migration).toContain(profile);
     expect(migration).toContain("CREATE TABLE public.crm_profile_assignments");

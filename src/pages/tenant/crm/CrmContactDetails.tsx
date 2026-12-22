@@ -47,6 +47,7 @@ export default function CrmContactDetails() {
   const canAssign = (assignmentTargets.data?.length ?? 0) > 0;
   const teamManager = crmAccess.data?.profiles.includes("sales_manager") === true;
   const ownProfile = crmAccess.data?.profiles.some((profile) => ["sales_rep", "sales_support"].includes(profile)) === true;
+  const canLogActivity = roles.includes("company_admin") || roles.includes("finance_officer") || roles.includes("staff_user") || crmAccess.data?.profiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile)) === true;
   const canEdit = canAssign || teamManager || (contact?.assigned_user_id === user?.id && (roles.includes("staff_user") || ownProfile));
   const members = teamQuery.data?.members ?? emptyMembers;
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
@@ -85,7 +86,7 @@ export default function CrmContactDetails() {
 
   return (
     <div>
-      <PageHeader title={contact.full_name} description={[contact.job_title, contact.department].filter(Boolean).join(" · ") || "Contact profile"} actions={<div className="flex gap-2"><Button asChild variant="outline" size="sm"><Link to={`/app/crm/activities?contact=${contact.id}`}>Log activity</Link></Button>{canEdit && <Button size="sm" onClick={() => setFormOpen(true)}><Pencil data-icon="inline-start" />Edit contact</Button>}</div>} />
+      <PageHeader title={contact.full_name} description={[contact.job_title, contact.department].filter(Boolean).join(" · ") || "Contact profile"} actions={<div className="flex gap-2">{canLogActivity && <Button asChild variant="outline" size="sm"><Link to={`/app/crm/activities?contact=${contact.id}`}>Log activity</Link></Button>}{canEdit && <Button size="sm" onClick={() => setFormOpen(true)}><Pencil data-icon="inline-start" />Edit contact</Button>}</div>} />
       <CrmNavigation />
       <main className="flex flex-col gap-5 p-6">
         <Button asChild variant="ghost" size="sm" className="w-fit px-0"><Link to="/app/crm/contacts"><ArrowLeft data-icon="inline-start" />Back to contacts</Link></Button>
@@ -105,7 +106,7 @@ export default function CrmContactDetails() {
             <Link to="/app/customers" className="text-primary hover:underline">Open customer accounts</Link>
           </CardContent></Card>
         </section>
-        <Card><CardHeader><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-base">Activity timeline</CardTitle><p className="mt-1 text-sm text-muted-foreground">Calls, emails, meetings, notes and tasks linked to this person.</p></div><Button asChild size="sm" variant="outline"><Link to={`/app/crm/activities?contact=${contact.id}`}>Log activity</Link></Button></div></CardHeader>
+        <Card><CardHeader><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-base">Activity timeline</CardTitle><p className="mt-1 text-sm text-muted-foreground">Calls, emails, meetings, notes and tasks linked to this person.</p></div>{canLogActivity && <Button asChild size="sm" variant="outline"><Link to={`/app/crm/activities?contact=${contact.id}`}>Log activity</Link></Button>}</div></CardHeader>
           <CardContent className="flex flex-col gap-3">
             {activitiesQuery.isError && <p role="alert" className="text-sm text-destructive">The contact activity timeline could not be loaded.</p>}
             {activitiesQuery.isLoading ? <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading timeline</div>

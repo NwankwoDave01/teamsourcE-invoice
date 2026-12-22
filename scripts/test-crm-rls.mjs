@@ -78,14 +78,6 @@ async function createUser(label) {
     throw new Error(`Could not create isolated local auth fixture (${label}): ${error?.message ?? "user was not returned"}`);
   }
   fixtures.users.push(data.user.id);
-  const provisionedCompany = await admin.from("companies").select("id")
-    .eq("created_by", data.user.id).maybeSingle();
-  if (provisionedCompany.error || !provisionedCompany.data?.id) {
-    throw new Error(`Could not locate the isolated company provisioned for auth fixture (${label}): ${provisionedCompany.error?.message ?? "company not found"}`);
-  }
-  if (!fixtures.companies.includes(provisionedCompany.data.id)) {
-    fixtures.companies.push(provisionedCompany.data.id);
-  }
   const client = userClient();
   const signedIn = await client.auth.signInWithPassword({ email, password });
   if (signedIn.error || !signedIn.data.user) throw new Error(`Could not authenticate local fixture (${label}).`);

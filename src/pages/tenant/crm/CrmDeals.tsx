@@ -77,6 +77,7 @@ export default function CrmDeals() {
   const salesManager = crmProfiles.includes("sales_manager");
   const salesRep = crmProfiles.includes("sales_rep");
   const canAssignDeals = (assignmentTargets.data?.length ?? 0) > 0;
+  const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
   const canCreate = isAdmin || isStaff || crmAdmin || salesManager || salesRep;
   const [view, setView] = useState<"kanban" | "list">("kanban");
   const [search, setSearch] = useState("");
@@ -300,7 +301,7 @@ export default function CrmDeals() {
   };
 
   const runBulkDealAssignment = async () => {
-    if (!isAdmin || !bulkDealOwner || selectedDealIds.length === 0) return;
+    if (!canAssignDeals || !bulkDealOwner || selectedDealIds.length === 0) return;
     try {
       const updated = await bulkAssignDeals.mutateAsync({ dealIds: selectedDealIds, ownerId: bulkDealOwner });
       toast.success(`${updated} deal${updated === 1 ? "" : "s"} reassigned.`);
@@ -373,7 +374,7 @@ export default function CrmDeals() {
         <div className="flex self-start rounded-md border p-1 sm:self-auto"><Button aria-label="Kanban view" variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
       </div>
       <Card className="p-3"><CrmSavedViewsToolbar moduleKey="deals" showAdvancedFilterButton={false} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Search deal, account or contact" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions} /></Card>
-      {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} pipelineId={activePipelineId} stages={activeStages} canManage={isAdmin} showBoardFields={view === "kanban"} />}
+      {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} pipelineId={activePipelineId} stages={activeStages} canManage={canManagePipelines} showBoardFields={view === "kanban"} />}
        {view === "list" && selectedDealIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
          <span className="mr-2 text-sm font-medium">{selectedDealIds.length} selected (maximum 50)</span>
          <Select value={bulkDealStageId} onValueChange={setBulkDealStageId}>
