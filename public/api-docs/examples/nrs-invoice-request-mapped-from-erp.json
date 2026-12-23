@@ -1,5 +1,5 @@
 {
-  "business_id": "00000000-0000-4000-8000-000000000000",
+  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
   "irn": "INV2026000105-A66F5328-20261217",
   "issue_date": "2026-12-17",
   "due_date": "2027-01-16",
@@ -13,12 +13,12 @@
   "buyer_reference": "Gibadi",
   "accounting_supplier_party": {
     "party_name": "Teamsource Institute",
-    "tin": "REDACTED",
-    "email": "redacted@example.invalid",
-    "telephone": "REDACTED",
+    "tin": "24086119-0001",
+    "email": "support@teamsource.net",
+    "telephone": "+2348124279747",
     "business_description": "Other",
     "postal_address": {
-      "street_name": "REDACTED",
+      "street_name": "5th floor, Gil Group Plaza, Gbolahan Lawal Close",
       "city_name": "Lagos",
       "postal_zone": "100001",
       "state": "Lagos",
@@ -29,7 +29,7 @@
   "payment_means": [
     {
       "payment_means_code": "30",
-      "payment_due_date": "2027-01-16T00:00:00Z"
+      "payment_due_date": "2027-01-16"
     }
   ],
   "tax_total": [
@@ -67,7 +67,7 @@
       "item": {
         "name": "E-invoicing",
         "description": "E-invoicing",
-        "sellers_item_identification": "REDACTED"
+        "sellers_item_identification": "100ae922-114d-4eef-bb0e-32d74606ab74"
       },
       "price": {
         "price_amount": 200000,
@@ -78,14 +78,14 @@
   ],
   "accounting_customer_party": {
     "party_name": "Gibadi",
-    "tin": "REDACTED",
-    "email": "redacted@example.invalid",
-    "telephone": "REDACTED",
-    "business_description": null,
+    "tin": "18195809-0001",
+    "email": "support@gibadi.com",
+    "telephone": "+2348085934222",
     "postal_address": {
-      "street_name": "REDACTED",
+      "street_name": "5th Floor, Gbolahan Lawal Close Alausa",
       "city_name": "Lagos",
       "postal_zone": "100001",
+      "lga": "ikeja",
       "state": "Lagos",
       "country": "NG"
     }

@@ -51,7 +51,7 @@ Credentials and taxpayer cryptographic material must remain server-side. Do not 
 
 TS-Flow builds the NRS invoice request in the `nrs-submit` Edge Function. The function constructs one mapped JSON object, sends it to the NRS Validate operation, and sends that same object to the Sign operation only after validation succeeds.
 
-The public example at `examples/nrs-invoice-request-mapped-from-erp.json` is a **synthetic documentation example**. It is not a taxpayer invoice, a production request capture, or a source of valid NRS credentials. Names, TINs, contact details, business identifiers, IRN and invoice references in that file are illustrative placeholders.
+The example at `examples/nrs-invoice-request-mapped-from-erp.json` is the actual TS-Flow ERP invoice `INV-2026-000105`, issued 17 December 2026, with IRN `INV2026000105-A66F5328-20261217` and NRS Business ID `57d0935f-5328-4476-9fbf-100c616e4358`. It reflects the mapped request for the invoice recorded as successfully signed in the NRS Sandbox.
 
 ### NRS mandatory fields
 
@@ -75,7 +75,7 @@ The published NRS schema marks `accounting_customer_party` as optional at the to
 
 ### Outbound field sequence
 
-The OpenAPI request schema and synthetic JSON example follow the NRS System Integrator invoice field sequence for the fields emitted by the current TS-Flow builder:
+The OpenAPI request schema and actual invoice JSON example follow the NRS System Integrator invoice field sequence for the fields emitted by the current TS-Flow builder:
 
 1. `business_id`
 2. `irn`
@@ -141,7 +141,7 @@ Each tax subtotal contains `taxable_amount`, `tax_amount`, and `tax_category`. T
 
 ### Request example
 
-The file `examples/nrs-invoice-request-mapped-from-erp.json` demonstrates the outbound field names and structure using synthetic data. It is intentionally not a real taxpayer record and must not be submitted to NRS as-is.
+The file `examples/nrs-invoice-request-mapped-from-erp.json` contains the actual mapped invoice data for ERP invoice `INV-2026-000105` (IRN `INV2026000105-A66F5328-20261217`). The field order follows NRS v1.1 for the fields emitted by the TS-Flow `nrs-submit` builder.
 
 The successful submission record stores the NRS response summary; it is not a raw archived HTTP request body. The same mapped payload object is used for Validate and Sign.
 ## 4. Invoice lifecycle API reference
@@ -158,9 +158,9 @@ Request example (NRS/FIRS technical description):
 
 ```json
 {
-  "invoice_reference": "DEMO-INV-001",
-  "business_id": "{{BUSINESS_ID}}",
-  "irn": "DEMO-IRN-EXAMPLE-20261223"
+  "invoice_reference": "INV-2026-000105",
+  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
+  "irn": "INV2026000105-A66F5328-20261217"
 }
 ```
 
@@ -175,7 +175,7 @@ Successful response example:
 }
 ```
 
-The IRN is taxpayer-specific and follows the NRS format `invoice number-service ID-YYYYMMDD`. Use the NRS-issued Business ID and Service ID for the same taxpayer. The sample placeholders are not live Sandbox credentials or invoice records.
+The IRN is taxpayer-specific and follows the NRS format `invoice number-service ID-YYYYMMDD`. Use the NRS-issued Business ID and Service ID for the same taxpayer. The request values above are the actual invoice reference, NRS Business ID and IRN recorded for this Sandbox invoice.
 
 ### 4.2 Validate invoice
 
@@ -200,7 +200,7 @@ TS-Flow stops the signing step when validation fails or returns a non-success HT
 
 Purpose: submit the same validated invoice payload to NRS for cryptographic signing.
 
-Example successful NRS signing response structure (HTTP 201); not associated with the synthetic request example:
+Successful response recorded for the documented Sandbox invoice `INV2026000105-A66F5328-20261217` (HTTP 201):
 
 ```json
 {
@@ -324,11 +324,16 @@ The response examples in ReDoc are excerpts from the official NRS resource pages
 
 ## 6. Signed invoice and PDF verification
 
-TS-Flow keeps its internal invoice record, NRS signing response, QR generation and PDF generation as separate parts of the invoice workflow.
+The documented Sandbox invoice is `INV2026000105-A66F5328-20261217` (ERP invoice `INV-2026-000105`). The TS-Flow development record confirms:
 
-Do not publish taxpayer-specific IRNs, business identifiers, TINs, contact information, invoice totals, signing timestamps, QR images or database records in a general API example unless the taxpayer has explicitly approved that disclosure.
+- Invoice status: `Signed`
+- Submission status: `signed`
+- NRS signing response: HTTP `201`, `data.ok = true`
+- NRS signing timestamp: `2026-12-17 08:42:28 UTC`
+- Invoice total: NGN 215,000.00
+- Payment status: `Pending`; amount paid NGN 0.00; balance due NGN 215,000.00
 
-The NRS Download operation returns encrypted invoice data. It is not a PDF. TS-Flow's own PDF generation and the NRS encrypted Download response must be treated as separate outputs.
+The QR image in the documentation is the PNG stored in TS-Flow for this exact signed invoice IRN. The NRS Download operation returns encrypted invoice data, not a PDF; TS-Flow generates its PDF separately.
 ## 7. Integration workflow and error handling
 
 1. Create the invoice in TS-Flow and validate company/customer data.
@@ -350,7 +355,7 @@ For validation failures, stop before signing and correct the returned validation
 | 1.0.0 | 11 Dec 2026 | Initial consolidated reference for invoice validation, signing, reference data, and QR/PDF evidence. |
 | 1.1.0 | 16 Dec 2026 | Added Validate IRN, Update, Confirm, and Download endpoint documentation; corrected goods/service classification requirements and NRS response examples. |
 | 1.2.0 | 17 Dec 2026 | Replaced the invoice specimen with the signed Sandbox service invoice; aligned service-line schema with ERP empty unused classification fields; corrected payment and QR evidence. |
-| 1.3.0 | 23 Dec 2026 | Aligned the outbound request contract and synthetic example with the TS-Flow builder and NRS v1.1 field sequence; removed ERP-only fields and taxpayer-specific sample details.
+| 1.3.0 | 23 Dec 2026 | Aligned the outbound request contract and actual signed Sandbox invoice example with the TS-Flow builder and NRS v1.1 field sequence; excluded ERP-only fields not sent by the mapper.
 
 ## Official references
 

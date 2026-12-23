@@ -21,11 +21,9 @@ info:
     produces its own downloadable PDF. The NRS Download operation returns encrypted invoice
     data and is not the same thing as TS-Flow's locally generated PDF.
 
-    ## Documentation examples
+    ## Verified TS-Flow invoice example
 
-    Public request examples use synthetic placeholder data for illustration only. They are
-    not taxpayer records, production request captures, valid NRS credentials, or payloads
-    that should be submitted to NRS without replacing the example values with valid data.
+    The invoice request example is the actual TS-Flow ERP invoice INV-2026-000105, issued 17 December 2026, with IRN INV2026000105-A66F5328-20261217. It is the mapped payload for the signed Sandbox invoice recorded by TS-Flow.
 
     ## Source and version basis
 
@@ -57,7 +55,7 @@ paths:
       tags:
       - Invoice operations
       summary: Validate an IRN
-      description: Validates the integrity of the computed IRN using the invoice reference, NRS business ID, and IRN. The example Business ID is a dummy UUID and must be replaced with the taxpayer's NRS-issued ID. This is
+      description: Validates the integrity of the computed IRN using the invoice reference, NRS business ID, and IRN. The request example uses the NRS Business ID associated with the documented TS-Flow Sandbox invoice. This is
         separate from POST /api/v1/invoice/validate, which validates the full invoice payload.
       security:
       - NRSApiKey: []
@@ -69,9 +67,9 @@ paths:
             schema:
               $ref: '#/components/schemas/InvoiceIrnValidationRequest'
             example:
-              invoice_reference: DEMO-INV-001
-              business_id: "00000000-0000-4000-8000-000000000000"
-              irn: DEMO-IRN-EXAMPLE-20261223
+              invoice_reference: INV-2026-000105
+              business_id: "57d0935f-5328-4476-9fbf-100c616e4358"
+              irn: INV2026000105-A66F5328-20261217
       responses:
         '200':
           description: IRN validation passed.
@@ -108,7 +106,7 @@ paths:
               $ref: '#/components/schemas/NrsInvoiceRequest'
             examples:
               mappedFromErpInvoice:
-                summary: Mapped from ERP invoice DEMO-INV-001
+                summary: Mapped from ERP invoice INV-2026-000105
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '200':
@@ -150,7 +148,7 @@ paths:
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '201':
-          description: Example successful NRS Sandbox response structure; not associated with the synthetic request example.
+          description: Observed successful NRS Sandbox response for invoice INV-2026-000105 (IRN INV2026000105-A66F5328-20261217).
           content:
             application/json:
               schema:
@@ -363,23 +361,23 @@ paths:
                 rounding: 0
                 code: CAD
                 name_plural: Canadian dollars
-              - symbol: â‚¬
+              - symbol: €
                 name: Euro
-                symbol_native: â‚¬
+                symbol_native: €
                 decimal_digits: 2
                 rounding: 0
                 code: EUR
                 name_plural: euros
               - symbol: AED
                 name: United Arab Emirates Dirham
-                symbol_native: Ø¯.Ø¥.â€
+                symbol_native: د.إ.‏
                 decimal_digits: 2
                 rounding: 0
                 code: AED
                 name_plural: UAE dirhams
               - symbol: Af
                 name: Afghan Afghani
-                symbol_native: Ø‹
+                symbol_native: ؋
                 decimal_digits: 0
                 rounding: 0
                 code: AFN
@@ -390,10 +388,10 @@ paths:
                 decimal_digits: 0
                 rounding: 0
                 code: ALL
-                name_plural: Albanian lekÃ«
+                name_plural: Albanian lekë
               - symbol: AMD
                 name: Armenian Dram
-                symbol_native: Õ¤Ö€.
+                symbol_native: դր.
                 decimal_digits: 0
                 rounding: 0
                 code: AMD
@@ -414,7 +412,7 @@ paths:
                 name_plural: Australian dollars
               - symbol: man.
                 name: Azerbaijani Manat
-                symbol_native: Ð¼Ð°Ð½.
+                symbol_native: ман.
                 decimal_digits: 2
                 rounding: 0
                 code: AZN
@@ -428,21 +426,21 @@ paths:
                 name_plural: Bosnia-Herzegovina convertible marks
               - symbol: Tk
                 name: Bangladeshi Taka
-                symbol_native: à§³
+                symbol_native: ৳
                 decimal_digits: 2
                 rounding: 0
                 code: BDT
                 name_plural: Bangladeshi takas
               - symbol: BGN
                 name: Bulgarian Lev
-                symbol_native: Ð»Ð².
+                symbol_native: лв.
                 decimal_digits: 2
                 rounding: 0
                 code: BGN
                 name_plural: Bulgarian leva
               - symbol: BD
                 name: Bahraini Dinar
-                symbol_native: Ø¯.Ø¨.â€
+                symbol_native: د.ب.‏
                 decimal_digits: 3
                 rounding: 0
                 code: BHD
