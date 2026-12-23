@@ -12,24 +12,6 @@
   "tax_currency_code": "NGN",
   "accounting_cost": "200000",
   "buyer_reference": "Gibadi",
-  "accounting_customer_party": {
-    "party_name": "Gibadi",
-    "tin": "REDACTED",
-    "email": "redacted@example.invalid",
-    "telephone": "REDACTED",
-    "business_description": null,
-    "postal_address": {
-      "street_name": "REDACTED",
-      "city_name": "Lagos",
-      "postal_zone": "100001",
-      "lga": "REDACTED",
-      "state": "Lagos",
-      "country": "NG",
-      "id": "00000000-0000-4000-8000-000000000000"
-    },
-    "id": "00000000-0000-4000-8000-000000000000",
-    "postal_address_id": "00000000-0000-4000-8000-000000000000"
-  },
   "accounting_supplier_party": {
     "party_name": "Teamsource Institute",
     "tin": "REDACTED",
@@ -101,6 +83,24 @@
       }
     }
   ],
+  "accounting_customer_party": {
+    "party_name": "Gibadi",
+    "tin": "REDACTED",
+    "email": "redacted@example.invalid",
+    "telephone": "REDACTED",
+    "business_description": null,
+    "postal_address": {
+      "street_name": "REDACTED",
+      "city_name": "Lagos",
+      "postal_zone": "100001",
+      "lga": "REDACTED",
+      "state": "Lagos",
+      "country": "NG",
+      "id": "00000000-0000-4000-8000-000000000000"
+    },
+    "id": "00000000-0000-4000-8000-000000000000",
+    "postal_address_id": "00000000-0000-4000-8000-000000000000"
+  },
   "customization_id": null,
   "payment_summary": {
     "balance_due": 215000,
