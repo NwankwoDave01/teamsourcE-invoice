@@ -1,40 +1,49 @@
 {
-  "business_id": "00000000-0000-4000-8000-000000000000",
+  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
   "irn": "INV2026000105-A66F5328-20261217",
   "issue_date": "2026-12-17",
   "due_date": "2027-01-16",
-  "issue_time": null,
   "invoice_type_code": "381",
-  "invoice_kind": "B2B",
   "payment_status": "PENDING",
   "tax_point_date": "2026-12-18",
   "document_currency_code": "NGN",
   "tax_currency_code": "NGN",
   "accounting_cost": "200000",
   "buyer_reference": "Gibadi",
+  "invoice_kind": "B2B",
   "accounting_supplier_party": {
     "party_name": "Teamsource Institute",
-    "tin": "REDACTED",
-    "email": "redacted@example.invalid",
-    "telephone": "REDACTED",
+    "tin": "24086119-0001",
+    "email": "support@teamsource.net",
+    "telephone": "+2348124279747",
     "business_description": "Other",
     "postal_address": {
-      "street_name": "REDACTED",
+      "street_name": "5th floor, Gil Group Plaza, Gbolahan Lawal Close",
       "city_name": "Lagos",
       "postal_zone": "100001",
-      "lga": null,
       "state": "Lagos",
-      "country": "NG",
-      "id": "00000000-0000-4000-8000-000000000000"
-    },
-    "id": "00000000-0000-4000-8000-000000000000",
-    "postal_address_id": "00000000-0000-4000-8000-000000000000"
+      "country": "NG"
+    }
+  },
+  "accounting_customer_party": {
+    "party_name": "Gibadi",
+    "tin": "18195809-0001",
+    "email": "support@gibadi.com",
+    "telephone": "+2348085934222",
+    "postal_address": {
+      "street_name": "5th Floor, Gbolahan Lawal Close Alausa",
+      "city_name": "Lagos",
+      "postal_zone": "100001",
+      "lga": "ikeja",
+      "state": "Lagos",
+      "country": "NG"
+    }
   },
   "actual_delivery_date": "2026-12-18",
   "payment_means": [
     {
       "payment_means_code": "30",
-      "payment_due_date": "2027-01-16T00:00:00Z"
+      "payment_due_date": "2027-01-16"
     }
   ],
   "tax_total": [
@@ -47,8 +56,7 @@
           "tax_category": {
             "id": "STANDARD_VAT",
             "percent": 7.5
-          },
-          "TaxCategoryPercent": 7.5
+          }
         }
       ]
     }
@@ -61,8 +69,6 @@
   },
   "invoice_line": [
     {
-      "hsn_code": "",
-      "product_category": "",
       "isic_code": "6311",
       "service_category": "Data processing, hosting and related activities",
       "discount_rate": 0,
@@ -74,37 +80,14 @@
       "item": {
         "name": "E-invoicing",
         "description": "E-invoicing",
-        "sellers_item_identification": "REDACTED"
+        "sellers_item_identification": "100ae922-114d-4eef-bb0e-32d74606ab74"
       },
       "price": {
         "price_amount": 200000,
         "base_quantity": 1,
         "price_unit": "HUR"
-      }
+      },
+      "position": 0
     }
-  ],
-  "accounting_customer_party": {
-    "party_name": "Gibadi",
-    "tin": "REDACTED",
-    "email": "redacted@example.invalid",
-    "telephone": "REDACTED",
-    "business_description": null,
-    "postal_address": {
-      "street_name": "REDACTED",
-      "city_name": "Lagos",
-      "postal_zone": "100001",
-      "lga": "REDACTED",
-      "state": "Lagos",
-      "country": "NG",
-      "id": "00000000-0000-4000-8000-000000000000"
-    },
-    "id": "00000000-0000-4000-8000-000000000000",
-    "postal_address_id": "00000000-0000-4000-8000-000000000000"
-  },
-  "customization_id": null,
-  "payment_summary": {
-    "balance_due": 215000,
-    "payment_count": 0,
-    "total_paid": 0
-  }
+  ]
 }
