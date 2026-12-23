@@ -118,7 +118,7 @@ These values match the service line in the published signed Sandbox specimen. In
 
 ### Request example used by the API reference
 
-`examples/nrs-invoice-request-mapped-from-erp.json` is a mapped example derived from the actual ERP JSON and the field mapping in the current TS-Flow `nrs-submit` source. It is not presented as a network capture: the successful submission record stores the NRS response summary, not a raw archived HTTP request body. The same mapped object is used for Validate and Sign.
+`examples/nrs-invoice-request-mapped-from-erp.json` is a mapped example derived from the actual ERP JSON (`INV-2026-000105`, IRN `INV2026000105-A66F5328-20261217`) and the field mapping in the current TS-Flow `nrs-submit` source, with keys ordered to match the verified NRS v1.1 invoice schema sequence. Redacted placeholders (`00000000-0000-4000-8000-000000000000`, `REDACTED`, `redacted@example.invalid`) are retained where exact unredacted identifiers are not authorized for public disclosure. It is not presented as a network capture: the successful submission record stores the NRS response summary, not a raw archived HTTP request body. The same mapped object is used for Validate and Sign.
 
 ## 4. Invoice lifecycle API reference
 
