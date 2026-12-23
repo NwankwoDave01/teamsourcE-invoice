@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TS-Flow NRS Invoice API Reference
-  version: 1.2.0
+  version: 1.3.0
   summary: Complete TS-Flow NRS invoice reference for IRN validation, invoice validation/signing, payment updates, confirmation, downloads and reference data.
   description: |
     ## Scope
@@ -21,14 +21,11 @@ info:
     produces its own downloadable PDF. The NRS Download operation returns encrypted invoice
     data and is not the same thing as TS-Flow's locally generated PDF.
 
-    ## Verified invoice specimen
+    ## Documentation examples
 
-    The payload examples are sourced from ERP invoice INV2026000105-A66F5328-20261217
-    (issued 17 December 2026). Public examples preserve the source JSON structure while
-    redacting direct contact details, taxpayer identifiers, street addresses, and internal
-    UUIDs. The supplied ERP export is the source for the mapped invoice example.
-
-    The associated development database record is marked Signed and records an NRS signing response of HTTP 201. The matching taxpayer QR image for this IRN is included in the public API documentation evidence section.
+    Public request examples use synthetic placeholder data for illustration only. They are
+    not taxpayer records, production request captures, valid NRS credentials, or payloads
+    that should be submitted to NRS without replacing the example values with valid data.
 
     ## Source and version basis
 
@@ -72,9 +69,9 @@ paths:
             schema:
               $ref: '#/components/schemas/InvoiceIrnValidationRequest'
             example:
-              invoice_reference: INV-2026-000105
+              invoice_reference: DEMO-INV-001
               business_id: "00000000-0000-4000-8000-000000000000"
-              irn: INV2026000105-A66F5328-20261217
+              irn: DEMO-IRN-EXAMPLE-20261223
       responses:
         '200':
           description: IRN validation passed.
@@ -111,7 +108,7 @@ paths:
               $ref: '#/components/schemas/NrsInvoiceRequest'
             examples:
               mappedFromErpInvoice:
-                summary: Mapped from ERP invoice INV-2026-000105
+                summary: Mapped from ERP invoice DEMO-INV-001
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '200':
@@ -153,7 +150,7 @@ paths:
                 externalValue: ./examples/nrs-invoice-request-mapped-from-erp.json
       responses:
         '201':
-          description: Observed successful Sandbox response for invoice INV-2026-000105.
+          description: Example successful NRS Sandbox response structure; not associated with the synthetic request example.
           content:
             application/json:
               schema:
@@ -366,23 +363,23 @@ paths:
                 rounding: 0
                 code: CAD
                 name_plural: Canadian dollars
-              - symbol: €
+              - symbol: â‚¬
                 name: Euro
-                symbol_native: €
+                symbol_native: â‚¬
                 decimal_digits: 2
                 rounding: 0
                 code: EUR
                 name_plural: euros
               - symbol: AED
                 name: United Arab Emirates Dirham
-                symbol_native: د.إ.‏
+                symbol_native: Ø¯.Ø¥.â€
                 decimal_digits: 2
                 rounding: 0
                 code: AED
                 name_plural: UAE dirhams
               - symbol: Af
                 name: Afghan Afghani
-                symbol_native: ؋
+                symbol_native: Ø‹
                 decimal_digits: 0
                 rounding: 0
                 code: AFN
@@ -393,10 +390,10 @@ paths:
                 decimal_digits: 0
                 rounding: 0
                 code: ALL
-                name_plural: Albanian lekë
+                name_plural: Albanian lekÃ«
               - symbol: AMD
                 name: Armenian Dram
-                symbol_native: դր.
+                symbol_native: Õ¤Ö€.
                 decimal_digits: 0
                 rounding: 0
                 code: AMD
@@ -417,7 +414,7 @@ paths:
                 name_plural: Australian dollars
               - symbol: man.
                 name: Azerbaijani Manat
-                symbol_native: ман.
+                symbol_native: Ð¼Ð°Ð½.
                 decimal_digits: 2
                 rounding: 0
                 code: AZN
@@ -431,21 +428,21 @@ paths:
                 name_plural: Bosnia-Herzegovina convertible marks
               - symbol: Tk
                 name: Bangladeshi Taka
-                symbol_native: ৳
+                symbol_native: à§³
                 decimal_digits: 2
                 rounding: 0
                 code: BDT
                 name_plural: Bangladeshi takas
               - symbol: BGN
                 name: Bulgarian Lev
-                symbol_native: лв.
+                symbol_native: Ð»Ð².
                 decimal_digits: 2
                 rounding: 0
                 code: BGN
                 name_plural: Bulgarian leva
               - symbol: BD
                 name: Bahraini Dinar
-                symbol_native: د.ب.‏
+                symbol_native: Ø¯.Ø¨.â€
                 decimal_digits: 3
                 rounding: 0
                 code: BHD
@@ -826,8 +823,12 @@ components:
     NrsInvoiceRequest:
       type: object
       additionalProperties: false
-      description: NRS System Integrator invoice request. Field names reflect the JSON form used by TS-Flow. Mandatory
-        fields are taken from the current NRS Sign/Invoice Schema documentation.
+      description: >
+        TS-Flow outbound NRS System Integrator invoice request.
+        This schema documents the fields currently emitted by the
+        nrs-submit Edge Function. Property order follows the NRS
+        System Integrator invoice schema v1.1 for the fields TS-Flow emits.
+        ERP-only fields are excluded.
       required:
       - business_id
       - irn
@@ -844,12 +845,12 @@ components:
         business_id:
           type: string
           format: uuid
-          description: NRS-assigned business identifier. Mandatory.
+          description: NRS-assigned business identifier.
         irn:
           type: string
+          minLength: 1
           maxLength: 80
-          description: Invoice Reference Number. Generated from invoice number, 8-character NRS Service ID and invoice
-            date (YYYYMMDD). Mandatory.
+          description: Invoice Reference Number generated using the invoice reference, NRS Service ID and issue date.
         issue_date:
           type: string
           format: date
@@ -857,24 +858,26 @@ components:
           type: string
           format: date
         issue_time:
-          type:
-          - string
-          - 'null'
+          type: string
+          pattern: '^\d{2}:\d{2}:\d{2}$'
           description: Time in HH:MM:SS when supplied.
         invoice_type_code:
           type: string
           minLength: 3
           maxLength: 3
+          pattern: '^\d{3}$'
           example: '381'
+          description: NRS invoice type code. 381 represents a Commercial Invoice.
+        invoice_kind:
+          type: string
+          enum: [B2C, B2B, B2G, G2B]
+          description: Supplier/buyer transaction classification.
         payment_status:
           type: string
-          enum:
-          - PENDING
-          - PAID
-          - REJECTED
-          - PARTIAL
-          description: Optional in the published invoice schema. PARTIAL is also described in the NRS April 2026
-            changelog for payment updates.
+          enum: [PENDING, PAID, REJECTED]
+          description: Payment status values emitted by the TS-Flow validate/sign mapper. PARTIAL updates use the separate NRS Update operation.
+        note:
+          type: string
         tax_point_date:
           type: string
           format: date
@@ -890,16 +893,7 @@ components:
           type: string
         buyer_reference:
           type: string
-        invoice_kind:
-          type: string
-          enum:
-          - B2C
-          - B2B
-          - B2G
-          - G2B
         accounting_supplier_party:
-          $ref: '#/components/schemas/AccountingParty'
-        accounting_customer_party:
           $ref: '#/components/schemas/AccountingParty'
         actual_delivery_date:
           type: string
@@ -908,6 +902,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PaymentMeans'
+        payment_terms_note:
+          type: string
         tax_total:
           type: array
           minItems: 1
@@ -920,19 +916,8 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/InvoiceLine'
-        customization_id:
-          type:
-          - string
-          - 'null'
-          description: Present in the ERP export; null in this invoice.
-        payment_events:
-          type: array
-          description: ERP payment ledger extension; not part of the current validate/sign request generated by
-            the SI mapper.
-        payment_summary:
-          type: object
-          description: ERP payment ledger summary; not part of the current validate/sign request generated by the
-            SI mapper.
+        accounting_customer_party:
+          $ref: '#/components/schemas/AccountingParty'
     AccountingParty:
       type: object
       required:
@@ -1042,12 +1027,12 @@ components:
       properties:
         hsn_code:
           type: string
-          minLength: 0
+          minLength: 1
           maxLength: 7
           description: Mandatory when the line represents a good.
         product_category:
           type: string
-          minLength: 0
+          minLength: 1
           maxLength: 255
           description: Mandatory when the line represents a good.
         isic_code:
