@@ -196,7 +196,6 @@ export function mapNrsInvoicePayload({ invoice, lines, company, customer, irn }:
     due_date: invoice?.due_date ?? null,
     issue_time: issueTime,
     invoice_type_code: INVOICE_TYPE_CODE[invoiceType] ?? "396",
-    invoice_kind: deriveInvoiceKind(invoice, lines ?? []),
     payment_status: toNrsPaymentStatus(invoice?.nrs_payment_status),
     note: invoice?.notes ?? null,
     tax_point_date: invoice?.supply_date ?? invoice?.issue_date ?? null,
@@ -204,6 +203,7 @@ export function mapNrsInvoicePayload({ invoice, lines, company, customer, irn }:
     tax_currency_code: String(invoice?.tax_currency_code ?? currency).toUpperCase(),
     accounting_cost: invoice?.accounting_cost != null ? String(invoice.accounting_cost) : String(subtotal),
     buyer_reference: invoice?.po_reference ?? invoice?.customer_name ?? null,
+    invoice_kind: deriveInvoiceKind(invoice, lines ?? []),
     invoice_delivery_period: invoice?.delivery_period_start && invoice?.delivery_period_end
       ? { start_date: invoice.delivery_period_start, end_date: invoice.delivery_period_end }
       : undefined,
@@ -211,9 +211,9 @@ export function mapNrsInvoicePayload({ invoice, lines, company, customer, irn }:
     billing_reference: invoice?.original_invoice_number
       ? [{ irn: invoice.original_invoice_number, issue_date: invoice?.original_invoice_date ?? null }]
       : undefined,
-    actual_delivery_date: invoice?.supply_date ?? null,
     accounting_supplier_party: buildSupplierParty(company),
     accounting_customer_party: buildCustomerParty(customer, invoice),
+    actual_delivery_date: invoice?.supply_date ?? null,
     payment_means: invoice?.payment_means_code
       ? [{ payment_means_code: String(invoice.payment_means_code), payment_due_date: invoice?.due_date ?? null }]
       : undefined,

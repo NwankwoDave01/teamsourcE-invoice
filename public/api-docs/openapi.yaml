@@ -866,13 +866,6 @@ components:
           minLength: 3
           maxLength: 3
           example: '381'
-        invoice_kind:
-          type: string
-          enum:
-          - B2C
-          - B2B
-          - B2G
-          - G2B
         payment_status:
           type: string
           enum:
@@ -897,7 +890,16 @@ components:
           type: string
         buyer_reference:
           type: string
+        invoice_kind:
+          type: string
+          enum:
+          - B2C
+          - B2B
+          - B2G
+          - G2B
         accounting_supplier_party:
+          $ref: '#/components/schemas/AccountingParty'
+        accounting_customer_party:
           $ref: '#/components/schemas/AccountingParty'
         actual_delivery_date:
           type: string
@@ -918,8 +920,6 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/InvoiceLine'
-        accounting_customer_party:
-          $ref: '#/components/schemas/AccountingParty'
         customization_id:
           type:
           - string
@@ -1040,8 +1040,6 @@ components:
       - item
       - price
       properties:
-        position:
-          type: integer
         hsn_code:
           type: string
           minLength: 0
@@ -1100,6 +1098,8 @@ components:
               type: number
             price_unit:
               type: string
+        position:
+          type: integer
       oneOf:
       - title: Goods line
         required:
