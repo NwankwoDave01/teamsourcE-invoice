@@ -508,8 +508,6 @@ function buildPayload(
 
     invoice_type_code: invoiceTypeCode,
 
-    invoice_kind: deriveInvoiceKind(invoice, lines),
-
     payment_status:
       toNrsPaymentStatus(invoice.nrs_payment_status),
 
@@ -540,6 +538,8 @@ function buildPayload(
 
     buyer_reference:
       invoice.customer_name,
+
+    invoice_kind: deriveInvoiceKind(invoice, lines),
 
     accounting_supplier_party:
       party(

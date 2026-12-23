@@ -1,7 +1,7 @@
 # TS-Flow NRS Invoice API Reference
 
-**Document version:** 1.2.0
-**Documentation date:** 17 December 2026
+**Document version:** 1.3.0
+**Documentation date:** 23 December 2026
 **Integration role:** NRS System Integrator (SI) - Validate, Sign and supporting invoice operations
 **Platform:** TS-Flow E-Invoicing
 **Public documentation route:** `/api-docs`
@@ -49,77 +49,101 @@ Credentials and taxpayer cryptographic material must remain server-side. Do not 
 
 ## 3. ERP invoice payload and NRS schema mapping
 
-The primary example is the ERP invoice supplied for this documentation: **IRN `INV2026000105-A66F5328-20261217`**, issued **2026-12-17**. The public sample preserves the ERP file's original top-level field names and nesting; only direct contact and taxpayer identifiers are redacted. The exact unredacted JSON is retained in the source upload; the public sample redacts taxpayer contact details, taxpayer IDs, street addresses, and internal UUIDs.
+TS-Flow builds the NRS invoice request in the `nrs-submit` Edge Function. The function constructs one mapped JSON object, sends it to the NRS Validate operation, and sends that same object to the Sign operation only after validation succeeds.
+
+The example at `examples/nrs-invoice-request-mapped-from-erp.json` is the actual TS-Flow ERP invoice `INV-2026-000105`, issued 17 December 2026, with IRN `INV2026000105-A66F5328-20261217` and NRS Business ID `57d0935f-5328-4476-9fbf-100c616e4358`. It reflects the mapped request for the invoice recorded as successfully signed in the NRS Sandbox.
 
 ### NRS mandatory fields
 
-The current NRS invoice/sign schema identifies the following top-level data as mandatory:
+The following fields are marked mandatory in the NRS System Integrator invoice schema:
 
-| NRS field (TS-Flow JSON) | Value from ERP invoice | Purpose |
-|---|---|---|
-| `business_id` | `{{BUSINESS_ID}}` | NRS-registered business identifier |
-| `irn` | `INV2026000105-A66F5328-20261217` | Unique invoice reference number |
-| `issue_date` | `2026-12-17` | Invoice issue date |
-| `invoice_type_code` | `381` | NRS invoice type code (381 = Commercial Invoice) |
-| `invoice_kind` | `B2B` | Transaction classification |
-| `document_currency_code` | `NGN` | Invoice currency |
-| `tax_currency_code` | `NGN` | Tax currency |
-| `accounting_supplier_party` | TeamSource Institute | Seller details |
-| `tax_total` | NGN 15,000.00 | Tax totals and category breakdown |
-| `legal_monetary_total` | NGN 215,000.00 payable | Invoice monetary totals |
-| `invoice_line` | 1 line item | Line-level goods/services details |
+| Field | Purpose |
+|---|---|
+| `business_id` | NRS-assigned business identifier |
+| `irn` | Invoice Reference Number |
+| `issue_date` | Invoice issue date |
+| `invoice_type_code` | NRS invoice type code |
+| `invoice_kind` | Supplier/buyer transaction classification |
+| `document_currency_code` | Invoice currency |
+| `tax_currency_code` | Tax currency |
+| `accounting_supplier_party` | Supplier party |
+| `tax_total` | Tax totals and category breakdown |
+| `legal_monetary_total` | Invoice monetary totals |
+| `invoice_line` | Invoice line items |
 
-`accounting_customer_party`, `due_date`, `payment_status`, `payment_means`, `actual_delivery_date`, and other fields are included in the supplied invoice. The NRS page identifies the customer party as optional in the published sign field table; TS-Flow includes it for this B2B transaction.
+The published NRS schema marks `accounting_customer_party` as optional at the top level. TS-Flow currently includes the customer party in its outbound payload. When supplied, its party and address data must be complete and valid for the NRS schema.
 
-### ERP fields that are not part of the current outbound validate/sign mapper
+### Outbound field sequence
 
-The ERP may also contain `payment_events`, `payment_summary`, party/address UUIDs, and `customization_id`; these are ERP-side structures and are not copied wholesale into the NRS invoice request. The NRS line-classification properties `hsn_code`, `product_category`, `isic_code`, and `service_category` are not generic ERP-only fields: the appropriate pair must be present in each outbound invoice line according to whether the line represents a good or a service. `payment_status` is an NRS invoice field; payment-event history and payment summaries remain separate ERP records.
+The OpenAPI request schema and actual invoice JSON example follow the NRS System Integrator invoice field sequence for the fields emitted by the current TS-Flow builder:
+
+1. `business_id`
+2. `irn`
+3. `issue_date`
+4. `due_date`
+5. `issue_time`
+6. `invoice_type_code`
+7. `invoice_kind`
+8. `payment_status`
+9. `note`
+10. `tax_point_date`
+11. `document_currency_code`
+12. `tax_currency_code`
+13. `accounting_cost`
+14. `buyer_reference`
+15. `accounting_supplier_party`
+16. `actual_delivery_date`
+17. `payment_means`
+18. `payment_terms_note`
+19. `tax_total`
+20. `legal_monetary_total`
+21. `invoice_line`
+22. `accounting_customer_party`
+
+The customer party is placed after `invoice_line`, as specified in the NRS schema. Optional NRS fields not currently emitted by the live TS-Flow builder are not represented as supported outbound fields in this TS-Flow request contract.
+
+JSON object property order is not normally significant to JSON parsing. The sequence is nevertheless kept aligned with the published NRS schema to make the request auditable and to avoid confusion when comparing payloads with NRS documentation.
+
+### ERP-only fields
+
+ERP payment history and internal metadata are not part of the current NRS Validate/Sign request. Examples include:
+
+- `payment_events`
+- `payment_summary`
+- `customization_id`
+- Internal party, address, and database UUID fields
+- Internal bank-account, journal, and accounting references
+
+These values must not be added to the NRS request unless the NRS schema explicitly defines them and the integration is deliberately updated to send them.
 
 ### Goods and services invoice-line classification
 
-NRS v1.1 makes the line classification conditional:
+NRS v1.1 requires the applicable classification pair for each invoice line:
 
-| Line represents | Required NRS line fields | NRS limit |
+| Line represents | Required fields | NRS limit |
 |---|---|---|
-| Good | `hsn_code`, `product_category` | HSN code: 7 characters maximum; product category: 255 characters maximum |
-| Service | `isic_code`, `service_category` | ISIC code: exactly 4 digits; service category: 255 characters maximum |
+| Good | `hsn_code`, `product_category` | HSN code: maximum 7 characters; product category: maximum 255 characters |
+| Service | `isic_code`, `service_category` | ISIC code: exactly 4 digits; service category: maximum 255 characters |
 
-Do not require HSN fields on a service line or ISIC fields on a goods line. Every line still requires its quantity, line extension amount, item details, and price. The current specimen is a service line using ISIC `6311` and service category `Data processing, hosting and related activities`. Empty `hsn_code` and `product_category` keys are retained because they are present in the ERP export; they are not treated as an active goods classification.
+A goods line must contain the goods pair. A service line must contain the service pair. The unused pair is omitted; empty strings are not used as substitutes for missing classifications.
 
-Service invoice line from the signed Sandbox specimen:
+Every line also contains its quantity, line extension amount, item details, and price. The live TS-Flow builder emits the line-level discount and fee fields as part of its mapped line structure.
 
-```json
-{
-  "isic_code": "6311",
-  "service_category": "Data processing, hosting and related activities",
-  "invoiced_quantity": 1,
-  "line_extension_amount": 200000,
-  "item": {
-    "name": "E-invoicing",
-    "description": "E-invoicing"
-  },
-  "price": {
-    "price_amount": 200000,
-    "base_quantity": 1,
-    "price_unit": "HUR"
-  }
-}
-```
+### Tax totals
 
-These values match the service line in the published signed Sandbox specimen. Integrators must still select the correct ISIC code and service category for the service actually supplied.
-### Field notes
+Each tax subtotal contains `taxable_amount`, `tax_amount`, and `tax_category`. The tax category contains its NRS category `id` and `percent`. ERP-only tax summary fields are not copied into the NRS tax subtotal.
 
-- `irn` follows the NRS format: invoice number + 8-character Service ID + invoice issue date as `YYYYMMDD`, separated by hyphens.
-- `invoice_type_code` `381` is shown by the NRS resource list as Commercial Invoice.
-- `invoice_kind` classifies the supplier/buyer transaction and must be one of `B2C`, `B2B`, `B2G`, or `G2B`; this specimen is `B2B`. It is independent of the line-level goods/service classification: goods use `hsn_code` and `product_category`, while services use `isic_code` and `service_category`.
-- The current specimen is a service invoice line: ISIC code `6311`, service category `Data processing, hosting and related activities`, quantity `1`, unit price NGN 200,000.00, and unit code `HUR`. The ERP export also contains empty `hsn_code` and `product_category` keys; the OpenAPI schema permits these empty unused fields while still requiring a non-empty classification pair for the applicable line type.
-- VAT is `7.5%` under `STANDARD_VAT`.
-- The ERP record shows `payment_status` `PENDING`, amount paid NGN 0.00, and balance due NGN 215,000.00.
+### Invoice type and transaction classification
 
-### Request example used by the API reference
+`invoice_type_code` identifies the NRS invoice document type. For example, `381` represents a Commercial Invoice. The value must be a supported NRS invoice type code.
 
-`examples/nrs-invoice-request-mapped-from-erp.json` is a mapped example derived from the actual ERP JSON and the field mapping in the current TS-Flow `nrs-submit` source. It is not presented as a network capture: the successful submission record stores the NRS response summary, not a raw archived HTTP request body. The same mapped object is used for Validate and Sign.
+`invoice_kind` is a separate transaction classification and must be one of `B2C`, `B2B`, `B2G`, or `G2B`. It does not indicate whether an invoice line represents goods or services.
 
+### Request example
+
+The file `examples/nrs-invoice-request-mapped-from-erp.json` contains the actual mapped invoice data for ERP invoice `INV-2026-000105` (IRN `INV2026000105-A66F5328-20261217`). The field order follows NRS v1.1 for the fields emitted by the TS-Flow `nrs-submit` builder.
+
+The successful submission record stores the NRS response summary; it is not a raw archived HTTP request body. The same mapped payload object is used for Validate and Sign.
 ## 4. Invoice lifecycle API reference
 
 The invoice schema supports XML and JSON. The four additional operations below are direct NRS upstream endpoints. NRS publishes JSON and XML tabs for Update, Confirm, and Download; both formats are shown where useful. JSON examples are normalized to valid JSON (the published Confirm code sample contains a trailing comma).
@@ -135,7 +159,7 @@ Request example (NRS/FIRS technical description):
 ```json
 {
   "invoice_reference": "INV-2026-000105",
-  "business_id": "{{BUSINESS_ID}}",
+  "business_id": "57d0935f-5328-4476-9fbf-100c616e4358",
   "irn": "INV2026000105-A66F5328-20261217"
 }
 ```
@@ -151,7 +175,7 @@ Successful response example:
 }
 ```
 
-The IRN is taxpayer-specific and follows the NRS format `invoice number-service ID-YYYYMMDD`. Use the NRS-issued Business ID and Service ID for the same taxpayer. The sample placeholders are not live Sandbox credentials or invoice records.
+The IRN is taxpayer-specific and follows the NRS format `invoice number-service ID-YYYYMMDD`. Use the NRS-issued Business ID and Service ID for the same taxpayer. The request values above are the actual invoice reference, NRS Business ID and IRN recorded for this Sandbox invoice.
 
 ### 4.2 Validate invoice
 
@@ -300,7 +324,7 @@ The response examples in ReDoc are excerpts from the official NRS resource pages
 
 ## 6. Signed invoice and PDF verification
 
-The documented Sandbox specimen is invoice `INV2026000105-A66F5328-20261217` (ERP invoice `INV-2026-000105`). A read-only check of the development TS-Flow database recorded:
+The documented Sandbox invoice is `INV2026000105-A66F5328-20261217` (ERP invoice `INV-2026-000105`). The TS-Flow development record confirms:
 
 - Invoice status: `Signed`
 - Submission status: `signed`
@@ -309,7 +333,7 @@ The documented Sandbox specimen is invoice `INV2026000105-A66F5328-20261217` (ER
 - Invoice total: NGN 215,000.00
 - Payment status: `Pending`; amount paid NGN 0.00; balance due NGN 215,000.00
 
-The QR image displayed in the public documentation is the PNG image stored in TS-Flow for this exact signed invoice IRN. It is served as a static documentation asset and is not the encrypted QR payload or a QR image from the earlier December 10 specimen. The NRS Download response remains encrypted invoice data, not a PDF.
+The QR image in the documentation is the PNG stored in TS-Flow for this exact signed invoice IRN. The NRS Download operation returns encrypted invoice data, not a PDF; TS-Flow generates its PDF separately.
 ## 7. Integration workflow and error handling
 
 1. Create the invoice in TS-Flow and validate company/customer data.
@@ -331,6 +355,7 @@ For validation failures, stop before signing and correct the returned validation
 | 1.0.0 | 11 Dec 2026 | Initial consolidated reference for invoice validation, signing, reference data, and QR/PDF evidence. |
 | 1.1.0 | 16 Dec 2026 | Added Validate IRN, Update, Confirm, and Download endpoint documentation; corrected goods/service classification requirements and NRS response examples. |
 | 1.2.0 | 17 Dec 2026 | Replaced the invoice specimen with the signed Sandbox service invoice; aligned service-line schema with ERP empty unused classification fields; corrected payment and QR evidence. |
+| 1.3.0 | 23 Dec 2026 | Aligned the outbound request contract and actual signed Sandbox invoice example with the TS-Flow builder and NRS v1.1 field sequence; excluded ERP-only fields not sent by the mapper.
 
 ## Official references
 
