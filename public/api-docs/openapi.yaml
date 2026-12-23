@@ -897,8 +897,6 @@ components:
           type: string
         buyer_reference:
           type: string
-        accounting_customer_party:
-          $ref: '#/components/schemas/AccountingParty'
         accounting_supplier_party:
           $ref: '#/components/schemas/AccountingParty'
         actual_delivery_date:
@@ -920,6 +918,8 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/InvoiceLine'
+        accounting_customer_party:
+          $ref: '#/components/schemas/AccountingParty'
         customization_id:
           type:
           - string
