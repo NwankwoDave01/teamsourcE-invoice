@@ -897,13 +897,13 @@ components:
           type: string
         buyer_reference:
           type: string
+        accounting_customer_party:
+          $ref: '#/components/schemas/AccountingParty'
+        accounting_supplier_party:
+          $ref: '#/components/schemas/AccountingParty'
         actual_delivery_date:
           type: string
           format: date
-        accounting_supplier_party:
-          $ref: '#/components/schemas/AccountingParty'
-        accounting_customer_party:
-          $ref: '#/components/schemas/AccountingParty'
         payment_means:
           type: array
           items:
