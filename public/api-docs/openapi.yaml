@@ -920,6 +920,9 @@ components:
       type: object
       required:
       - party_name
+      - tin
+      - email
+      - postal_address
       properties:
         party_name:
           type: string
@@ -938,6 +941,8 @@ components:
           $ref: '#/components/schemas/PostalAddress'
     PostalAddress:
       type: object
+      required:
+      - street_name
       properties:
         street_name:
           type: string
