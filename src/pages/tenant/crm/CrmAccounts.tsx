@@ -133,19 +133,22 @@ export default function CrmAccounts() {
     }
   };
 
+  const createAction = (
+    <Button size="sm" onClick={() => setCreateOpen(true)}>
+      <Plus className="mr-1.5 h-4 w-4" /> Create account
+    </Button>
+  );
+
   return (
     <div>
       <PageHeader
         title="Accounts"
         description="The companies you sell to, shared with your Customers list."
-        actions={
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="mr-1.5 h-4 w-4" /> New Account
-          </Button>
-        }
+        actionsInToolbar
+        actions={createAction}
       />
       <CrmNavigation />
-      <main className="flex flex-col gap-4 p-6">
+      <main className="flex flex-col gap-3 p-6">
         {profilesQuery.data?.migrationPending && (
           <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-4 py-2.5 text-xs text-muted-foreground">
             Industry, classification and owner aren’t available yet. Ask your administrator.
@@ -154,6 +157,7 @@ export default function CrmAccounts() {
 
         <CrmViewTabs
           label="Account views"
+          action={createAction}
           activeId={statusFilter}
           onSelect={(status) => { setStatusFilter(status); setPage(1); }}
           views={["all", "Active", "Invited", "Disabled"].map((status) => ({

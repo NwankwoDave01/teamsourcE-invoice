@@ -10,6 +10,7 @@ import { useBulkUpdateCrmActivities } from "@/hooks/useCrmBulkActions";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
 import { CrmListEmpty } from "@/components/crm/CrmListParts";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
+import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
@@ -142,12 +143,15 @@ export default function CrmActivities() {
     }
   };
 
+  const createAction = canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log activity</Button> : undefined;
+
   return (
     <div>
-      <PageHeader title="Activities & follow-ups" description="Calls, emails, meetings, notes and next steps for every record." actions={canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log activity</Button> : undefined} />
+      <PageHeader title="Activities & follow-ups" description="Calls, emails, meetings, notes and next steps for every record." actionsInToolbar actions={createAction} />
       <CrmNavigation />
-      <main className="flex flex-col gap-4 p-6">
-        {activitiesQuery.isError && activitiesQuery.data && <RefreshFailedNotice subject="activities" onRetry={() => void activitiesQuery.refetch()} retrying={activitiesQuery.isFetching} />}
+      <CrmListMain listKey="activities" openFrom={1680}
+        before={activitiesQuery.isError && activitiesQuery.data && <RefreshFailedNotice subject="activities" onRetry={() => void activitiesQuery.refetch()} retrying={activitiesQuery.isFetching} />}
+        toolbar={
         <CrmSavedViewsToolbar
           moduleKey="activities"
           search={search}
@@ -161,7 +165,10 @@ export default function CrmActivities() {
           onVisibleColumnsChange={setVisibleColumns}
           showColumnSelector={false}
           dynamicOptions={dynamicOptions}
+          action={createAction}
         />
+        }
+      >
             {selectedIds.length > 0 && (
               <Card className="flex flex-wrap items-center gap-2 p-3">
                 <span className="mr-1 text-sm font-medium">{selectedIds.length} selected (max 50)</span>
@@ -289,7 +296,7 @@ export default function CrmActivities() {
                   )}
               {activities.length > 0 && <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
             </Card>
-      </main>
+      </CrmListMain>
       <CrmActivityFormDialog open={dialogOpen} onOpenChange={setDialogOpen} allowLeadActivities={canCreateLeadActivity} allowCustomerActivities={canCreateCustomerActivity} allowContactActivities={canCreateContactActivity} initialLeadId={initialLeadId} initialContactId={initialContactId} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
     </div>
   );

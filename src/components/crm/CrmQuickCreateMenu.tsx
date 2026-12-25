@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { Building2, Clock3, ContactRound, FilePlus2, Plus, TrendingUp, Users } from "lucide-react";
+import { Building2, Clock3, ContactRound, FilePlus2, Package, Plus, TrendingUp, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -16,9 +16,8 @@ export function CrmQuickCreateMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" className="h-9 gap-1.5 px-3" aria-label="Quick create">
+        <Button variant="outline" size="icon" className="h-9 w-9 border-primary/50 text-primary hover:text-primary" aria-label="Quick create" title="Create">
           <Plus className="h-4 w-4" />
-          <span className="hidden sm:inline">Create</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
@@ -42,6 +41,12 @@ export function CrmQuickCreateMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => navigate("/app/invoices/new")}>
           <FilePlus2 className="mr-2 h-4 w-4 text-muted-foreground" /> New Invoice
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate("/app/customers/new")}>
+          <Users className="mr-2 h-4 w-4 text-muted-foreground" /> New Customer
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate("/app/products/new")}>
+          <Package className="mr-2 h-4 w-4 text-muted-foreground" /> New Product
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

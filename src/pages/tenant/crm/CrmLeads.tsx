@@ -3,6 +3,7 @@ import { CalendarClock, Loader2, Plus, UsersRound } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
@@ -167,14 +168,15 @@ export default function CrmLeads() {
     setConvertingLead(null);
   };
 
+  const createAction = canCreateLead ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add lead</Button> : undefined;
+
   return (
     <div>
-      <PageHeader title="Leads" description="Capture prospects, assign ownership and move qualified opportunities forward." actions={
-        canCreateLead ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add lead</Button> : undefined
-      } />
+      <PageHeader title="Leads" description="Capture prospects, assign ownership and move qualified opportunities forward." actionsInToolbar actions={createAction} />
       <CrmNavigation />
-      <main className="flex flex-col gap-4 p-6">
-        {leadsQuery.isError && leadsQuery.data && <RefreshFailedNotice subject="leads" onRetry={() => void leadsQuery.refetch()} retrying={leadsQuery.isFetching} />}
+      <CrmListMain listKey="leads"
+        before={leadsQuery.isError && leadsQuery.data && <RefreshFailedNotice subject="leads" onRetry={() => void leadsQuery.refetch()} retrying={leadsQuery.isFetching} />}
+        toolbar={
         <CrmSavedViewsToolbar
           moduleKey="leads"
           search={search}
@@ -187,7 +189,10 @@ export default function CrmLeads() {
           visibleColumns={visibleColumns}
           onVisibleColumnsChange={setVisibleColumns}
           dynamicOptions={dynamicOptions}
+          action={createAction}
         />
+        }
+      >
         {selectedLeadIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
           <span className="mr-2 text-sm font-medium">{selectedLeadIds.length} selected (maximum 50)</span>
           <Select value={bulkLeadStatus} onValueChange={(value) => setBulkLeadStatus(value as CrmLeadStatus | "__none__")}>
@@ -277,7 +282,7 @@ export default function CrmLeads() {
             </>
           )}
         </Card>
-      </main>
+      </CrmListMain>
       {previewLead && (
         <LeadPreview
           key={previewLead.id}

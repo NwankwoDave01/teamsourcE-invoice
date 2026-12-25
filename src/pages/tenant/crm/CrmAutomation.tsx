@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -116,16 +117,13 @@ function parseBranchAction(raw: Json, branch: "yes" | "no", fallback: ActionDraf
   return fallback;
 }
 
+const AUTOMATION_TABS = ["workflows", "assignment", "scoring", "history"];
+
 function MigrationPendingBanner({ label }: { label: string }) {
   return (
     <Card className="flex items-start gap-3 border-amber-300/60 bg-amber-50/70 p-4 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-100">
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-      <div>
-        <p className="font-medium">{label} requires database migration</p>
-        <p className="mt-0.5 text-xs opacity-90">
-          The additive SQL migration <code className="rounded bg-black/5 px-1 py-0.5">20261225102000_crm_phase7_automation_process_data_devhub.sql</code> has been prepared in the repository but has not yet been applied to the connected Supabase database. Existing CRM records remain unaffected.
-        </p>
-      </div>
+      <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <p>{label} can’t be used yet. Ask your administrator to finish the CRM update.</p>
     </Card>
   );
 }
@@ -152,7 +150,12 @@ export default function CrmAutomation() {
     },
   });
 
-  const [tab, setTab] = useState("workflows");
+  // Setup links straight to a tab, so the open tab lives in the address.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const requestedTab = searchParams.get("tab");
+  const tab = requestedTab && AUTOMATION_TABS.includes(requestedTab) ? requestedTab : "workflows";
+  const setTab = (next: string) => setSearchParams({ tab: next }, { replace: true, state: location.state });
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
   const [isCreatingWorkflow, setIsCreatingWorkflow] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ table: "crm_workflows" | "crm_assignment_rules" | "crm_scoring_rules"; id: string; label: string } | null>(null);
@@ -394,8 +397,8 @@ export default function CrmAutomation() {
   return (
     <div className="min-h-full">
       <PageHeader
-        title="CRM Automation"
-        description="Build visual workflow rules, automate record assignment, score incoming leads, and inspect execution history."
+        title="Automation"
+        description="Let the CRM do repeat work: follow-ups, assigning records and scoring leads."
       />
       <CrmNavigation />
 
@@ -409,7 +412,7 @@ export default function CrmAutomation() {
 
         <Tabs value={tab} onValueChange={setTab} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <TabsList>
+            <TabsList className="relative max-w-full justify-start overflow-x-auto">
               <TabsTrigger value="workflows" className="gap-1.5">
                 <GitBranch className="h-3.5 w-3.5" />
                 Workflow Rules

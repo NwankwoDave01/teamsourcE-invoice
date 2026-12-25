@@ -19,7 +19,7 @@ vi.mock("@/hooks/useCrmEnterprise", () => ({
     data: enabled ? { results: [{ entity_type: "contact", entity_id: "c1", title: "Bola Ade", subtitle: "Buyer", badge: null, path: "/app/crm/contacts/c1" }] } : undefined,
   }),
 }));
-vi.mock("@/hooks/useCompanyData", () => ({ useInvoices: mocks.useInvoices, useProducts: mocks.useProducts }));
+vi.mock("@/hooks/useCompanyData", () => ({ useCurrentCompany: () => ({ data: { name: "Acme Foods" } }), useInvoices: mocks.useInvoices, useProducts: mocks.useProducts }));
 
 function Path() { return <output data-testid="path">{useLocation().pathname}</output>; }
 const manageItems = async () => {
@@ -32,17 +32,43 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   mocks.roles = ["company_admin"];
   mocks.access = {};
+  localStorage.clear();
   mocks.useInvoices.mockReturnValue({ data: [{ id: "i1", number: "INV-204", customer_name: "Lagos Foods" }] });
   mocks.useProducts.mockReturnValue({ data: [{ id: "p1", name: "Lagos Rice", sku: "RICE" }] });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 describe("CRM navigation", () => {
-  it("links to CRM once from the sidebar", () => {
-    render(<MemoryRouter initialEntries={["/app/crm/leads"]}><SidebarProvider><TenantSidebar /></SidebarProvider></MemoryRouter>);
-    const crmLinks = screen.getAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/app/crm"));
-    expect(crmLinks.map((link) => link.textContent)).toEqual(["CRM"]);
-    expect(crmLinks[0]).toHaveAttribute("aria-current", "page");
+  const sidebar = () => render(<MemoryRouter initialEntries={["/app/crm/leads"]}><SidebarProvider><TenantSidebar /></SidebarProvider></MemoryRouter>);
+  const crmLinks = () => screen.getAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/app/crm"));
+
+  it("groups the CRM sections in the sidebar's Sales folder", () => {
+    sidebar();
+    expect(crmLinks().map((link) => link.textContent)).toEqual(["Activities", "Overview", "Leads", "Contacts", "Accounts", "Deals", "Sales Reports"]);
+    expect(crmLinks().filter((link) => link.hasAttribute("aria-current")).map((link) => link.textContent)).toEqual(["Leads"]);
+  });
+
+  it("keeps Automation and Pipelines reachable for people who cannot open Setup", () => {
+    mocks.roles = ["staff_user"];
+    mocks.access = { canManagePipelines: true };
+    sidebar();
+    expect(crmLinks().map((link) => link.textContent)).toEqual(expect.arrayContaining(["Pipelines", "Automation"]));
+    cleanup();
+    mocks.access = {};
+    sidebar();
+    expect(crmLinks().map((link) => link.textContent)).not.toContain("Pipelines");
+  });
+
+  it("closes a folder, remembers it, and finds its links by search", () => {
+    sidebar();
+    fireEvent.click(screen.getByRole("button", { name: "Sales" }));
+    expect(screen.queryByRole("link", { name: "Leads" })).not.toBeInTheDocument();
+    cleanup();
+    sidebar();
+    expect(screen.queryByRole("link", { name: "Leads" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search menu" }), { target: { value: "lead" } });
+    expect(screen.getByRole("link", { name: "Leads" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Invoices" })).not.toBeInTheDocument();
   });
 
   it("gives administrators every Manage item they are allowed to use", async () => {

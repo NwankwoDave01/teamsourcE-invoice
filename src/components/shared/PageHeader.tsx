@@ -1,17 +1,37 @@
-import { ReactNode } from "react";
+import { ReactNode, useContext } from "react";
+import { createPortal } from "react-dom";
+import { PageTitleSlotContext } from "@/components/shell/pageTitleSlot";
+import { cn } from "@/lib/utils";
 
 interface PageHeaderProps {
   title: string;
   description?: string;
   actions?: ReactNode;
   breadcrumbs?: { label: string; href?: string }[];
+  /** The page repeats its actions with PageAction beside its list, so the header keeps only the title when it can. */
+  actionsInToolbar?: boolean;
 }
 
-export function PageHeader({ title, description, actions, breadcrumbs }: PageHeaderProps) {
+/** An action shown beside a list instead of in the page header. Pair with `actionsInToolbar`. */
+export function PageAction({ children }: { children: ReactNode }) {
+  const { slot } = useContext(PageTitleSlotContext);
+  return slot ? <>{children}</> : null;
+}
+
+export function PageHeader({ title, description, actions, breadcrumbs, actionsInToolbar }: PageHeaderProps) {
+  const { slot } = useContext(PageTitleSlotContext);
+  const hasBreadcrumbs = Boolean(breadcrumbs?.length);
+  const inTopBar = slot && createPortal(<h1 className="truncate text-xl font-semibold text-foreground" title={title}>{title}</h1>, slot);
+  if (slot && (actionsInToolbar || (!description && !actions && !hasBreadcrumbs))) return inTopBar;
+
   return (
-    <div className="flex flex-col gap-4 border-b border-border bg-background px-4 py-6 md:px-8 md:py-7 sm:flex-row sm:items-end sm:justify-between">
+    <div className={cn(
+      "flex flex-col border-b border-border bg-background px-4 sm:flex-row sm:justify-between md:px-8",
+      slot ? "min-h-[3.25rem] gap-3 py-2 sm:items-center" : "gap-4 py-6 sm:items-end md:py-7",
+    )}>
+      {inTopBar}
       <div className="min-w-0 space-y-1.5">
-        {breadcrumbs && breadcrumbs.length > 0 && (
+        {breadcrumbs && hasBreadcrumbs && (
           <nav className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             {breadcrumbs.map((b, i) => (
               <span key={i} className="flex items-center gap-1.5">
@@ -21,7 +41,7 @@ export function PageHeader({ title, description, actions, breadcrumbs }: PageHea
             ))}
           </nav>
         )}
-        <h1 className="break-words text-2xl font-semibold leading-tight text-foreground">{title}</h1>
+        {!slot && <h1 className="break-words text-2xl font-semibold leading-tight text-foreground">{title}</h1>}
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}

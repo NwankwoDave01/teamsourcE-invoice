@@ -290,6 +290,7 @@ describe("CRM Phase 4 access control", () => {
     expect(setup).toContain("Matching settings");
     expect(setup).toContain("permission_key");
     expect(setup).toContain("No matches in the settings currently loaded for this company.");
-    for (const group of ["General", "Security", "Customization", "Governance"]) expect(setup).toContain(group);
+    const catalog = readFileSync(resolve(process.cwd(), "src/lib/crm/setupCatalog.ts"), "utf8");
+    for (const group of ["General", "Security Control", "Customization", "Automation", "Process Management", "Data Administration", "Developer Hub"]) expect(catalog).toContain(`title: "${group}"`);
   });
 });
