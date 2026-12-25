@@ -69,6 +69,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useNrsSubmissionHistory } from "@/hooks/useNrsSubmissionHistory";
 import { hasDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSafety";
 import { SubmissionBadge } from "@/components/shared/SubmissionBadge";
+import { submissionRepeatsStatus } from "@/lib/invoiceBadges";
 import { generateInvoicesCsv, downloadCsv } from "@/lib/csvExport";
 import { downloadInvoicePdf } from "@/lib/pdfExport";
 import { PrintableInvoice, type PrintableInvoiceData } from "@/components/shared/PrintableInvoice";
@@ -534,10 +535,12 @@ export default function Invoices() {
         <div className="flex flex-wrap gap-1.5 md:min-w-56">
           <StatusBadge status={inv.status} />
           <PaymentStatusBadge status={(inv as { payment_status?: string | null }).payment_status} />
-          <SubmissionBadge
-            status={(inv as { submission_status?: string | null }).submission_status}
-            showUnknown
-          />
+          {!submissionRepeatsStatus(inv.status, (inv as { submission_status?: string | null }).submission_status) && (
+            <SubmissionBadge
+              status={(inv as { submission_status?: string | null }).submission_status}
+              showUnknown
+            />
+          )}
         </div>
         {blocked && <p className="mt-1 max-w-56 text-xs text-muted-foreground">{blocked}</p>}
       </>
