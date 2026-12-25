@@ -81,9 +81,10 @@ describe("CRM Phase 2 deals and pipelines migration contract", () => {
     expect(protectedRoute).toMatch(/requireCrmAccess[\s\S]*?roles\.includes\("finance_officer"\)/);
     expect(nav).toMatch(/useCrmAccess/);
     expect(nav).toMatch(/canManagePipelines = Boolean\(crmAccess\.data\?\.canManagePipelines\)/);
-    expect(sidebar).toMatch(/useCrmAccess/);
-    expect(sidebar).toMatch(/canManagePipelines = Boolean\(crmAccess\.data\?\.canManagePipelines\)/);
-    expect(sidebar).toMatch(/child\.url !== "\/app\/crm\/pipelines" \|\| canManagePipelines/);
+    // Pipelines is linked only from the CRM tabs, behind the same permission.
+    expect(nav).toMatch(/useCrmAccess/);
+    expect(nav).toMatch(/canManagePipelines \? \[\{ label: "Pipelines", to: "\/app\/crm\/pipelines"/);
+    expect(sidebar).not.toMatch(/\/app\/crm\/pipelines/);
     expect(dealsPage).toContain('useCrmAssignmentTargets("crm.deals.assign"');
     expect(dealsPage).toContain("assignmentTargets.data ?? []");
     const pipelinesPage = readProjectFile("src/pages/tenant/crm/CrmPipelines.tsx");

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarClock, Check, Clock3, Loader2, Plus } from "lucide-react";
+import { Check, Clock3, Loader2, Plus } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -8,14 +8,15 @@ import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useBulkUpdateCrmActivities } from "@/hooks/useCrmBulkActions";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
-import { CrmFilterSidebar } from "@/components/crm/CrmFilterSidebar";
+import { CrmListEmpty } from "@/components/crm/CrmListParts";
+import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -23,7 +24,7 @@ import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmActivity, useUpdateCrmActivity } from "@/hooks/useCrm";
 import { useCrmActivitiesPage } from "@/hooks/useCrmPagedLists";
 import type { CrmActivitySearchRow } from "@/integrations/supabase/appSchema";
-import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 
 const emptyActivities: CrmActivitySearchRow[] = [];
@@ -92,6 +93,7 @@ export default function CrmActivities() {
       ...(!canAssign && user ? [{ value: user.id, label: "Me" }] : []),
     ],
   }), [teamQuery.data?.members, canAssign, user]);
+  const memberNames = useMemo(() => new Map((teamQuery.data?.members ?? []).map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [teamQuery.data?.members]);
   const loading = activitiesQuery.isLoading;
 
   useEffect(() => {
@@ -142,35 +144,24 @@ export default function CrmActivities() {
 
   return (
     <div>
-      <PageHeader title="Activities & follow-ups" description="Keep calls, emails, meetings, notes and next steps attached to the right record." actions={canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log activity</Button> : undefined} />
+      <PageHeader title="Activities & follow-ups" description="Calls, emails, meetings, notes and next steps for every record." actions={canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log activity</Button> : undefined} />
       <CrmNavigation />
       <main className="flex flex-col gap-4 p-6">
-        {activitiesQuery.isError && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">CRM activity data could not be loaded. Confirm your company access and CRM database connection.</p>}
-        <Card className="p-3">
-          <CrmSavedViewsToolbar
-            moduleKey="activities"
-            showAdvancedFilterButton={false}
-            search={search}
-            onSearchChange={(value) => { setSearch(value); setPage(1); }}
-            searchPlaceholder="Search subject, details, lead, contact or account"
-            filters={filters}
-            onFiltersChange={(value) => { setFilters(value); setPage(1); }}
-            sort={sort}
-            onSortChange={(value) => { setSort(value); setPage(1); }}
-            visibleColumns={visibleColumns}
-            onVisibleColumnsChange={setVisibleColumns}
-            showColumnSelector={false}
-            dynamicOptions={dynamicOptions}
-          />
-        </Card>
-        <div className="grid min-w-0 gap-4 lg:grid-cols-[292px_minmax(0,1fr)] lg:items-start">
-          <CrmFilterSidebar
-            moduleKey="activities"
-            value={filters}
-            onApply={(next) => { setFilters(next); setPage(1); }}
-            dynamicOptions={dynamicOptions}
-          />
-          <div className="min-w-0 space-y-4">
+        {activitiesQuery.isError && activitiesQuery.data && <RefreshFailedNotice subject="activities" onRetry={() => void activitiesQuery.refetch()} retrying={activitiesQuery.isFetching} />}
+        <CrmSavedViewsToolbar
+          moduleKey="activities"
+          search={search}
+          onSearchChange={(value) => { setSearch(value); setPage(1); }}
+          searchPlaceholder="Filter activities…"
+          filters={filters}
+          onFiltersChange={(value) => { setFilters(value); setPage(1); }}
+          sort={sort}
+          onSortChange={(value) => { setSort(value); setPage(1); }}
+          visibleColumns={visibleColumns}
+          onVisibleColumnsChange={setVisibleColumns}
+          showColumnSelector={false}
+          dynamicOptions={dynamicOptions}
+        />
             {selectedIds.length > 0 && (
               <Card className="flex flex-wrap items-center gap-2 p-3">
                 <span className="mr-1 text-sm font-medium">{selectedIds.length} selected (max 50)</span>
@@ -208,79 +199,96 @@ export default function CrmActivities() {
               </Card>
             )}
 
-            {selectableIds.length > 0 && (
-              <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-                <Checkbox
-                  checked={allSelected}
-                  onCheckedChange={(checked) => setSelectedIds(checked ? [...selectableIds] : [])}
-                  aria-label="Select all editable activities on this page"
-                />
-                <span>Select up to 50 editable activities on this page</span>
-              </div>
-            )}
-
-            <section aria-label="Activity history" className="flex flex-col gap-3">
-              {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity history</CardContent></Card>
-                : activities.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 p-12 text-center"><span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"><Clock3 className="h-5 w-5" /></span><div><h2 className="font-medium">{totalCount ? "No activities match your search" : "No activities recorded"}</h2><p className="mt-1 text-sm text-muted-foreground">Calls, emails, meetings, notes and follow-up tasks appear here.</p></div>{!totalCount && canOpenActivityDialog && <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button>}</CardContent></Card>
-                  : activities.map((activity) => {
-                    const relatedName = activity.deal_id
-                      ? activity.deal_title || "Deal"
-                      : activity.lead_id ? activity.lead_business_name || activity.lead_name || "Lead"
-                        : activity.contact_id ? activity.contact_name || "Contact" : activity.customer_name || "Customer account";
-                    const isOpen = !activity.completed_at;
-                    const editable = canEditActivity(activity);
-                    const relatedUrl = activity.deal_id ? `/app/crm/deals/${activity.deal_id}`
-                      : activity.lead_id ? `/app/crm/leads/${activity.lead_id}`
-                        : activity.contact_id ? `/app/crm/contacts/${activity.contact_id}` : `/app/crm/accounts/${activity.customer_id ?? ""}`;
-                    return (
-                      <Card key={activity.id}>
-                        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-                          <div className="flex min-w-0 items-start gap-3">
-                            <Checkbox
-                              className="mt-2.5"
-                              checked={selectedIds.includes(activity.id)}
-                              disabled={!editable || (selectedIds.length >= 50 && !selectedIds.includes(activity.id))}
-                              onCheckedChange={(checked) =>
-                                setSelectedIds((cur) => checked ? [...cur, activity.id] : cur.filter((id) => id !== activity.id))
-                              }
-                              aria-label={`Select ${activity.subject}`}
-                            />
-                            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                              <Clock3 className="h-4 w-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h2 className="font-medium">{activity.subject}</h2>
-                                <Badge variant="outline">{activity.activity_type}</Badge>
-                                {isOpen ? <Badge variant="secondary">Open</Badge> : <Badge variant="outline">Completed</Badge>}
-                                {activity.priority && activity.priority !== "normal" && (
-                                  <Badge className="capitalize" variant={activity.priority === "urgent" ? "destructive" : "outline"}>{activity.priority}</Badge>
-                                )}
-                              </div>
-                              <p className="mt-1 text-sm text-muted-foreground">{activity.details || "No additional details."}</p>
-                              <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                                <span className="inline-flex items-center gap-1.5">
-                                  <CalendarClock className="h-3.5 w-3.5" />
+            <Card className="overflow-hidden" role="region" aria-label="Activity history">
+              {loading ? <div className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activities</div>
+                : activitiesQuery.isError && !activitiesQuery.data ? <LoadError subject="activities" onRetry={() => void activitiesQuery.refetch()} retrying={activitiesQuery.isFetching} />
+                  : activities.length === 0 ? (
+                    <CrmListEmpty
+                      icon={Clock3}
+                      noun="activities"
+                      filtered={search.trim().length > 0 || countFilterConditions(filters) > 0}
+                      description="Calls, emails, meetings, notes and follow-up tasks appear here."
+                      onClear={() => { setSearch(""); setFilters(createEmptyFilterConfig()); setPage(1); }}
+                      action={canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button> : undefined}
+                    />
+                  ) : (
+                    <div className="relative overflow-x-auto">
+                      <table className="w-full min-w-[820px] text-sm">
+                        <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                          <tr>
+                            <th scope="col" className="w-10 px-3 py-2 [&>button]:block">
+                              <Checkbox
+                                checked={allSelected}
+                                disabled={selectableIds.length === 0}
+                                onCheckedChange={(checked) => setSelectedIds(checked ? [...selectableIds] : [])}
+                                aria-label="Select up to 50 editable activities on this page"
+                              />
+                            </th>
+                            <th scope="col" className="px-4 py-2 font-medium">Activity</th>
+                            <th scope="col" className="px-4 py-2 font-medium">Related to</th>
+                            <th scope="col" className="px-4 py-2 font-medium">Due</th>
+                            <th scope="col" className="px-4 py-2 font-medium">Owner</th>
+                            <th scope="col" className="px-4 py-2 font-medium">Status</th>
+                            <th scope="col" className="px-4 py-2"><span className="sr-only">Actions</span></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activities.map((activity) => {
+                            const relatedName = activity.deal_id
+                              ? activity.deal_title || "Deal"
+                              : activity.lead_id ? activity.lead_business_name || activity.lead_name || "Lead"
+                                : activity.contact_id ? activity.contact_name || "Contact" : activity.customer_name || "Customer account";
+                            const isOpen = !activity.completed_at;
+                            const isOverdue = isOpen && activity.due_at !== null && new Date(activity.due_at) < new Date();
+                            const editable = canEditActivity(activity);
+                            const relatedUrl = activity.deal_id ? `/app/crm/deals/${activity.deal_id}`
+                              : activity.lead_id ? `/app/crm/leads/${activity.lead_id}`
+                                : activity.contact_id ? `/app/crm/contacts/${activity.contact_id}` : `/app/crm/accounts/${activity.customer_id ?? ""}`;
+                            return (
+                              <tr key={activity.id} className="border-b border-border last:border-0 hover:bg-muted/30">
+                                <td className="w-10 px-3 py-2 [&>button]:block">
+                                  <Checkbox
+                                    checked={selectedIds.includes(activity.id)}
+                                    disabled={!editable || (selectedIds.length >= 50 && !selectedIds.includes(activity.id))}
+                                    onCheckedChange={(checked) =>
+                                      setSelectedIds((cur) => checked ? [...cur, activity.id] : cur.filter((id) => id !== activity.id))
+                                    }
+                                    aria-label={`Select ${activity.subject}`}
+                                  />
+                                </td>
+                                <td className="max-w-md px-4 py-2">
+                                  <div className="flex items-center gap-2">
+                                    <p className="truncate font-medium" title={activity.subject}>{activity.subject}</p>
+                                    <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">{activity.activity_type}</Badge>
+                                    {activity.priority && activity.priority !== "normal" && (
+                                      <Badge className="shrink-0 px-1.5 py-0 text-[10px] capitalize" variant={activity.priority === "urgent" ? "destructive" : "outline"}>{activity.priority}</Badge>
+                                    )}
+                                  </div>
+                                  {activity.details && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground" title={activity.details}>{activity.details}</p>}
+                                </td>
+                                <td className="max-w-56 px-4 py-2"><Link className="block truncate text-primary hover:underline" to={relatedUrl}>{relatedName}</Link></td>
+                                <td className={`whitespace-nowrap px-4 py-2 ${isOverdue ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+                                  {isOverdue && <span className="sr-only">Overdue: </span>}
                                   {activity.due_at ? activityDate(activity.due_at) : `Logged ${activityDate(activity.created_at)}`}
-                                </span>
-                                <Link className="font-medium text-primary hover:underline" to={relatedUrl}>{relatedName}</Link>
-                              </p>
-                            </div>
-                          </div>
-                          {isOpen && editable && (
-                            <Button className="shrink-0 self-start" size="sm" variant="outline" disabled={updateActivity.isPending} onClick={() => void markComplete(activity.id)}>
-                              {updateActivity.isPending ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Check data-icon="inline-start" />}
-                              Mark complete
-                            </Button>
-                          )}
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-            </section>
-            <Card><CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} /></Card>
-          </div>
-        </div>
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">{!activity.assigned_user_id ? "Unassigned" : activity.assigned_user_id === user?.id ? "Me" : memberNames.get(activity.assigned_user_id) ?? "Team member"}</td>
+                                <td className="px-4 py-2"><Badge variant={isOverdue ? "destructive" : isOpen ? "secondary" : "outline"}>{isOverdue ? "Overdue" : isOpen ? "Open" : "Completed"}</Badge></td>
+                                <td className="px-4 py-2 text-right">
+                                  {isOpen && editable && (
+                                    <Button size="sm" variant="outline" className="h-8" disabled={updateActivity.isPending} onClick={() => void markComplete(activity.id)} aria-label={`Mark ${activity.subject} done`}>
+                                      <Check data-icon="inline-start" />Mark done
+                                    </Button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+              {activities.length > 0 && <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
+            </Card>
       </main>
       <CrmActivityFormDialog open={dialogOpen} onOpenChange={setDialogOpen} allowLeadActivities={canCreateLeadActivity} allowCustomerActivities={canCreateCustomerActivity} allowContactActivities={canCreateContactActivity} initialLeadId={initialLeadId} initialContactId={initialContactId} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
     </div>

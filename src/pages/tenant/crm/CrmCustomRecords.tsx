@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -73,7 +74,8 @@ export default function CrmCustomRecords() {
   };
 
   return <div>
-    <PageHeader title="Custom Modules" description="Use tenant-defined CRM modules and records." />
+    <PageHeader title="Custom Modules" description="Use the CRM modules and records your company set up." />
+    <CrmNavigation />
     <div className="space-y-5 p-6">
       {modules.isLoading && <p className="text-sm text-muted-foreground">Loading custom modules…</p>}
       {modules.isError && <p role="alert" className="text-sm text-destructive">{modules.error.message}</p>}

@@ -4,6 +4,7 @@ import { useCrmAccess } from "@/hooks/useCrmAccess";
 import {
   BarChart3,
   Building2,
+  ChevronDown,
   Clock3,
   ContactRound,
   GitBranch,
@@ -15,6 +16,14 @@ import {
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 type CrmTab = {
   label: string;
@@ -26,6 +35,7 @@ type CrmTab = {
 export function CrmNavigation() {
   const { roles } = useAuth();
   const crmAccess = useCrmAccess();
+  const { pathname } = useLocation();
 
   const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines) || roles.includes("company_admin");
   const canReadCustomRecords = Boolean(crmAccess.data?.canReadCustomRecords);
@@ -41,16 +51,20 @@ export function CrmNavigation() {
     { label: "Deals", to: "/app/crm/deals", icon: TrendingUp },
     { label: "Activities", to: "/app/crm/activities", icon: Clock3 },
     { label: "Reports", to: "/app/crm/reports", icon: BarChart3 },
-    { label: "Automation", to: "/app/crm/automation", icon: Workflow },
+  ];
+  const manageItems: CrmTab[] = [
     ...(canManagePipelines ? [{ label: "Pipelines", to: "/app/crm/pipelines", icon: GitBranch }] : []),
+    { label: "Automation", to: "/app/crm/automation", icon: Workflow },
     ...(canReadCustomRecords ? [{ label: "Custom Modules", to: "/app/crm/custom-modules", icon: Package }] : []),
     ...(canManageSettings ? [{ label: "Setup", to: "/app/crm/setup", icon: Settings }] : []),
   ];
+  const isActive = (to: string) => pathname === to || pathname.startsWith(`${to}/`);
+  const activeManageItem = manageItems.find((item) => isActive(item.to));
 
   return (
     <nav
       aria-label="CRM sections"
-      className="flex flex-wrap items-center gap-1 overflow-x-auto border-b border-border bg-card/50 px-6"
+      className="relative flex items-center gap-1 overflow-x-auto border-b border-border bg-card/50 px-4 md:px-6"
     >
       {tabs.map(({ label, to, icon: Icon, end }) => (
         <NavLink
@@ -64,6 +78,25 @@ export function CrmNavigation() {
           {label}
         </NavLink>
       ))}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            activeManageItem && "border-primary font-medium text-primary",
+          )}
+        >
+          <Settings aria-hidden="true" className="h-4 w-4" />
+          {activeManageItem?.label ?? "Manage"}
+          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          {manageItems.map(({ label, to, icon: Icon }) => (
+            <DropdownMenuItem key={to} asChild>
+              <Link to={to} aria-current={isActive(to) ? "page" : undefined}><Icon aria-hidden="true" className="mr-2 h-4 w-4" />{label}</Link>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </nav>
   );
 }

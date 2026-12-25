@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Building2, Clock3, ContactRound, TrendingUp, Users, Search } from "lucide-react";
+import { Building2, Clock3, ContactRound, CornerDownRight, FileText, Package, TrendingUp, Users, Search, type LucideIcon } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmGlobalSearch } from "@/hooks/useCrmEnterprise";
+import { useInvoices, useProducts } from "@/hooks/useCompanyData";
 import {
   CommandDialog,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
 } from "@/components/ui/command";
 import { Badge } from "@/components/ui/badge";
+import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 interface CrmGlobalSearchDialogProps {
   open: boolean;
@@ -26,22 +28,122 @@ const ENTITY_META = {
   activity: { label: "Activities", icon: Clock3 },
 } as const;
 
-const QUICK_LINKS = [
-  { label: "CRM Dashboard", path: "/app/crm" },
-  { label: "Leads", path: "/app/crm/leads" },
-  { label: "Contacts", path: "/app/crm/contacts" },
-  { label: "Accounts", path: "/app/crm/accounts" },
-  { label: "Deals Pipeline", path: "/app/crm/deals" },
-  { label: "Activities", path: "/app/crm/activities" },
-  { label: "CRM Reports & Analytics", path: "/app/crm/reports" },
-  { label: "Workflow Automation", path: "/app/crm/automation" },
-  { label: "CRM Setup Centre", path: "/app/crm/setup" },
-];
+const MAX_RESULTS = 6;
+
+type SearchItem = { key: string; title: string; subtitle?: string | null; badge?: string | null; path: string };
+
+function usePages() {
+  const { roles, crmProfiles = [] } = useAuth();
+  const crmAccess = useCrmAccess();
+  const isAdmin = roles.includes("company_admin");
+  const isFinance = roles.includes("finance_officer");
+  const canAccessCrm = crmProfiles.length > 0 || isAdmin || isFinance || roles.includes("staff_user");
+  const access = crmAccess.data;
+
+  // Each page keeps the rule the menus use; the routes and server stay authoritative.
+  return [
+    { label: "Dashboard", path: "/app/dashboard" },
+    ...(canAccessCrm ? [
+      { label: "CRM Home", path: "/app/crm" },
+      { label: "Leads", path: "/app/crm/leads" },
+      { label: "Contacts", path: "/app/crm/contacts" },
+      { label: "Accounts", path: "/app/crm/accounts" },
+      { label: "Deals", path: "/app/crm/deals" },
+      { label: "Activities", path: "/app/crm/activities" },
+      { label: "CRM Reports", path: "/app/crm/reports" },
+      { label: "CRM Automation", path: "/app/crm/automation" },
+      ...(isAdmin || access?.canManagePipelines ? [{ label: "CRM Pipelines", path: "/app/crm/pipelines" }] : []),
+      ...(access?.canReadCustomRecords ? [{ label: "CRM Custom Modules", path: "/app/crm/custom-modules" }] : []),
+      ...(isAdmin || access?.canManageSettings ? [{ label: "CRM Setup", path: "/app/crm/setup" }] : []),
+    ] : []),
+    { label: "Customers", path: "/app/customers" },
+    { label: "Products", path: "/app/products" },
+    { label: "Invoices", path: "/app/invoices" },
+    { label: "Create invoice", path: "/app/invoices/new" },
+    { label: "Reports", path: "/app/reports" },
+    ...(isAdmin || isFinance ? [{ label: "Chart of Accounts", path: "/app/accounting/chart-of-accounts" }] : []),
+    ...(isAdmin ? [{ label: "Team", path: "/app/team" }] : []),
+    { label: "Settings", path: "/app/settings" },
+  ];
+}
+
+function ResultGroup({ heading, icon: Icon, items, onSelect }: { heading: string; icon: LucideIcon; items: SearchItem[]; onSelect: (path: string) => void }) {
+  if (items.length === 0) return null;
+  return (
+    <CommandGroup heading={heading}>
+      {items.map((item) => (
+        <CommandItem key={item.key} value={item.key} onSelect={() => onSelect(item.path)} className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{item.title}</p>
+              {item.subtitle && <p className="truncate text-xs text-muted-foreground">{item.subtitle}</p>}
+            </div>
+          </div>
+          {item.badge && <Badge variant="secondary" className="shrink-0 text-[10px]">{item.badge}</Badge>}
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  );
+}
+
+/** Mounted only while search is open, so no list is fetched until someone searches. */
+function SearchResults({ query, onSelect }: { query: string; onSelect: (path: string) => void }) {
+  const term = query.trim().toLowerCase();
+  const searching = term.length >= 2;
+  const pages = usePages();
+  const crmQuery = useCrmGlobalSearch(query, searching);
+  const invoicesQuery = useInvoices();
+  const productsQuery = useProducts();
+
+  const invoices = useMemo<SearchItem[]>(() => !searching ? [] : (invoicesQuery.data ?? [])
+    .filter((invoice) => invoice.number.toLowerCase().includes(term) || invoice.customer_name.toLowerCase().includes(term))
+    .slice(0, MAX_RESULTS)
+    .map((invoice) => ({ key: `invoice-${invoice.id}`, title: invoice.number, subtitle: invoice.customer_name, path: `/app/invoices/${invoice.id}` })),
+  [invoicesQuery.data, searching, term]);
+  const products = useMemo<SearchItem[]>(() => !searching ? [] : (productsQuery.data ?? [])
+    .filter((product) => product.name.toLowerCase().includes(term) || (product.sku ?? "").toLowerCase().includes(term))
+    .slice(0, MAX_RESULTS)
+    .map((product) => ({ key: `product-${product.id}`, title: product.name, subtitle: product.sku, path: `/app/products/${product.id}/edit` })),
+  [productsQuery.data, searching, term]);
+
+  const crmResults = searching ? crmQuery.data?.results ?? [] : [];
+  const pageItems = pages
+    .filter((page) => !term || page.label.toLowerCase().includes(term))
+    .map((page) => ({ key: `page-${page.path}`, title: page.label, path: page.path }));
+  const loading = searching && (crmQuery.isLoading || invoicesQuery.isLoading || productsQuery.isLoading);
+  const failed = searching && (crmQuery.isError || invoicesQuery.isError || productsQuery.isError);
+  const resultCount = crmResults.length + invoices.length + products.length + pageItems.length;
+
+  return (
+    <>
+      {(["lead", "account", "contact", "deal", "activity"] as const).map((type) => (
+        <ResultGroup
+          key={type}
+          heading={ENTITY_META[type].label}
+          icon={ENTITY_META[type].icon}
+          onSelect={onSelect}
+          items={crmResults.filter((result) => result.entity_type === type).map((result) => ({
+            key: `${type}-${result.entity_id}`, title: result.title, subtitle: result.subtitle, badge: result.badge, path: result.path,
+          }))}
+        />
+      ))}
+      <ResultGroup heading="Invoices" icon={FileText} items={invoices} onSelect={onSelect} />
+      <ResultGroup heading="Products" icon={Package} items={products} onSelect={onSelect} />
+      <ResultGroup heading="Go to" icon={CornerDownRight} items={pageItems} onSelect={onSelect} />
+
+      <div role="status" className="text-center text-xs text-muted-foreground">
+        {loading && <p className="flex items-center justify-center gap-2 py-4"><Search className="h-3.5 w-3.5 animate-pulse" />Searching…</p>}
+        {failed && <p className="px-4 py-4">Some results could not be loaded. Check your connection and try again.</p>}
+        {!loading && !failed && resultCount === 0 && <p className="px-4 py-6">Nothing found for &ldquo;{query.trim()}&rdquo;.</p>}
+      </div>
+    </>
+  );
+}
 
 export function CrmGlobalSearchDialog({ open, onOpenChange }: CrmGlobalSearchDialogProps) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
-  const searchQuery = useCrmGlobalSearch(query, open);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -60,64 +162,18 @@ export function CrmGlobalSearchDialog({ open, onOpenChange }: CrmGlobalSearchDia
     navigate(path);
   };
 
-  const results = searchQuery.data?.results ?? [];
-  const grouped = (["lead", "account", "contact", "deal", "activity"] as const)
-    .map((type) => ({ type, items: results.filter((r) => r.entity_type === type) }))
-    .filter((g) => g.items.length > 0);
-
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange}>
+    // Results are already matched above, including on fields that aren't shown (such as email).
+    <CommandDialog open={open} onOpenChange={onOpenChange} shouldFilter={false}>
+      <DialogTitle className="sr-only">Search</DialogTitle>
+      <DialogDescription className="sr-only">Find CRM records, invoices, products and pages.</DialogDescription>
       <CommandInput
-        placeholder="Search leads, contacts, accounts, deals, activities…"
+        placeholder="Search customers, deals, invoices, products, pages…"
         value={query}
         onValueChange={setQuery}
       />
-      <CommandList>
-        {query.trim().length >= 2 && searchQuery.isFetching && (
-          <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-            <Search className="h-3.5 w-3.5 animate-pulse" /> Searching CRM records…
-          </div>
-        )}
-
-        {query.trim().length >= 2 && !searchQuery.isFetching && grouped.length === 0 && (
-          <CommandEmpty>No matching CRM records found for &ldquo;{query.trim()}&rdquo;.</CommandEmpty>
-        )}
-
-        {grouped.map((group) => {
-          const meta = ENTITY_META[group.type];
-          const Icon = meta.icon;
-          return (
-            <CommandGroup key={group.type} heading={meta.label}>
-              {group.items.map((item) => (
-                <CommandItem
-                  key={`${item.entity_type}-${item.entity_id}`}
-                  value={`${item.entity_type} ${item.title} ${item.subtitle ?? ""}`}
-                  onSelect={() => go(item.path)}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{item.title}</p>
-                      {item.subtitle && <p className="truncate text-xs text-muted-foreground">{item.subtitle}</p>}
-                    </div>
-                  </div>
-                  {item.badge && <Badge variant="secondary" className="shrink-0 text-[10px]">{item.badge}</Badge>}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          );
-        })}
-
-        {grouped.length > 0 && <CommandSeparator />}
-
-        <CommandGroup heading="Quick navigation">
-          {QUICK_LINKS.map((link) => (
-            <CommandItem key={link.path} value={link.label} onSelect={() => go(link.path)}>
-              {link.label}
-            </CommandItem>
-          ))}
-        </CommandGroup>
+      <CommandList className="max-h-[420px]">
+        <SearchResults query={query} onSelect={go} />
       </CommandList>
     </CommandDialog>
   );

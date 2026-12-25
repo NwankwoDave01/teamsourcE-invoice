@@ -53,8 +53,8 @@ export function CrmNotificationsPopover() {
           {migrationPending ? (
             <div className="space-y-1 p-4 text-center text-xs text-muted-foreground">
               <Clock3 className="mx-auto h-5 w-5 opacity-60" />
-              <p className="font-medium text-foreground">Notifications await database migration</p>
-              <p>Apply the Phase 7 CRM migration to enable live in-app notifications.</p>
+              <p className="font-medium text-foreground">Notifications aren’t available yet</p>
+              <p>Ask your administrator.</p>
             </div>
           ) : rows.length === 0 ? (
             <div className="p-6 text-center text-xs text-muted-foreground">

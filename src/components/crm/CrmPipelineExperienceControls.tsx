@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Settings2, SlidersHorizontal } from "lucide-react";
+import { MoreHorizontal, Settings2, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,11 +24,14 @@ export function CrmPipelineExperienceControls({
   stages,
   canManage,
   showBoardFields = true,
+  asMenu = false,
 }: {
   pipelineId: string;
   stages: CrmPipelineStage[];
   canManage: boolean;
   showBoardFields?: boolean;
+  /** Group the controls in one "…" menu instead of separate buttons. */
+  asMenu?: boolean;
 }) {
   const boardQuery = useCrmPipelineBoardPreferences(pipelineId);
   const requirementsQuery = useCrmPipelineStageRequirements(pipelineId);
@@ -119,12 +123,25 @@ export function CrmPipelineExperienceControls({
     }
   };
 
+  const canSetRules = canManage && Boolean(pipelineId) && stages.length > 0;
+
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {showBoardFields && <Button size="sm" variant="outline" onClick={() => setBoardOpen(true)} disabled={!pipelineId}>
+      {asMenu && (showBoardFields || canManage) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" size="icon" variant="outline" className="h-9 w-9" aria-label="Board options"><MoreHorizontal className="h-4 w-4" /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {showBoardFields && <DropdownMenuItem disabled={!pipelineId} onClick={() => setBoardOpen(true)}><SlidersHorizontal className="mr-2 h-4 w-4" />Card fields</DropdownMenuItem>}
+            {canManage && <DropdownMenuItem disabled={!canSetRules} onClick={() => setRulesOpen(true)}><Settings2 className="mr-2 h-4 w-4" />Stage rules</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {!asMenu && showBoardFields && <Button size="sm" variant="outline" onClick={() => setBoardOpen(true)} disabled={!pipelineId}>
         <SlidersHorizontal className="mr-2 h-4 w-4" />Card fields
       </Button>}
-      {canManage && <Button size="sm" variant="outline" onClick={() => setRulesOpen(true)} disabled={!pipelineId || stages.length === 0}>
+      {!asMenu && canManage && <Button size="sm" variant="outline" onClick={() => setRulesOpen(true)} disabled={!canSetRules}>
         <Settings2 className="mr-2 h-4 w-4" />Stage rules
       </Button>}
 

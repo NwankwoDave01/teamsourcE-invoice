@@ -56,7 +56,7 @@ export function CrmNotesPanel({ link, canWrite = true }: CrmNotesPanelProps) {
       <CardContent className="space-y-4">
         {migrationPending ? (
           <div className="rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground">
-            Dedicated CRM Notes await the Phase 6 migration (`crm_notes`). Apply the migration to save and pin structured notes.
+            Notes aren’t available yet. Ask your administrator.
           </div>
         ) : (
           <>

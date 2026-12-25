@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Filter, Search, Layers } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
+import { ChevronDown, Filter, Search } from "lucide-react";
 import { useCrmFacetCounts } from "@/hooks/useCrmEnterprise";
 import type { CrmModuleKey } from "@/integrations/supabase/appSchema";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
   countFilterConditions,
   countFilterGroups,
@@ -31,8 +31,6 @@ interface CrmFilterSidebarProps {
   value: CrmFilterConfig;
   onApply: (next: CrmFilterConfig) => void;
   dynamicOptions?: Record<string, CrmSelectOption[]>;
-  activeSystemViewId?: string | null;
-  onSelectSystemView?: (viewId: string, filters: CrmFilterConfig) => void;
 }
 
 function makeId(prefix: string): string {
@@ -74,43 +72,12 @@ const FACET_LABELS: Record<string, string> = {
   completed: "Completion",
 };
 
-const SYSTEM_VIEW_COUNT_KEYS: Record<string, string> = {
-  "std:leads:all": "all",
-  "std:leads:mine": "mine",
-  "std:leads:new": "new",
-  "std:leads:recent": "recent",
-  "std:leads:overdue-follow-ups": "overdue_follow_ups",
-  "std:leads:no-activity": "no_activity",
-  "std:leads:overdue-activity": "overdue_activity",
-  "std:contacts:all": "all",
-  "std:contacts:mine": "mine",
-  "std:contacts:primary": "primary",
-  "std:contacts:recent": "recent",
-  "std:contacts:no-activity": "no_activity",
-  "std:contacts:overdue-activity": "overdue_activity",
-  "std:deals:all": "all",
-  "std:deals:mine": "mine",
-  "std:deals:recent": "recent",
-  "std:deals:no-activity": "no_activity",
-  "std:deals:overdue-activity": "overdue_activity",
-  "std:deals:open-activity": "open_activity",
-  "std:activities:all": "all",
-  "std:activities:mine": "mine",
-  "std:activities:open": "open",
-  "std:activities:overdue": "overdue",
-  "std:activities:my-open": "my_open",
-  "std:activities:recent": "recent",
-};
-
 export function CrmFilterSidebar({
   moduleKey,
   value,
   onApply,
   dynamicOptions,
-  activeSystemViewId,
-  onSelectSystemView,
 }: CrmFilterSidebarProps) {
-  const { user } = useAuth();
   const definition = CRM_MODULE_REGISTRY[moduleKey];
   const facetCountsQuery = useCrmFacetCounts(moduleKey);
   const facetCounts = facetCountsQuery.data?.data ?? null;
@@ -118,10 +85,8 @@ export function CrmFilterSidebar({
   const [draft, setDraft] = useState<CrmFilterConfig>(value);
   const [fieldSearch, setFieldSearch] = useState("");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [systemViewsOpen, setSystemViewsOpen] = useState(true);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [open, setOpen] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  const [localSystemViewId, setLocalSystemViewId] = useState<string | null>(definition.standardViews[0]?.id ?? null);
 
   useEffect(() => {
     setDraft(value);
@@ -138,9 +103,6 @@ export function CrmFilterSidebar({
   }, [definition]);
 
   const normalizedSearch = fieldSearch.trim().toLowerCase();
-  const visibleSystemViews = definition.standardViews.filter(
-    (sv) => !normalizedSearch || sv.name.toLowerCase().includes(normalizedSearch),
-  );
   const visibleCategories = categories
     .map((category) => ({
       ...category,
@@ -157,7 +119,6 @@ export function CrmFilterSidebar({
   const appliedCount = countFilterConditions(value);
   const validation = useMemo(() => validateFilterConfig(draft, definition.fields), [draft, definition.fields]);
   const canApply = validation.valid && JSON.stringify(draft) !== JSON.stringify(value);
-  const currentSystemViewId = activeSystemViewId ?? localSystemViewId;
 
   const toggleField = (field: CrmFieldDefinition, checked: boolean) => {
     if (checked && !selectedFieldKeys.has(field.key) && conditionCount >= 25) {
@@ -282,36 +243,22 @@ export function CrmFilterSidebar({
       setErrors(result.errors);
       return;
     }
-    setLocalSystemViewId(null);
     onApply(draft);
     setErrors([]);
-    setMobileOpen(false);
+    setOpen(false);
   };
 
   const clearAll = () => {
     const empty = createEmptyFilterConfig();
     setDraft(empty);
-    setLocalSystemViewId(definition.standardViews[0]?.id ?? null);
     setErrors([]);
     onApply(empty);
-    setMobileOpen(false);
+    setOpen(false);
   };
 
   const resetDraft = () => {
     setDraft(value);
     setErrors([]);
-  };
-
-  const handleSelectSystemView = (viewId: string) => {
-    const view = definition.standardViews.find((v) => v.id === viewId);
-    if (!view) return;
-    const built = view.buildFilters(user?.id ?? null);
-    setLocalSystemViewId(viewId);
-    setDraft(built);
-    setErrors([]);
-    if (onSelectSystemView) onSelectSystemView(viewId, built);
-    else onApply(built);
-    setMobileOpen(false);
   };
 
   const facetEntries = useMemo(() => {
@@ -334,13 +281,13 @@ export function CrmFilterSidebar({
   }, [facetCounts, moduleKey, normalizedSearch, dynamicOptions]);
 
   const panel = (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-card shadow-sm lg:max-h-[calc(100vh-5.5rem)]">
+    <div className="flex h-full flex-col overflow-hidden">
       {/* Header + Search */}
       <div className="shrink-0 border-b border-border px-3.5 py-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 pr-8">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">Filters</h2>
-            <p className="truncate text-[11px] text-muted-foreground">Filter {definition.label.toLowerCase()} by view or field.</p>
+            <SheetTitle className="text-base">Filters</SheetTitle>
+            <SheetDescription className="text-xs">Choose which {definition.label.toLowerCase()} to show.</SheetDescription>
           </div>
           <Badge variant={appliedCount > 0 ? "default" : "outline"} className="shrink-0 text-[10px]">
             {appliedCount} active
@@ -360,52 +307,6 @@ export function CrmFilterSidebar({
 
       {/* Scrollable Body */}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-        {/* System Views */}
-        {visibleSystemViews.length > 0 && (
-          <section className="space-y-1">
-            <button
-              type="button"
-              className="flex w-full items-center justify-between px-1 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
-              onClick={() => setSystemViewsOpen((o) => !o)}
-              aria-expanded={systemViewsOpen}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Layers className="h-3 w-3" />
-                System Views
-              </span>
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${systemViewsOpen ? "" : "-rotate-90"}`} />
-            </button>
-            {systemViewsOpen && (
-              <div className="space-y-0.5">
-                {visibleSystemViews.map((view) => {
-                  const isActive = currentSystemViewId === view.id;
-                  const countKey = SYSTEM_VIEW_COUNT_KEYS[view.id];
-                  const liveCount = countKey && facetCounts?.system_views ? facetCounts.system_views[countKey] : undefined;
-                  return (
-                    <button
-                      key={view.id}
-                      type="button"
-                      onClick={() => handleSelectSystemView(view.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                        isActive
-                          ? "bg-primary/10 font-medium text-primary"
-                          : "text-foreground/85 hover:bg-muted/70"
-                      }`}
-                    >
-                      <span className="truncate">{view.name}</span>
-                      {typeof liveCount === "number" && (
-                        <span className={`shrink-0 tabular-nums text-[11px] ${isActive ? "font-semibold text-primary" : "text-muted-foreground"}`}>
-                          {liveCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
-
         {/* Quick Checkbox Facets with Live Counts */}
         {facetEntries.length > 0 && (
           <section className="space-y-2 border-t border-border pt-3">
@@ -591,14 +492,14 @@ export function CrmFilterSidebar({
   );
 
   return (
-    <aside className="min-w-0 lg:sticky lg:top-4 lg:self-start" aria-label={`${definition.label} filter sidebar`}>
-      <div className="mb-2 lg:hidden">
-        <Button type="button" variant="outline" size="sm" className="w-full justify-between" onClick={() => setMobileOpen((open) => !open)} aria-expanded={mobileOpen}>
-          <span className="inline-flex items-center gap-2"><Filter className="h-4 w-4" />Filters <Badge variant="secondary">{appliedCount}</Badge></span>
-          <ChevronDown className={`h-4 w-4 transition-transform ${mobileOpen ? "rotate-180" : ""}`} />
+    <Sheet open={open} onOpenChange={(next) => { if (next) resetDraft(); setOpen(next); }}>
+      <SheetTrigger asChild>
+        <Button type="button" variant={appliedCount > 0 ? "secondary" : "outline"} size="sm" className="h-9 gap-1.5">
+          <Filter aria-hidden="true" className="h-4 w-4" />Filters
+          {appliedCount > 0 && <Badge className="h-5 px-1.5 text-[11px]">{appliedCount}<span className="sr-only"> active</span></Badge>}
         </Button>
-      </div>
-      <div className={mobileOpen ? "block" : "hidden lg:block"}>{panel}</div>
-    </aside>
+      </SheetTrigger>
+      <SheetContent className="w-full p-0 sm:max-w-sm">{panel}</SheetContent>
+    </Sheet>
   );
 }

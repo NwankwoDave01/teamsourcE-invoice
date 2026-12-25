@@ -89,12 +89,12 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
-        aria-label={isAdmin ? "Search platform" : "Search leads, contacts, accounts, deals"}
+        aria-label={isAdmin ? "Search platform" : "Search customers, deals, invoices and pages"}
         className="relative ml-2 hidden h-9 min-w-0 flex-1 max-w-md items-center rounded-md border border-input bg-background px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 lg:flex"
       >
         <Search className="mr-2 h-4 w-4 shrink-0" />
         <span className="truncate">
-          {isAdmin ? "Search companies, users, logs…" : "Search leads, contacts, accounts, deals…"}
+          {isAdmin ? "Search companies, users, logs…" : "Search customers, deals, invoices, pages…"}
         </span>
         <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block">
           ⌘K

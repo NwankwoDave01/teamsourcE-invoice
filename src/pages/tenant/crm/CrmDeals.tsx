@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
-import { Activity, ArrowDownUp, CalendarDays, CheckCircle2, Clock3, DollarSign, GitBranch, History, LayoutGrid, List, Loader2, Pencil, Plus, Target, TrendingUp } from "lucide-react";
+import { Activity, ArrowDownUp, BarChart3, ChevronDown, LayoutGrid, List, Loader2, Plus, Target } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
@@ -12,12 +12,16 @@ import { CrmPipelineExperienceControls } from "@/components/crm/CrmPipelineExper
 import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
-import { CrmFilterSidebar } from "@/components/crm/CrmFilterSidebar";
+import { CrmActivityMarker } from "@/components/crm/CrmActivityMarker";
+import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
+import { DealPreview } from "@/components/crm/CrmRecordPreviews";
+import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -27,13 +31,16 @@ import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCrmDealsPage } from "@/hooks/useCrmPagedLists";
+import { useCrmDealDetail } from "@/hooks/useCrmRecordDetails";
 import { useCrmDealDateMetrics, useCrmDealPipelineMetrics } from "@/hooks/useCrmMetrics";
 import { useCreateCrmDeal, useCrmDealStageHistory, useCrmPipelines, useCrmPipelineStages, useMoveCrmDealStage, useUpdateCrmDeal, useCrmDealStageAgeingMetrics, useCrmPipelineBoardPreferences, useCrmPipelineStageRequirements } from "@/hooks/useCrmDeals";
 import { useBulkAssignCrmDeals, useBulkMoveCrmDealsStage } from "@/hooks/useCrmBulkActions";
 import type { CrmDealSearchRow, CrmDealStageHistory, CrmPipeline, CrmPipelineStage } from "@/integrations/supabase/appSchema";
 import type { TeamMember } from "@/lib/tenantAdmin";
-import { createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
+import { isRowClick } from "@/lib/crm/rowClick";
+import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { DEFAULT_CRM_BOARD_CARD_FIELDS, formatStageAge, getMissingStageRequiredFields, type CrmBoardCardField, type CrmPipelineStageRequirement } from "@/lib/crm/pipelineExperience";
 
@@ -122,6 +129,11 @@ export default function CrmDeals() {
   const dealsQuery = useCrmDealsPage(activePipelineId || undefined, { search, filters, sort, page: dealPage, pageSize: dealPageSize, enabled: view === "list" });
   const pipelineMetricsQuery = useCrmDealPipelineMetrics(activePipelineId || undefined);
   const dateMetricsQuery = useCrmDealDateMetrics(activePipelineId || undefined, openStageIds);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  // Board cards load per stage, so keep the clicked card and refresh it from the deal itself.
+  const [previewSnapshot, setPreviewSnapshot] = useState<CrmDealSearchRow | null>(null);
+  const previewDetailQuery = useCrmDealDetail(previewSnapshot?.id);
+  const previewDeal = previewSnapshot && (previewDetailQuery.data ?? previewSnapshot);
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const historyQuery = useCrmDealStageHistory(expandedHistory ?? undefined);
   const history = historyQuery.data ?? emptyHistory;
@@ -139,6 +151,7 @@ export default function CrmDeals() {
     && !(requirementsByStage.get(stage.id)?.checklist_items.length));
   const metricRows = pipelineMetricsQuery.data ?? [];
   const stageById = useMemo(() => new Map(stages.map((stage) => [stage.id, stage])), [stages]);
+  const stageNames = useMemo(() => new Map(stages.map((stage) => [stage.id, stage.name])), [stages]);
   const memberNames = useMemo(() => new Map(allMembers.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [allMembers]);
   const dynamicOptions = useMemo(() => ({
     pipelines: pipelines.map((pipeline) => ({ value: pipeline.id, label: pipeline.name })),
@@ -345,49 +358,126 @@ export default function CrmDeals() {
   );
 
 
+  const canEditDeal = (deal: CrmDealSearchRow) => isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id);
+  const isClosed = (deal: CrmDealSearchRow) => { const stage = stageById.get(deal.stage_id); return Boolean(stage?.is_won || stage?.is_lost); };
+  const ownerName = (id: string) => memberNames.get(id) ?? (id === user?.id ? "Me" : "Owner");
+
+  const renderDealMenu = (deal: CrmDealSearchRow) => (
+    <CrmRowMenu label={deal.title}>
+      <DropdownMenuItem onClick={() => setPreviewSnapshot(deal)}>Preview</DropdownMenuItem>
+      <DropdownMenuItem asChild><Link to={`/app/crm/deals/${deal.id}`}>Open full record</Link></DropdownMenuItem>
+      {canEditDeal(deal) && <DropdownMenuItem onClick={() => openEdit(deal)}>Edit</DropdownMenuItem>}
+      {canEditDeal(deal) && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Move to stage</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {stages.filter((item) => item.pipeline_id === deal.pipeline_id).map((item) => (
+              <DropdownMenuItem key={item.id} disabled={item.id === deal.stage_id} onClick={() => void moveToStage(deal.id, item.id)}>{item.name}</DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      <DropdownMenuItem onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}>{expandedHistory === deal.id ? "Hide stage history" : "Stage history"}</DropdownMenuItem>
+    </CrmRowMenu>
+  );
+
   const renderDealCard = (deal: CrmDealSearchRow) => {
-    const stage = stageById.get(deal.stage_id);
-    const canEdit = isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id);
+    const canEdit = canEditDeal(deal);
     const show = (field: CrmBoardCardField) => boardFields.includes(field);
-    return <Card key={deal.id} draggable={canEdit} onDragStart={(event) => event.dataTransfer.setData("text/plain", deal.id)} className="min-w-0 cursor-default">
-      <CardContent className="flex flex-col gap-3 p-3">
-        <div className="min-w-0">
-          <p className="break-words text-sm font-semibold"><Link className="hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></p>
-          {show("account_name") && <p className="mt-1 truncate text-xs text-muted-foreground">{deal.account_name ?? "Customer account"}</p>}
-          {show("contact_name") && <p className="mt-1 truncate text-xs text-muted-foreground">{deal.contact_name ?? "No primary contact"}</p>}
-          {show("description") && deal.description && <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">{deal.description}</p>}
+    const details = [
+      show("owner_id") ? ownerName(deal.owner_id) : null,
+      show("expected_close_date") ? deal.expected_close_date ? `Closes ${dateLabel(deal.expected_close_date)}` : "No close date" : null,
+      show("created_at") ? `Created ${format(new Date(deal.created_at), "MMM d, yyyy")}` : null,
+    ].filter(Boolean).join(" · ");
+    return (
+      <Card
+        draggable={canEdit}
+        onDragStart={(event) => event.dataTransfer.setData("text/plain", deal.id)}
+        onClick={(event) => { if (isRowClick(event)) setPreviewSnapshot(deal); }}
+        data-state={previewSnapshot?.id === deal.id ? "selected" : undefined}
+        className="min-w-0 cursor-pointer p-3 shadow-sm transition-colors hover:border-primary/40 data-[state=selected]:border-primary"
+      >
+        <div className="flex items-start gap-1">
+          <Link className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link>
+          <div className="-mr-1.5 -mt-1.5">{renderDealMenu(deal)}</div>
         </div>
-        <div className="flex flex-wrap items-center gap-2"><Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unassigned stage"}</Badge><Badge variant="outline">{Number(stage?.probability ?? 0)}%</Badge></div>
-        {show("amount") && <p className="text-sm font-semibold tabular-nums">{money(Number(deal.amount), deal.currency)}</p>}
-        <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
-          {show("owner_id") && <span>{memberNames.get(deal.owner_id) ?? (deal.owner_id === user?.id ? "Me" : "Owner")}</span>}
-          {show("expected_close_date") && <span>{dateLabel(deal.expected_close_date)}</span>}
-          {show("created_at") && <span>Created {format(new Date(deal.created_at), "MMM d, yyyy")}</span>}
+        {show("account_name") && <p className="truncate text-xs text-muted-foreground">{deal.account_name ?? "Customer account"}</p>}
+        {show("contact_name") && <p className="truncate text-xs text-muted-foreground">{deal.contact_name ?? "No primary contact"}</p>}
+        {show("description") && deal.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{deal.description}</p>}
+        {show("amount") && <p className="mt-1.5 text-sm font-semibold tabular-nums">{money(Number(deal.amount), deal.currency)}</p>}
+        {details && <p className="mt-1 text-xs text-muted-foreground">{details}</p>}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          {!isClosed(deal) && <CrmActivityMarker summary={deal} />}
+          {show("stage_age_days") && <span className="text-xs text-muted-foreground">{formatStageAge(deal.stage_age_days)}</span>}
         </div>
-        {show("stage_age_days") && <p className="text-xs font-medium text-muted-foreground">{formatStageAge(deal.stage_age_days)}</p>}
-        {canEdit && <div className="flex items-center gap-2 border-t border-border pt-2"><Button size="sm" variant="outline" className="h-8" onClick={() => openEdit(deal)}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button><Select value={deal.stage_id} onValueChange={(value) => void moveToStage(deal.id, value)}><SelectTrigger aria-label={`Move ${deal.title} to stage`} className="h-8 flex-1 text-xs"><SelectValue placeholder="Move stage" /></SelectTrigger><SelectContent>{stages.filter((item) => item.pipeline_id === deal.pipeline_id).map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select></div>}
-        <Button size="sm" variant="ghost" className="h-7 justify-start px-1 text-xs text-muted-foreground" onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}><History className="mr-1 h-3.5 w-3.5" />{expandedHistory === deal.id ? "Hide stage history" : "View stage history"}</Button>
         {expandedHistory === deal.id && renderHistory()}
-      </CardContent>
-    </Card>;
+      </Card>
+    );
   };
 
 
   const loading = pipelinesQuery.isLoading || stagesQuery.isLoading || pipelineMetricsQuery.isLoading || dateMetricsQuery.isLoading || boardPreferencesQuery.isLoading || stageRequirementsQuery.isLoading || stageAgeingQuery.isLoading || (view === "list" && dealsQuery.isLoading);
   const failed = pipelinesQuery.isError || stagesQuery.isError || pipelineMetricsQuery.isError || dateMetricsQuery.isError || boardPreferencesQuery.isError || stageRequirementsQuery.isError || stageAgeingQuery.isError || (view === "list" && dealsQuery.isError);
+  // Figures that failed to load stay blank rather than reading as zero.
+  const metricsReady = Boolean(pipelineMetricsQuery.data && dateMetricsQuery.data);
+  const retryAll = () => {
+    for (const query of [pipelinesQuery, stagesQuery, pipelineMetricsQuery, dateMetricsQuery, boardPreferencesQuery, stageRequirementsQuery, stageAgeingQuery]) if (query.isError) void query.refetch();
+    if (view === "list" && dealsQuery.isError) void dealsQuery.refetch();
+  };
   const saving = createDeal.isPending || updateDeal.isPending;
 
   return <div>
-    <PageHeader title="Deals & sales pipeline" description="Track opportunities from qualification through negotiation, and forecast the value of your sales pipeline." actions={canCreate ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Create deal</Button> : undefined} />
+    <PageHeader title="Deals" description="Move opportunities through your pipeline and see what needs attention." actions={canCreate ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Create deal</Button> : undefined} />
     <CrmNavigation />
-    <main className="flex flex-col gap-5 p-6">
-      {failed && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">Deals and pipelines could not be loaded. Confirm the CRM pipeline database migration and your company access.</p>}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2"><GitBranch className="h-4 w-4 text-muted-foreground" /><span className="text-sm font-medium">Pipeline</span><Select value={activePipelineId} onValueChange={setSelectedPipelineId}><SelectTrigger className="w-[220px]"><SelectValue placeholder="Choose pipeline" /></SelectTrigger><SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}{pipeline.is_default ? " · Default" : ""}</SelectItem>)}</SelectContent></Select></div>
-        <div className="flex self-start rounded-md border p-1 sm:self-auto"><Button aria-label="Kanban view" variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
+    <main className="flex flex-col gap-3 p-6">
+      {failed && <RefreshFailedNotice subject="some deal information" onRetry={retryAll} />}
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Select value={activePipelineId} onValueChange={setSelectedPipelineId}><SelectTrigger className="h-9 w-[190px] text-left font-medium" aria-label="Pipeline"><SelectValue placeholder="Choose pipeline" /></SelectTrigger><SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}</SelectItem>)}</SelectContent></Select>
+        <dl aria-label="Pipeline summary" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          {[
+            { label: "Open", value: pipelineValueLabel, note: `${openDealCount} ${openDealCount === 1 ? "deal" : "deals"}` },
+            { label: "Forecast", value: weightedForecastLabel, title: "Open value multiplied by how likely each stage is to close" },
+            { label: "Win rate", value: winRateLabel, title: closedDeals ? `${wonDealCount} won of ${closedDeals} closed` : "No closed deals yet" },
+            { label: "Past close", value: String(dateMetrics.overdue), title: "Open deals past their expected close date", alert: dateMetrics.overdue > 0 },
+          ].map((item) => (
+            <div key={item.label} className="flex items-baseline gap-1.5" title={item.title}>
+              <dt className="text-muted-foreground">{item.label}</dt>
+              <dd className={cn("font-semibold tabular-nums", item.alert && "text-destructive")}>{metricsReady ? item.value : "—"}{metricsReady && item.note && <span className="ml-1.5 hidden min-[1400px]:inline font-normal text-muted-foreground">{item.note}</span>}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex items-center gap-2 md:ml-auto">
+          <Button type="button" size="sm" variant="ghost" className="h-9" aria-expanded={insightsOpen} aria-controls="deal-insights" onClick={() => setInsightsOpen((value) => !value)}>
+            <BarChart3 className="mr-1.5 h-4 w-4" />Insights<ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", insightsOpen && "rotate-180")} />
+          </Button>
+          {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} asMenu pipelineId={activePipelineId} stages={activeStages} canManage={canManagePipelines} showBoardFields={view === "kanban"} />}
+        </div>
       </div>
-      <Card className="p-3"><CrmSavedViewsToolbar moduleKey="deals" showAdvancedFilterButton={false} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Search deal, account or contact" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions} /></Card>
-      {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} pipelineId={activePipelineId} stages={activeStages} canManage={canManagePipelines} showBoardFields={view === "kanban"} />}
+
+      {insightsOpen && (
+        <section id="deal-insights" aria-label="Pipeline insights" className="grid gap-3 lg:grid-cols-3">
+          <Card><CardHeader className="pb-3"><CardTitle className="text-base">Results</CardTitle></CardHeader><CardContent>
+            <dl className="space-y-2.5 text-sm">
+              {[
+                { label: "Won", value: wonValueLabel, note: `${wonDealCount} deals` },
+                { label: "Lost", value: lostValueLabel, note: `${lostDealCount} deals` },
+                { label: "Closing in 30 days", value: String(dateMetrics.closeSoon), note: "open deals" },
+              ].map((item) => <div key={item.label} className="flex items-baseline justify-between gap-3"><dt className="text-muted-foreground">{item.label}</dt><dd className="text-right font-semibold tabular-nums">{metricsReady ? item.value : "—"} <span className="font-normal text-muted-foreground">{item.note}</span></dd></div>)}
+            </dl>
+          </CardContent></Card>
+          <Card className="lg:col-span-2"><CardHeader className="pb-3"><CardTitle className="text-base">Stage distribution</CardTitle><CardDescription>Every deal in this pipeline, whatever you filter below.</CardDescription></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {activeStages.map((stage) => { const count = stageCounts.get(stage.id) ?? 0; const share = pipelineDealCount ? Math.round(count / pipelineDealCount * 100) : 0; return <div key={stage.id} className="flex flex-col gap-2"><div className="flex items-center justify-between gap-2 text-sm"><span className="font-medium">{stage.name}</span><span className="text-muted-foreground tabular-nums">{count} · {share}%</span></div><div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={`${stage.name} deal distribution`} aria-valuenow={count} aria-valuemin={0} aria-valuemax={Math.max(pipelineDealCount, 1)}><div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} /></div></div>; })}
+          </CardContent></Card>
+          <Card className="lg:col-span-3"><CardHeader className="pb-3"><CardTitle className="text-base">Salesperson performance</CardTitle><CardDescription>Totals by deal owner for this pipeline. Currencies are never combined.</CardDescription></CardHeader><CardContent>
+        {ownerPerformance.length === 0 ? <p className="py-5 text-sm text-muted-foreground">Sales performance will appear when deals are assigned to team members.</p> : <div className="relative overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Owner</th><th className="px-3 py-3">Deals</th><th className="px-3 py-3">Open value</th><th className="px-3 py-3">Won value</th><th className="px-3 py-3">Lost value</th><th className="px-3 py-3">Win rate</th></tr></thead><tbody>{ownerPerformance.map(([ownerId, stats]) => <tr key={ownerId} className="border-b last:border-0"><td className="px-3 py-3 font-medium">{memberNames.get(ownerId) ?? (ownerId === user?.id ? "Me" : "Team member")}</td><td className="px-3 py-3 tabular-nums">{stats.count}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.open)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.won)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.lost)}</td><td className="px-3 py-3 tabular-nums">{stats.wonCount + stats.lostCount ? `${Math.round(stats.wonCount / (stats.wonCount + stats.lostCount) * 100)}%` : "—"}</td></tr>)}</tbody></table></div>}
+          </CardContent></Card>
+        </section>
+      )}
+
+      <CrmSavedViewsToolbar moduleKey="deals" search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions}>
+        <div className="flex rounded-md border p-0.5"><Button aria-label="Board view" aria-pressed={view === "kanban"} variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" aria-pressed={view === "list"} variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
+      </CrmSavedViewsToolbar>
        {view === "list" && selectedDealIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
          <span className="mr-2 text-sm font-medium">{selectedDealIds.length} selected (maximum 50)</span>
          <Select value={bulkDealStageId} onValueChange={setBulkDealStageId}>
@@ -406,46 +496,74 @@ export default function CrmDeals() {
          <span className="w-full text-xs text-muted-foreground">Batch stage changes support ordinary open stages only. Won/Lost stages and stages with required fields or checklists must be completed one deal at a time.</span>
        </Card>}
 
-      <section aria-label="Sales forecast summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Open pipeline value</CardTitle><DollarSign className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : pipelineValueLabel}</p><p className="mt-1 text-xs text-muted-foreground">{openDealCount} active opportunities</p></CardContent></Card>
-        <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Weighted forecast</CardTitle><TrendingUp className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : weightedForecastLabel}</p><p className="mt-1 text-xs text-muted-foreground">Open amount multiplied by stage probability</p></CardContent></Card>
-        <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Won value</CardTitle><CheckCircle2 className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : wonValueLabel}</p><p className="mt-1 text-xs text-muted-foreground">{wonDealCount} won deals in this pipeline</p></CardContent></Card>
-        <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Lost value</CardTitle><Target className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : lostValueLabel}</p><p className="mt-1 text-xs text-muted-foreground">{lostDealCount} lost deals in this pipeline</p></CardContent></Card>
-        <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Win rate</CardTitle><CheckCircle2 className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : winRateLabel}</p><p className="mt-1 text-xs text-muted-foreground">Won share of closed deals{closedDeals ? ` (${closedDeals} closed)` : " · No closed deals yet"}</p></CardContent></Card>
-        <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Closing in 30 days</CardTitle><CalendarDays className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : dateMetrics.closeSoon}</p><p className="mt-1 text-xs text-muted-foreground">Open deals with near-term close dates</p></CardContent></Card>
-        <Card><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium">Overdue close dates</CardTitle><Clock3 className="h-4 w-4 text-muted-foreground" /></CardHeader><CardContent><p className="text-2xl font-semibold tabular-nums">{loading ? "—" : dateMetrics.overdue}</p><p className="mt-1 text-xs text-muted-foreground">Open deals past their expected close date</p></CardContent></Card>
-      </section>
-
-      <Card><CardHeader><CardTitle>Stage distribution</CardTitle><CardDescription>Pipeline-wide deal counts; these totals do not change when you search the list.</CardDescription></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {activeStages.map((stage) => { const count = stageCounts.get(stage.id) ?? 0; const share = pipelineDealCount ? Math.round(count / pipelineDealCount * 100) : 0; return <div key={stage.id} className="flex flex-col gap-2"><div className="flex items-center justify-between gap-2 text-sm"><span className="font-medium">{stage.name}</span><span className="text-muted-foreground tabular-nums">{count} · {share}%</span></div><div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={`${stage.name} deal distribution`} aria-valuenow={count} aria-valuemin={0} aria-valuemax={Math.max(pipelineDealCount, 1)}><div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} /></div></div>; })}
-      </CardContent></Card>
-
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[292px_minmax(0,1fr)] lg:items-start">
-        <CrmFilterSidebar
-          moduleKey="deals"
-          value={filters}
-          onApply={(next) => { setFilters(next); setDealPage(1); }}
-          dynamicOptions={dynamicOptions}
-        />
-        <div className="min-w-0 space-y-4">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-3"><div><CardTitle>{activePipeline?.name ?? "Sales pipeline"}</CardTitle><CardDescription>{view === "kanban" ? "Each stage loads its own cards. Load more in a stage to reveal additional opportunities." : "Search, filter and browse opportunities one page at a time."}</CardDescription></div><Badge variant="outline">{view === "list" ? totalFilteredDeals : pipelineDealCount} deals</Badge></CardHeader>
-        <CardContent>
-          {loading ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading sales pipeline</div>
-            : !activePipeline ? <div className="py-12 text-center"><Target className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">No sales pipeline yet</h2><p className="mt-1 text-sm text-muted-foreground">The CRM pipeline migration creates a default pipeline for each company.</p></div>
-              : view === "kanban" ? <div className="flex gap-4 overflow-x-auto pb-3">{activeStages.map((stage) => <CrmKanbanStageColumn key={stage.id} pipelineId={activePipelineId} stage={stage} search={search} filters={filters} sort={sort} stats={stageColumnStats.get(stage.id)} renderDeal={renderDealCard} onDropDeal={(dealId) => { if (canCreate) void moveToStage(dealId, stage.id); }} />)}</div>
-                : totalFilteredDeals === 0 ? <div className="py-12 text-center"><Activity className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">{pipelineDealCount ? "No deals match these filters" : "No deals in this pipeline yet"}</h2><p className="mt-1 text-sm text-muted-foreground">Adjust your search or create a deal to start tracking sales opportunities.</p>{canCreate && !pipelineDealCount && <Button className="mt-4" size="sm" onClick={openCreate}><Plus className="mr-1 h-4 w-4" />Create first deal</Button>}</div>
-                  : <><div className="overflow-x-auto"><table className="w-full min-w-[850px] text-sm"><thead className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="w-10 px-3 py-3"><Checkbox checked={allSelectableDealsSelected} onCheckedChange={(checked) => setSelectedDealIds(checked ? [...selectableDealIds] : [])} aria-label="Select up to 50 editable deals on this page" /></th><th className="px-3 py-3">Deal</th>{visibleColumns.includes("account_id") && <th className="px-3 py-3">Account</th>}{visibleColumns.includes("stage_id") && <th className="px-3 py-3">Stage</th>}{visibleColumns.includes("amount") && <th className="px-3 py-3">Amount</th>}{visibleColumns.includes("owner_id") && <th className="px-3 py-3">Owner</th>}{visibleColumns.includes("expected_close_date") && <th className="px-3 py-3">Expected close</th>}{visibleColumns.includes("created_at") && <th className="px-3 py-3">Created</th>}<th className="px-3 py-3 text-right">Actions</th></tr></thead><tbody>{deals.map((deal) => { const stage = stageById.get(deal.stage_id); const canEdit = isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id); return <tr key={deal.id} className="border-b last:border-0"><td className="w-10 px-3 py-3"><Checkbox checked={selectedDealIds.includes(deal.id)} disabled={!canEdit || activeStages.some((stage) => stage.id === deal.stage_id && (stage.is_won || stage.is_lost)) || (selectedDealIds.length >= 50 && !selectedDealIds.includes(deal.id))} onCheckedChange={(checked) => setSelectedDealIds((current) => checked ? [...current, deal.id] : current.filter((id) => id !== deal.id))} aria-label={`Select ${deal.title}`} /></td><td className="px-3 py-3"><p className="font-medium"><Link className="hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></p><p className="mt-1 text-xs text-muted-foreground">{deal.description || "—"}</p></td>{visibleColumns.includes("account_id") && <td className="px-3 py-3">{deal.account_name ?? "Account"}</td>}{visibleColumns.includes("stage_id") && <td className="px-3 py-3"><Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown"}</Badge></td>}{visibleColumns.includes("amount") && <td className="px-3 py-3 font-medium tabular-nums">{money(Number(deal.amount), deal.currency)}</td>}{visibleColumns.includes("owner_id") && <td className="px-3 py-3">{memberNames.get(deal.owner_id) ?? (deal.owner_id === user?.id ? "Me" : "Owner")}</td>}{visibleColumns.includes("expected_close_date") && <td className="px-3 py-3">{dateLabel(deal.expected_close_date)}</td>}{visibleColumns.includes("created_at") && <td className="px-3 py-3">{dateLabel(deal.created_at)}</td>}<td className="px-3 py-3"><div className="flex justify-end gap-1">{canEdit && <Button size="sm" variant="outline" onClick={() => openEdit(deal)}>Edit</Button>}<Button size="sm" variant="ghost" onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}><History className="h-4 w-4" /></Button></div>{expandedHistory === deal.id && renderHistory()}</td></tr>; })}</tbody></table></div><CrmPagination page={dealPage} pageSize={dealPageSize} totalCount={totalFilteredDeals} onPageChange={setDealPage} onPageSizeChange={(size) => { setDealPageSize(size); setDealPage(1); }} /></>}
-        </CardContent>
-      </Card>
-
-      <Card><CardHeader><CardTitle>Salesperson performance</CardTitle><CardDescription>RLS-aware totals grouped by deal owner and currency for the selected pipeline.</CardDescription></CardHeader><CardContent>
-        {ownerPerformance.length === 0 ? <p className="py-5 text-sm text-muted-foreground">Sales performance will appear when deals are assigned to team members.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm"><thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Owner</th><th className="px-3 py-3">Deals</th><th className="px-3 py-3">Open value</th><th className="px-3 py-3">Won value</th><th className="px-3 py-3">Lost value</th><th className="px-3 py-3">Win rate</th></tr></thead><tbody>{ownerPerformance.map(([ownerId, stats]) => <tr key={ownerId} className="border-b last:border-0"><td className="px-3 py-3 font-medium">{memberNames.get(ownerId) ?? (ownerId === user?.id ? "Me" : "Team member")}</td><td className="px-3 py-3 tabular-nums">{stats.count}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.open)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.won)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.lost)}</td><td className="px-3 py-3 tabular-nums">{stats.wonCount + stats.lostCount ? `${Math.round(stats.wonCount / (stats.wonCount + stats.lostCount) * 100)}%` : "—"}</td></tr>)}</tbody></table></div>}
-      </CardContent></Card>
-        </div>
-      </div>
-      <p className="text-xs text-muted-foreground"><Clock3 className="mr-1 inline h-3.5 w-3.5" />Forecast values are grouped by currency; no foreign-exchange conversion is applied. Counts and sums respect the viewer's CRM row-level access.</p>
+      {loading ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading deals</div>
+        : !activePipeline ? (failed
+          ? <Card><LoadError subject="your pipelines" onRetry={retryAll} /></Card>
+          : <Card className="py-12 text-center"><Target className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">No sales pipeline yet</h2><p className="mt-1 text-sm text-muted-foreground">{canManagePipelines ? <>Set up your stages in <Link className="text-primary hover:underline" to="/app/crm/pipelines">Pipelines</Link> to start tracking deals.</> : "Ask your administrator to set one up."}</p></Card>)
+        : view === "kanban" ? <div className="relative flex gap-3 overflow-x-auto pb-3">{activeStages.map((stage) => <CrmKanbanStageColumn key={stage.id} pipelineId={activePipelineId} stage={stage} search={search} filters={filters} sort={sort} stats={stageColumnStats.get(stage.id)} renderDeal={renderDealCard} onDropDeal={(dealId) => { if (canCreate) void moveToStage(dealId, stage.id); }} />)}</div>
+        : <Card className="overflow-hidden">
+          {dealsQuery.isError && !dealsQuery.data ? <LoadError subject="deals" onRetry={() => void dealsQuery.refetch()} retrying={dealsQuery.isFetching} />
+            : totalFilteredDeals === 0 ? (
+              <CrmListEmpty
+                icon={Activity}
+                noun="deals"
+                filtered={search.trim().length > 0 || countFilterConditions(filters) > 0}
+                description="Create a deal to start tracking sales opportunities."
+                onClear={() => { setSearch(""); setFilters(createEmptyFilterConfig()); setDealPage(1); }}
+                action={canCreate ? <Button size="sm" onClick={openCreate}><Plus className="mr-1 h-4 w-4" />Create first deal</Button> : undefined}
+              />
+            ) : <>
+              <div className="relative overflow-x-auto"><table className="w-full min-w-[850px] text-sm">
+                <thead className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr>
+                  <th scope="col" className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={allSelectableDealsSelected} onCheckedChange={(checked) => setSelectedDealIds(checked ? [...selectableDealIds] : [])} aria-label="Select up to 50 editable deals on this page" /></th>
+                  <th scope="col" className="px-3 py-2 font-medium">Deal</th>
+                  {visibleColumns.includes("account_id") && <th scope="col" className="px-3 py-2 font-medium">Account</th>}
+                  {visibleColumns.includes("stage_id") && <th scope="col" className="px-3 py-2 font-medium">Stage</th>}
+                  {visibleColumns.includes("amount") && <th scope="col" className="px-3 py-2 text-right font-medium">Amount</th>}
+                  <th scope="col" className="px-3 py-2 whitespace-nowrap font-medium">Next activity</th>
+                  {visibleColumns.includes("owner_id") && <th scope="col" className="px-3 py-2 font-medium">Owner</th>}
+                  {visibleColumns.includes("expected_close_date") && <th scope="col" className="px-3 py-2 font-medium">Closes</th>}
+                  {visibleColumns.includes("created_at") && <th scope="col" className="px-3 py-2 font-medium">Created</th>}
+                  <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
+                </tr></thead>
+                <tbody>{deals.map((deal) => {
+                  const stage = stageById.get(deal.stage_id);
+                  return <Fragment key={deal.id}>
+                    <tr onClick={(event) => { if (isRowClick(event)) setPreviewSnapshot(deal); }} data-state={previewSnapshot?.id === deal.id ? "selected" : undefined} className="cursor-pointer border-b last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
+                      <td className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={selectedDealIds.includes(deal.id)} disabled={!canEditDeal(deal) || isClosed(deal) || (selectedDealIds.length >= 50 && !selectedDealIds.includes(deal.id))} onCheckedChange={(checked) => setSelectedDealIds((current) => checked ? [...current, deal.id] : current.filter((id) => id !== deal.id))} aria-label={`Select ${deal.title}`} /></td>
+                      <td className="max-w-52 px-3 py-2"><Link className="block truncate font-medium text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link>{deal.description && <p className="mt-0.5 truncate text-xs text-muted-foreground">{deal.description}</p>}</td>
+                      {visibleColumns.includes("account_id") && <td className="max-w-44 truncate px-3 py-2" title={deal.account_name ?? undefined}>{deal.account_name ?? "Account"}</td>}
+                      {visibleColumns.includes("stage_id") && <td className="px-3 py-2"><Badge className="whitespace-nowrap" variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown"}</Badge></td>}
+                      {visibleColumns.includes("amount") && <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums">{money(Number(deal.amount), deal.currency)}</td>}
+                      <td className="px-3 py-2">{isClosed(deal) ? "—" : <CrmActivityMarker summary={deal} />}</td>
+                      {visibleColumns.includes("owner_id") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{ownerName(deal.owner_id)}</td>}
+                      {visibleColumns.includes("expected_close_date") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{deal.expected_close_date ? dateLabel(deal.expected_close_date) : "—"}</td>}
+                      {visibleColumns.includes("created_at") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{format(new Date(deal.created_at), "MMM d, yyyy")}</td>}
+                      <td className="px-3 py-2"><div className="flex justify-end">{renderDealMenu(deal)}</div></td>
+                    </tr>
+                    {expandedHistory === deal.id && <tr className="border-b"><td colSpan={10} className="px-4 pb-3">{renderHistory()}</td></tr>}
+                  </Fragment>;
+                })}</tbody>
+              </table></div>
+              <CrmPagination page={dealPage} pageSize={dealPageSize} totalCount={totalFilteredDeals} onPageChange={setDealPage} onPageSizeChange={(size) => { setDealPageSize(size); setDealPage(1); }} />
+            </>}
+        </Card>}
     </main>
+
+    {previewDeal && (
+      <DealPreview
+        key={previewDeal.id}
+        deal={previewDeal}
+        amount={money(Number(previewDeal.amount), previewDeal.currency)}
+        closeDate={dateLabel(previewDeal.expected_close_date)}
+        stageName={stageById.get(previewDeal.stage_id)?.name ?? "Unknown stage"}
+        stageNames={stageNames}
+        ownerName={ownerName(previewDeal.owner_id)}
+        canComplete={canEditDeal(previewDeal)}
+        onClose={() => setPreviewSnapshot(null)}
+        actions={canEditDeal(previewDeal) ? <Button size="sm" variant="outline" className="h-8" onClick={() => openEdit(previewDeal)}>Edit</Button> : undefined}
+      />
+    )}
 
     <CrmStageTransitionDialog
       pending={pendingTransition}

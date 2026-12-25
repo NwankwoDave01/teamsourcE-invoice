@@ -104,7 +104,7 @@ export function LeadConversionDialog({
               <RadioGroupItem id="crm-create-customer" value="new" className="mt-0.5" />
               <span>
                 <span className="block font-medium">Create a new customer</span>
-                <span className="block text-sm text-muted-foreground">A canonical customer record will be created and linked to this lead.</span>
+                <span className="block text-sm text-muted-foreground">A new customer will be created and linked to this lead.</span>
               </span>
             </Label>
           )}

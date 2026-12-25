@@ -54,7 +54,7 @@ export function CrmKanbanStageColumn({
   return (
     <section
       aria-label={`${stage.name} stage`}
-      className="w-[300px] shrink-0 rounded-lg border bg-muted/20 p-3"
+      className="flex w-[272px] shrink-0 flex-col rounded-lg border bg-muted/30 p-2"
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
@@ -62,35 +62,26 @@ export function CrmKanbanStageColumn({
         if (dealId) onDropDeal(dealId);
       }}
     >
-      <div className="mb-3 flex items-start justify-between gap-2">
-        <button type="button" className="flex min-w-0 flex-1 items-start gap-2 text-left" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed}>
-          {collapsed ? <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />}
-          <span className="min-w-0">
-            <span className="block truncate text-sm font-semibold">{stage.name}</span>
-            <span className="mt-1 block text-xs text-muted-foreground">{pipelineCount} {pipelineCount === 1 ? "deal" : "deals"} · {Number(stage.probability)}% probability</span>
-          </span>
+      <div className="px-1 pb-2">
+        <button type="button" className="flex w-full items-center gap-1.5 text-left" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed}>
+          {collapsed ? <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />}
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{stage.name}</span>
+          <Badge variant="outline" className="shrink-0 bg-background tabular-nums" aria-label={`${pipelineCount} ${pipelineCount === 1 ? "deal" : "deals"}`}>{pipelineCount}</Badge>
         </button>
-        <Badge variant="outline">{pipelineCount}</Badge>
-      </div>
-
-      <div className="mb-3 space-y-1 border-b pb-3 text-xs text-muted-foreground">
-        <p className="font-medium text-foreground">{currencyLabel(stats?.valueByCurrency ?? [])}</p>
-        <p>
-          {stats?.averageAgeDays === null || stats?.averageAgeDays === undefined
-            ? "Average stage age unavailable"
-            : `Average ${stats.averageAgeDays.toFixed(1)} days in stage`}
-          {stats?.oldestAgeDays !== null && stats?.oldestAgeDays !== undefined ? ` · Oldest ${stats.oldestAgeDays}d` : ""}
+        <p className="mt-1 break-words text-xs font-medium tabular-nums">{currencyLabel(stats?.valueByCurrency ?? [])}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {Number(stage.probability)}% likely
+          {stats?.averageAgeDays !== null && stats?.averageAgeDays !== undefined && pipelineCount > 0 ? ` · ${stats.averageAgeDays.toFixed(1)} days here on average` : ""}
         </p>
-        {!collapsed && <p>{deals.length} of {totalCount} matching cards loaded</p>}
       </div>
 
       {!collapsed && <>
-        {query.isError && <p role="alert" className="mb-2 text-xs text-destructive">Could not load this stage.</p>}
-        <div className="flex min-h-24 flex-col gap-2">
+        {query.isError && <p role="alert" className="mb-2 px-1 text-xs text-destructive">This stage couldn’t be loaded.</p>}
+        <div className="relative flex max-h-[70vh] min-h-24 flex-col gap-2 overflow-y-auto">
           {query.isLoading
             ? <div className="flex items-center justify-center py-8 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /></div>
             : deals.map((deal) => <div key={deal.id}>{renderDeal(deal)}</div>)}
-          {!query.isLoading && deals.length === 0 && <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">No matching deals. Drop a deal here to move it into this stage.</p>}
+          {!query.isLoading && deals.length === 0 && <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">No deals here. Drop one to move it to this stage.</p>}
         </div>
         {deals.length < totalCount && (
           <Button className="mt-3 w-full" size="sm" variant="outline" onClick={() => setVisibleLimit((limit) => Math.min(limit + 25, 250, totalCount))} disabled={query.isFetching || visibleLimit >= 250}>

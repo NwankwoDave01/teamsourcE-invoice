@@ -23,7 +23,7 @@ export function CrmColumnSelector({ columns, visibleColumns, onChange }: CrmColu
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm" className="gap-1.5">
+        <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5">
           <Columns3 className="h-4 w-4" />
           Columns
         </Button>

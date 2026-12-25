@@ -38,6 +38,7 @@ import { hasDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSaf
 import { resolveQrImageSource } from "@/lib/nrs/qrDisplay";
 import { submissionStageLabel, type SubmitResult } from "@/lib/nrs/submitContract";
 import { SubmissionBadge, submissionLabel } from "@/components/shared/SubmissionBadge";
+import { submissionRepeatsStatus } from "@/lib/invoiceBadges";
 import { downloadInvoicePdf } from "@/lib/pdfExport";
 import { PrintableInvoice, type PrintableInvoiceData } from "@/components/shared/PrintableInvoice";
 import {
@@ -271,7 +272,9 @@ export default function InvoiceDetails() {
                   <StatusBadge status={invoice.status} />
                   <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
                   <span className="rounded-full border px-2.5 py-0.5 text-xs">NRS payment: {(invoice as { nrs_payment_status?: string }).nrs_payment_status ?? "PENDING"}</span>
-                  <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
+                  {!submissionRepeatsStatus(invoice.status, (invoice as { submission_status?: string | null }).submission_status) && (
+                    <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
+                  )}
                 </div>
               </div>
               <div className="min-w-0 text-sm sm:max-w-[45%] sm:text-right">

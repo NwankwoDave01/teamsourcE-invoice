@@ -1,8 +1,5 @@
 import {
-  LayoutDashboard, Users, Package, FileText, FilePlus2,
-  BarChart3, UserCog, Settings, ScrollText, ChevronsLeft,
-  ChevronDown, List, UserPlus, PackagePlus,
-  BookOpen, BriefcaseBusiness, Building2, Clock3, ContactRound, TrendingUp, GitBranch, Workflow,
+  LayoutDashboard, Users, Package, FileText, FilePlus2, BarChart3, UserCog, Settings, ScrollText, ChevronsLeft, ChevronDown, List, UserPlus, PackagePlus, BookOpen, BriefcaseBusiness,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link, useLocation } from "react-router-dom";
@@ -17,29 +14,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "@/components/shared/BrandMark";
 import { useAuth } from "@/contexts/AuthContext";
-import { useCrmAccess } from "@/hooks/useCrmAccess";
 
 const main = [
   { title: "Dashboard", url: "/app/dashboard", icon: LayoutDashboard },
 ];
 
+// CRM sections live in the CRM tabs (CrmNavigation), so the sidebar links to CRM once.
+const crm = [
+  { title: "CRM", url: "/app/crm", icon: BriefcaseBusiness },
+];
+
 const groupedMain = [
-  {
-    title: "CRM",
-    url: "/app/crm",
-    icon: BriefcaseBusiness,
-    children: [
-      { title: "Home", url: "/app/crm", icon: LayoutDashboard, end: true },
-      { title: "Leads", url: "/app/crm/leads", icon: Users, end: false },
-      { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, end: false },
-      { title: "Accounts", url: "/app/crm/accounts", icon: Building2, end: false },
-      { title: "Deals", url: "/app/crm/deals", icon: TrendingUp, end: false },
-      { title: "Activities", url: "/app/crm/activities", icon: Clock3, end: true },
-      { title: "Reports", url: "/app/crm/reports", icon: BarChart3, end: true },
-      { title: "Automation", url: "/app/crm/automation", icon: Workflow, end: true },
-      { title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch, end: false },
-    ],
-  },
   {
     title: "Customers",
     url: "/app/customers",
@@ -84,14 +69,11 @@ export function TenantSidebar() {
   // The phone menu is an overlay; leave it open and it covers the page just opened.
   const closeMobileMenu = () => setOpenMobile(false);
   const { roles, crmProfiles = [] } = useAuth();
-  const crmAccess = useCrmAccess();
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
   const canAccessCrm = crmProfiles.length > 0 || roles.includes("company_admin")
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
-  const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
-  const canReadCustomRecords = Boolean(crmAccess.data?.canReadCustomRecords);
   const canAccessAccounting = roles.includes("company_admin") || roles.includes("finance_officer");
   const canManageTeam = roles.includes("company_admin") || roles.includes("super_admin");
   const adminItems = canManageTeam ? admin : admin.filter((item) => item.url !== "/app/team");
@@ -183,14 +165,8 @@ export function TenantSidebar() {
           <SidebarGroupLabel className="text-sidebar-foreground/70">Workspace</SidebarGroupLabel>
           <SidebarGroupContent>
             {renderItems(main)}
-            {renderGroupedItems(canAccessCrm
-              ? groupedMain.map((item) => item.url === "/app/crm"
-                ? {
-                    ...item,
-                    children: [...item.children.filter((child) => child.url !== "/app/crm/pipelines" || canManagePipelines), ...(canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, end: true }] : []), ...(crmProfiles.includes("crm_admin") || roles.includes("company_admin") ? [{ title: "CRM Setup", url: "/app/crm/setup", icon: Settings, end: true }] : [])],
-                  }
-                : item)
-              : groupedMain.filter((item) => item.url !== "/app/crm"))}
+            {canAccessCrm && renderItems(crm)}
+            {renderGroupedItems(groupedMain)}
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>
