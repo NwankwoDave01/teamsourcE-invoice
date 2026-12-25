@@ -1767,7 +1767,16 @@ try {
       assigned_user_id: null,
       created_by: adminA.id,
     }).select("id,assigned_user_id").single();
-    assert(!webLead.error && webLead.data, "Website lead creation failed.");
+    assert(
+      !webLead.error && webLead.data,
+      [
+        "Website lead creation failed.",
+        `Code: ${webLead.error?.code ?? "unknown"}`,
+        `Message: ${webLead.error?.message ?? "No database error message returned"}`,
+        `Details: ${webLead.error?.details ?? "none"}`,
+        `Hint: ${webLead.error?.hint ?? "none"}`,
+      ].join("\n"),
+    );
     fixtures.leads.push(webLead.data.id);
     assert(webLead.data.assigned_user_id === staffA.id, "Assignment rule did not evaluate condition to skip Referral rule and match Website rule.");
 
