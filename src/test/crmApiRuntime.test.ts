@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResponse } from "../../api/_lib/vercel";

@@ -90,6 +90,11 @@ jobs:
 
           npm run test:crm-rls
 
+      # Covers the AAL1/AAL2 rules that src/test/mfaRpcSecurity.integration.test.ts can only
+      # check against a hosted staging project.
+      - name: Run database MFA enforcement tests
+        run: supabase test db
+
       - name: Run application and CRM regression tests
         run: npm test
 
