@@ -1296,6 +1296,107 @@ CREATE TRIGGER crm_deals_run_workflows
   AFTER INSERT OR UPDATE OF stage_id ON public.crm_deals
   FOR EACH ROW EXECUTE FUNCTION public.crm_run_deal_workflows();
 
+-- Replace the Phase 4 audit function with a version that safely
+-- handles cascading company deletion without creating orphaned audit rows.
+CREATE OR REPLACE FUNCTION public.crm_audit_settings_change()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_before JSONB;
+  v_after JSONB;
+  v_company UUID;
+  v_id TEXT;
+  v_action TEXT;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    v_after := to_jsonb(NEW);
+    v_company := (v_after ->> 'company_id')::UUID;
+    v_id := COALESCE(
+      v_after ->> 'id',
+      v_after ->> 'user_id',
+      concat_ws(
+        ':',
+        v_after ->> 'profile',
+        v_after ->> 'module_key',
+        v_after ->> 'field_key',
+        v_after ->> 'team_id'
+      )
+    );
+    v_action := 'created';
+
+  ELSIF TG_OP = 'UPDATE' THEN
+    v_before := to_jsonb(OLD);
+    v_after := to_jsonb(NEW);
+    v_company := (v_after ->> 'company_id')::UUID;
+    v_id := COALESCE(
+      v_after ->> 'id',
+      v_after ->> 'user_id',
+      concat_ws(
+        ':',
+        v_after ->> 'profile',
+        v_after ->> 'module_key',
+        v_after ->> 'field_key',
+        v_after ->> 'team_id'
+      )
+    );
+    v_action := 'updated';
+
+  ELSE
+    v_before := to_jsonb(OLD);
+    v_company := (v_before ->> 'company_id')::UUID;
+    v_id := COALESCE(
+      v_before ->> 'id',
+      v_before ->> 'user_id',
+      concat_ws(
+        ':',
+        v_before ->> 'profile',
+        v_before ->> 'module_key',
+        v_before ->> 'field_key',
+        v_before ->> 'team_id'
+      )
+    );
+    v_action := 'deleted';
+  END IF;
+
+  -- Do not create audit rows while the owning company is being deleted.
+  IF v_company IS NOT NULL
+     AND EXISTS (
+       SELECT 1
+       FROM public.companies
+       WHERE id = v_company
+     )
+  THEN
+    INSERT INTO public.crm_settings_audit (
+      company_id,
+      actor_id,
+      action,
+      entity_type,
+      entity_id,
+      before_state,
+      after_state
+    )
+    VALUES (
+      v_company,
+      auth.uid(),
+      TG_TABLE_NAME || '.' || v_action,
+      TG_TABLE_NAME,
+      v_id,
+      v_before,
+      v_after
+    );
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
 -- 9) Settings audit triggers on new config tables
 DROP TRIGGER IF EXISTS crm_settings_audit_workflows ON public.crm_workflows;
 CREATE TRIGGER crm_settings_audit_workflows AFTER INSERT OR UPDATE OR DELETE ON public.crm_workflows

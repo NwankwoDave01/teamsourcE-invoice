@@ -152,36 +152,68 @@ async function cleanup() {
     error?.hint,
   ].filter(Boolean).join(" | ") || "unknown error";
 
-  const remove = async (label, query) => {
+  const remove = async (label, query, bucket = failures) => {
     const { error } = await query;
-    if (error) failures.push(`${label} (${errorDescription(error)})`);
+    if (error) bucket.push(`${label} (${errorDescription(error)})`);
   };
 
+  let allCompaniesCleaned = true;
+
   for (const companyId of fixtures.companies) {
-    // Remove activity/deal records before their customer, contact and pipeline parents.
-    await remove("CRM activities", admin.from("crm_activities").delete().eq("company_id", companyId));
-    await remove("CRM deals", admin.from("crm_deals").delete().eq("company_id", companyId));
+    const companyFailures = [];
+
+    // 1. Delete dependent Phase 7 workflow runs, webhook deliveries, approval requests,
+    //    notifications, and Phase 6 child/sidecar records first.
+    await remove("CRM workflow runs", admin.from("crm_workflow_runs").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM webhook deliveries", admin.from("crm_webhook_deliveries").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM approval requests", admin.from("crm_approval_requests").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM in-app notifications", admin.from("crm_in_app_notifications").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM notes", admin.from("crm_notes").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM attachments", admin.from("crm_attachments").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM account profiles", admin.from("crm_account_profiles").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM user preferences", admin.from("crm_user_preferences").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM saved reports", admin.from("crm_saved_reports").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM import jobs", admin.from("crm_import_jobs").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM recycle bin", admin.from("crm_recycle_bin").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM retention policies", admin.from("crm_retention_policies").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM org variables", admin.from("crm_org_variables").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM webforms", admin.from("crm_webforms").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM channel connections", admin.from("crm_channel_connections").delete().eq("company_id", companyId), companyFailures);
+
+    // 2. Delete Phase 7 audited configuration records and process rules BEFORE deleting
+    //    crm_settings_audit or companies (their AFTER DELETE triggers insert into crm_settings_audit).
+    await remove("CRM workflows", admin.from("crm_workflows").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM assignment rules", admin.from("crm_assignment_rules").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM scoring rules", admin.from("crm_scoring_rules").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM approval processes", admin.from("crm_approval_processes").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM webhooks", admin.from("crm_webhooks").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM API tokens", admin.from("crm_api_tokens").delete().eq("company_id", companyId), companyFailures);
+
+    // 3. Remove activity/deal records before their customer, contact and pipeline parents.
+    await remove("CRM activities", admin.from("crm_activities").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM deals", admin.from("crm_deals").delete().eq("company_id", companyId), companyFailures);
 
     // Phase 3B tables reference pipelines/stages and must be cleared first.
-    await remove("CRM pipeline stage requirements", admin.from("crm_pipeline_stage_requirements").delete().eq("company_id", companyId));
-    await remove("CRM pipeline board preferences", admin.from("crm_pipeline_board_preferences").delete().eq("company_id", companyId));
-    await remove("CRM pipelines", admin.from("crm_pipelines").delete().eq("company_id", companyId));
+    await remove("CRM pipeline stage requirements", admin.from("crm_pipeline_stage_requirements").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM pipeline board preferences", admin.from("crm_pipeline_board_preferences").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM pipeline stages", admin.from("crm_pipeline_stages").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM pipelines", admin.from("crm_pipelines").delete().eq("company_id", companyId), companyFailures);
 
     // Saved-view favourites reference saved views.
-    await remove("CRM saved-view favourites", admin.from("crm_saved_view_preferences").delete().eq("company_id", companyId));
-    await remove("CRM saved views", admin.from("crm_saved_views").delete().eq("company_id", companyId));
+    await remove("CRM saved-view favourites", admin.from("crm_saved_view_preferences").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM saved views", admin.from("crm_saved_views").delete().eq("company_id", companyId), companyFailures);
 
     // Phase 4 custom records and permissions depend on the custom metadata.
-    await remove("CRM custom records", admin.from("crm_custom_records").delete().eq("company_id", companyId));
-    await remove("CRM custom-field permissions", admin.from("crm_custom_field_permissions").delete().eq("company_id", companyId));
-    await remove("CRM custom layouts", admin.from("crm_layouts").delete().eq("company_id", companyId));
-    await remove("CRM custom fields", admin.from("crm_custom_fields").delete().eq("company_id", companyId));
-    await remove("CRM custom modules", admin.from("crm_custom_modules").delete().eq("company_id", companyId));
+    await remove("CRM custom records", admin.from("crm_custom_records").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM custom-field permissions", admin.from("crm_custom_field_permissions").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM custom layouts", admin.from("crm_layouts").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM custom fields", admin.from("crm_custom_fields").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM custom modules", admin.from("crm_custom_modules").delete().eq("company_id", companyId), companyFailures);
 
     // Profile/team rows have settings-audit triggers and user foreign keys.
-    await remove("CRM team members", admin.from("crm_team_members").delete().eq("company_id", companyId));
-    await remove("CRM teams", admin.from("crm_teams").delete().eq("company_id", companyId));
-    await remove("CRM profile assignments", admin.from("crm_profile_assignments").delete().eq("company_id", companyId));
+    await remove("CRM team members", admin.from("crm_team_members").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM teams", admin.from("crm_teams").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM profile assignments", admin.from("crm_profile_assignments").delete().eq("company_id", companyId), companyFailures);
 
     // Clear converted lead references before deleting contact/customer parents.
     await remove("reset converted CRM lead links", admin.from("crm_leads").update({
@@ -190,35 +222,141 @@ async function cleanup() {
       converted_customer_id: null,
       converted_contact_id: null,
       converted_at: null,
-    }).eq("company_id", companyId).eq("status", "Converted"));
-    await remove("CRM contacts", admin.from("crm_contacts").delete().eq("company_id", companyId));
-    await remove("CRM leads", admin.from("crm_leads").delete().eq("company_id", companyId));
-    await remove("customers", admin.from("customers").delete().eq("company_id", companyId));
+    }).eq("company_id", companyId).eq("status", "Converted"), companyFailures);
+    await remove("CRM contacts", admin.from("crm_contacts").delete().eq("company_id", companyId), companyFailures);
+    await remove("CRM leads", admin.from("crm_leads").delete().eq("company_id", companyId), companyFailures);
+    await remove("customers", admin.from("customers").delete().eq("company_id", companyId), companyFailures);
 
     // Invitations may retain auth-user references; remove them before deleting users.
-    await remove("company invitations", admin.from("company_invitations").delete().eq("company_id", companyId));
-    await remove("company audit rows", admin.from("audit_logs").delete().eq("company_id", companyId));
-    await remove("company memberships", admin.from("company_members").delete().eq("company_id", companyId));
-    await remove("company roles", admin.from("user_roles").delete().eq("company_id", companyId));
+    await remove("company invitations", admin.from("company_invitations").delete().eq("company_id", companyId), companyFailures);
+    await remove("company audit rows", admin.from("audit_logs").delete().eq("company_id", companyId), companyFailures);
+    await remove("company memberships", admin.from("company_members").delete().eq("company_id", companyId), companyFailures);
+    await remove("company roles", admin.from("user_roles").delete().eq("company_id", companyId), companyFailures);
 
-    // Deletes above can emit settings-audit events. Remove the audit rows only
-    // after all audited CRM settings/team/profile changes have been cleaned.
-    await remove("CRM settings audit rows", admin.from("crm_settings_audit").delete().eq("company_id", companyId));
+    // 4. Deletes above can emit settings-audit events. Remove the audit rows only
+    //    after all audited CRM settings/team/profile/workflow/webhook/token changes have been cleaned.
+    await remove("CRM settings audit rows", admin.from("crm_settings_audit").delete().eq("company_id", companyId), companyFailures);
 
     // New companies seed accounting defaults; these tables use RESTRICT FKs.
-    await remove("seeded inventory locations", admin.from("accounting_inventory_locations").delete().eq("company_id", companyId));
-    await remove("seeded accounting periods", admin.from("accounting_periods").delete().eq("company_id", companyId));
-    await remove("seeded fiscal years", admin.from("accounting_fiscal_years").delete().eq("company_id", companyId));
-    await remove("seeded control accounts", admin.from("accounting_control_accounts").delete().eq("company_id", companyId));
-    await remove("seeded chart of accounts", admin.from("accounting_chart_of_accounts").delete().eq("company_id", companyId));
-    await remove("seeded accounting settings", admin.from("accounting_settings").delete().eq("company_id", companyId));
-    await remove("company", admin.from("companies").delete().eq("id", companyId));
+    await remove("seeded inventory locations", admin.from("accounting_inventory_locations").delete().eq("company_id", companyId), companyFailures);
+    await remove("seeded accounting periods", admin.from("accounting_periods").delete().eq("company_id", companyId), companyFailures);
+    await remove("seeded fiscal years", admin.from("accounting_fiscal_years").delete().eq("company_id", companyId), companyFailures);
+    await remove("seeded control accounts", admin.from("accounting_control_accounts").delete().eq("company_id", companyId), companyFailures);
+    await remove("seeded chart of accounts", admin.from("accounting_chart_of_accounts").delete().eq("company_id", companyId), companyFailures);
+    await remove("seeded accounting settings", admin.from("accounting_settings").delete().eq("company_id", companyId), companyFailures);
+
+    // 5. Verify no company-scoped fixture records remain before deleting the company.
+    const tablesToVerifyEmpty = [
+      // Phase 7 workflow, automation, integration, and process data.
+      "crm_workflow_runs",
+      "crm_workflows",
+      "crm_assignment_rules",
+      "crm_scoring_rules",
+      "crm_approval_requests",
+      "crm_approval_processes",
+      "crm_webhook_deliveries",
+      "crm_webhooks",
+      "crm_api_tokens",
+      "crm_in_app_notifications",
+      "crm_import_jobs",
+      "crm_recycle_bin",
+      "crm_retention_policies",
+      "crm_org_variables",
+      "crm_webforms",
+      "crm_channel_connections",
+      // Phase 6 records and user/company preferences.
+      "crm_notes",
+      "crm_attachments",
+      "crm_account_profiles",
+      "crm_user_preferences",
+      "crm_saved_reports",
+      // CRM activity, pipeline, saved-view, and record data.
+      "crm_activities",
+      "crm_deals",
+      "crm_pipeline_stage_requirements",
+      "crm_pipeline_board_preferences",
+      "crm_pipeline_stages",
+      "crm_pipelines",
+      "crm_saved_view_preferences",
+      "crm_saved_views",
+      "crm_custom_records",
+      "crm_custom_field_permissions",
+      "crm_layouts",
+      "crm_custom_fields",
+      "crm_custom_modules",
+      "crm_team_members",
+      "crm_teams",
+      "crm_profile_assignments",
+      "crm_contacts",
+      "crm_leads",
+      "customers",
+      // Tenant membership, audit, and seeded accounting records.
+      "company_invitations",
+      "audit_logs",
+      "company_members",
+      "user_roles",
+      "crm_settings_audit",
+      "accounting_inventory_locations",
+      "accounting_periods",
+      "accounting_fiscal_years",
+      "accounting_control_accounts",
+      "accounting_chart_of_accounts",
+      "accounting_settings",
+    ];
+    for (const table of tablesToVerifyEmpty) {
+      const { data: leftover, error: verifyError } = await admin
+        .from(table)
+        .select("company_id")
+        .eq("company_id", companyId)
+        .limit(1);
+      if (verifyError) {
+        companyFailures.push(`verify empty ${table} (${errorDescription(verifyError)})`);
+      } else if (leftover && leftover.length > 0) {
+        companyFailures.push(`leftover rows remain in ${table} for company ${companyId}`);
+      }
+    }
+
+    if (companyFailures.length > 0) {
+      allCompaniesCleaned = false;
+      failures.push(...companyFailures);
+      continue;
+    }
+
+    const { error: companyDeleteError } = await admin
+      .from("companies")
+      .delete()
+      .eq("id", companyId);
+
+    if (companyDeleteError) {
+      allCompaniesCleaned = false;
+      failures.push(`company deletion (${errorDescription(companyDeleteError)})`);
+      continue;
+    }
+
+    const { data: remainingCompany, error: companyVerifyError } = await admin
+      .from("companies")
+      .select("id")
+      .eq("id", companyId)
+      .maybeSingle();
+
+    if (companyVerifyError) {
+      allCompaniesCleaned = false;
+      failures.push(`verify company deletion (${errorDescription(companyVerifyError)})`);
+    } else if (remainingCompany) {
+      allCompaniesCleaned = false;
+      failures.push(`company ${companyId} still exists after cleanup`);
+    }
   }
 
-  for (const userId of fixtures.users) {
-    await remove("user roles", admin.from("user_roles").delete().eq("user_id", userId));
-    const { error } = await admin.auth.admin.deleteUser(userId);
-    if (error) failures.push(`auth user (${error.status ?? "unknown status"} | ${error.message ?? "unknown error"})`);
+  // Do not delete fixture auth users if any company cleanup failed.
+  if (allCompaniesCleaned && failures.length === 0) {
+    for (const userId of fixtures.users) {
+      await remove("user roles", admin.from("user_roles").delete().eq("user_id", userId));
+      const { error } = await admin.auth.admin.deleteUser(userId);
+      if (error) failures.push(`auth user (${error.status ?? "unknown status"} | ${error.message ?? "unknown error"})`);
+    }
+  } else if (fixtures.users.length > 0) {
+    failures.push("skipped auth user deletion because company cleanup failed");
   }
 
   if (failures.length) {
@@ -226,6 +364,7 @@ async function cleanup() {
   }
 }
 
+let testRunError = null;
 try {
   const companyA = await createCompany("A");
   const companyB = await createCompany("B");
@@ -329,7 +468,7 @@ try {
     });
     assert(!managerTargets.error && managerTargets.data.some((target) => target.user_id === salesRepA.id)
       && !managerTargets.data.some((target) => target.user_id === salesSupportA.id),
-    "Team-scoped CRM assignment crossed into an unrelated CRM team.");
+      "Team-scoped CRM assignment crossed into an unrelated CRM team.");
   });
 
   await test("profile assignment and revocation enforce delegation, tenant, membership and self-service boundaries", async () => {
@@ -883,7 +1022,7 @@ try {
     assert(!result.error
       && typeof result.data?.customer_id === "string"
       && typeof result.data?.contact_id === "string",
-    "Assigned staff could not convert their lead into an account and contact.");
+      "Assigned staff could not convert their lead into an account and contact.");
     staffConvertedContactId = result.data.contact_id;
     staffConvertedCustomerId = result.data.customer_id;
     await expectNoChange("crm_leads", staffConvertibleLead, "status", "Converted");
@@ -974,14 +1113,14 @@ try {
     assert(!result.error
       && typeof result.data?.customer_id === "string"
       && typeof result.data?.contact_id === "string",
-    "An authorized same-company lead-to-account/contact conversion failed.");
+      "An authorized same-company lead-to-account/contact conversion failed.");
     const converted = await admin.from("crm_leads").select("status, converted_customer_id, converted_contact_id, converted_at")
       .eq("id", convertibleLead).single();
     assert(!converted.error && converted.data?.status === "Converted"
       && converted.data.converted_customer_id === result.data.customer_id
       && converted.data.converted_contact_id === result.data.contact_id
       && converted.data.converted_at,
-    "The account, contact and lead conversion were not linked atomically.");
+      "The account, contact and lead conversion were not linked atomically.");
     const customer = await admin.from("customers").select("company_id")
       .eq("id", result.data.customer_id).single();
     assert(!customer.error && customer.data?.company_id === companyA, "Conversion created a customer outside the lead company.");
@@ -993,7 +1132,7 @@ try {
       && contact.data?.customer_id === result.data.customer_id
       && contact.data?.source_lead_id === convertibleLead
       && contact.data?.assigned_user_id === staffA.id,
-    "Conversion did not create the matching same-company contact with the lead owner.");
+      "Conversion did not create the matching same-company contact with the lead owner.");
     const audit = await admin.from("audit_logs").select("id").eq("company_id", companyA)
       .eq("action", "CRM lead converted to customer").limit(1);
     assert(!audit.error && audit.data?.length, "The conversion did not write its audit record.");
@@ -1345,7 +1484,7 @@ try {
     assert(!history.error && history.data?.from_stage_id === qualificationStage.id
       && history.data?.to_stage_id === proposalStage.id
       && history.data?.changed_by === staffA.id,
-    "The stage transition did not create an attributable history row.");
+      "The stage transition did not create an attributable history row.");
     const editHistory = await staffA.client.from("crm_deal_stage_history")
       .update({ change_reason: "Client forged history" }).eq("deal_id", staffOwnedDealId);
     assert(editHistory.error, "An authenticated client modified immutable deal stage history.");
@@ -1369,7 +1508,7 @@ try {
       .eq("deal_id", staffOwnedDealId).order("changed_at", { ascending: false }).limit(1).single();
     assert(!history.error && history.data?.to_stage_id === lostStage.id
       && history.data?.changed_by === staffA.id && history.data?.change_reason === reason,
-    "The lost-deal reason was not stored in the same stage-history row as the transition.");
+      "The lost-deal reason was not stored in the same stage-history row as the transition.");
   });
 
   await test("assigned deal staff can edit their own deal but not a coworker's assigned deal", async () => {
@@ -1787,6 +1926,20 @@ try {
     }
   });
   console.log(`CRM database authorization tests passed: ${passed}`);
+} catch (err) {
+  testRunError = err;
 } finally {
-  await cleanup();
+  try {
+    await cleanup();
+  } catch (cleanupErr) {
+    if (testRunError) {
+      console.error("Cleanup error after test failure:", cleanupErr);
+    } else {
+      throw cleanupErr;
+    }
+  }
+}
+
+if (testRunError) {
+  throw testRunError;
 }

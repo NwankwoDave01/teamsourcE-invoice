@@ -21,6 +21,8 @@ const setupPage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmS
 const automationPage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmAutomation.tsx"), "utf8");
 const attachmentsPanel = readFileSync(resolve(process.cwd(), "src/components/crm/CrmAttachmentsPanel.tsx"), "utf8");
 const notificationsPopover = readFileSync(resolve(process.cwd(), "src/components/crm/CrmNotificationsPopover.tsx"), "utf8");
+const rlsScript = readFileSync(resolve(process.cwd(), "scripts/test-crm-rls.mjs"), "utf8");
+const dbWorkflowYml = readFileSync(resolve(process.cwd(), ".github/workflows/crm-database-tests.yml"), "utf8");
 
 describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
   it("evaluates assignment rule conditions in deterministic priority order and isolates failures", () => {
@@ -120,5 +122,55 @@ describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
       expect(sql).not.toMatch(/\b(ALTER|DROP)\s+TABLE\s+public\.(invoices|invoice_lines|customers|products|user_roles|companies|accounting_|nrs_)/i);
       expect(sql).not.toMatch(/\b(ALTER|DROP)\s+TABLE\s+auth\./i);
     }
+  });
+
+  it("cleans up Phase 7 dependent and audited tables before crm_settings_audit and companies in test-crm-rls.mjs", () => {
+    const cleanupStart = rlsScript.indexOf("async function cleanup()");
+    const cleanupEnd = rlsScript.indexOf("let testRunError = null;");
+    expect(cleanupStart).toBeGreaterThan(-1);
+    expect(cleanupEnd).toBeGreaterThan(cleanupStart);
+    const cleanupBody = rlsScript.slice(cleanupStart, cleanupEnd);
+
+    // Every Phase 7 table with crm_audit_settings_change() trigger must be deleted before crm_settings_audit and companies
+    const auditMatches = [...phase7.matchAll(/ON\s+public\.([a-z0-9_]+)\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+public\.crm_audit_settings_change\(\)/gi)];
+    expect(auditMatches.length).toBeGreaterThanOrEqual(4);
+
+    const auditDeleteIdx = cleanupBody.indexOf('admin.from("crm_settings_audit").delete()');
+    // Match the actual cleanup query even when the Supabase chain is split
+    // across lines or assigned through a destructured result.
+    const companyDeleteMatch = cleanupBody.match(
+      /admin[\s\S]{0,120}?\.from\("companies"\)[\s\S]{0,120}?\.delete\(\)/,
+    );
+    const companyDeleteIdx = companyDeleteMatch?.index ?? -1;
+    expect(auditDeleteIdx).toBeGreaterThan(-1);
+    expect(companyDeleteIdx).toBeGreaterThan(auditDeleteIdx);
+
+    for (const match of auditMatches) {
+      const table = match[1];
+      const idx = cleanupBody.indexOf(`admin.from("${table}").delete()`);
+      expect(idx, `Expected ${table} to be deleted in cleanup()`).toBeGreaterThan(-1);
+      expect(idx, `Expected ${table} to be deleted before crm_settings_audit`).toBeLessThan(auditDeleteIdx);
+    }
+
+    // Dependent records must be deleted before their parent config records
+    expect(cleanupBody.indexOf('admin.from("crm_workflow_runs").delete()')).toBeLessThan(
+      cleanupBody.indexOf('admin.from("crm_workflows").delete()'),
+    );
+    expect(cleanupBody.indexOf('admin.from("crm_webhook_deliveries").delete()')).toBeLessThan(
+      cleanupBody.indexOf('admin.from("crm_webhooks").delete()'),
+    );
+    expect(cleanupBody.indexOf('admin.from("crm_approval_requests").delete()')).toBeLessThan(
+      cleanupBody.indexOf('admin.from("crm_approval_processes").delete()'),
+    );
+
+    // Pre-company-delete verification & conditional auth user deletion & error preservation
+    expect(cleanupBody).toContain("tablesToVerifyEmpty");
+    expect(cleanupBody).toContain("skipped auth user deletion because company cleanup failed");
+    expect(rlsScript).toMatch(/if \(testRunError\)\s*\{\s*throw testRunError;\s*\}/);
+  });
+
+  it("scopes GitHub Actions crm-database-tests concurrency by event_name so push and PR runs do not cancel each other", () => {
+    expect(dbWorkflowYml).toContain("group: crm-db-tests-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}");
+    expect(dbWorkflowYml).toContain("cancel-in-progress: true");
   });
 });
