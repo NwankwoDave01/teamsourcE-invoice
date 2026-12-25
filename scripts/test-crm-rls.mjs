@@ -1765,7 +1765,6 @@ try {
       source: "Website",
       status: "New",
       assigned_user_id: null,
-      created_by: adminA.id,
     }).select("id,assigned_user_id").single();
     assert(
       !webLead.error && webLead.data,
