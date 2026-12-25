@@ -22,14 +22,16 @@ const items = [
 ];
 
 export function AdminSidebar() {
-  const { state, toggleSidebar } = useSidebar();
+  const { state, toggleSidebar, setOpenMobile } = useSidebar();
+  // The phone menu is an overlay; leave it open and it covers the page just opened.
+  const closeMobileMenu = () => setOpenMobile(false);
   const collapsed = state === "collapsed";
   const { pathname } = useLocation();
 
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader className="border-b border-sidebar-border bg-sidebar px-4 py-5 group-data-[collapsible=icon]:px-2">
-        <Link to="/admin/overview" className="flex items-center">
+        <Link to="/admin/overview" onClick={closeMobileMenu} className="flex items-center">
           <BrandMark variant="admin" size="sm" showText={!collapsed} />
         </Link>
       </SidebarHeader>
@@ -46,6 +48,7 @@ export function AdminSidebar() {
                     <SidebarMenuButton asChild tooltip={item.title} isActive={active}>
                       <NavLink
                         to={item.url}
+                        onClick={closeMobileMenu}
                         className="flex items-center gap-3 rounded-md text-sidebar-foreground/90 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                         activeClassName="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
                       >

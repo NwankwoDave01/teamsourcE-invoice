@@ -80,7 +80,9 @@ const accounting = [
 ];
 
 export function TenantSidebar() {
-  const { state, toggleSidebar } = useSidebar();
+  const { state, toggleSidebar, setOpenMobile } = useSidebar();
+  // The phone menu is an overlay; leave it open and it covers the page just opened.
+  const closeMobileMenu = () => setOpenMobile(false);
   const { roles, crmProfiles = [] } = useAuth();
   const crmAccess = useCrmAccess();
   const collapsed = state === "collapsed";
@@ -103,6 +105,7 @@ export function TenantSidebar() {
             <SidebarMenuButton asChild tooltip={item.title} isActive={active}>
               <NavLink
                 to={item.url}
+                onClick={closeMobileMenu}
                 end={item.url === "/app/invoices"}
                 className="flex items-center gap-3 rounded-md text-sidebar-foreground/90 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                 activeClassName="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
@@ -146,6 +149,7 @@ export function TenantSidebar() {
                         <SidebarMenuSubButton asChild isActive={childActive}>
                           <NavLink
                             to={child.url}
+                            onClick={closeMobileMenu}
                             end={child.end}
                             className="flex items-center gap-2 text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                             activeClassName="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
@@ -169,7 +173,7 @@ export function TenantSidebar() {
   return (
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader className="border-b border-sidebar-border bg-sidebar px-4 py-5 group-data-[collapsible=icon]:px-2">
-        <Link to="/app/dashboard" className="flex items-center">
+        <Link to="/app/dashboard" onClick={closeMobileMenu} className="flex items-center">
           <BrandMark variant="tenant" size="sm" showText={!collapsed} />
         </Link>
       </SidebarHeader>
