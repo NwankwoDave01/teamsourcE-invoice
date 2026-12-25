@@ -2,21 +2,16 @@ import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
-  Banknote,
-  Boxes,
-  Calculator,
   BadgeCheck,
   Building2,
   Check,
   ChevronDown,
   ClipboardCheck,
-  FileCheck2,
   FileText,
   Fingerprint,
   Gauge,
   LockKeyhole,
   Network,
-  ShoppingCart,
   ScrollText,
   ShieldCheck,
   UsersRound,
@@ -53,82 +48,6 @@ const faqs = [
   { q: "How does TS-Flow protect access to company records?", a: "Authenticated account sessions, company-scoped workspaces, and assigned member roles govern access to business records. Administrators manage team membership and available permissions." },
   { q: "Can I find out more about the public API and service terms?", a: "Visit API Documentation for public integration information, the Service Level Agreement for service terms, or the Privacy Policy for information about data handling." },
 ];
-
-const platformModules = [
-  { id: "e-invoicing", icon: FileText, name: "E-Invoicing", descriptor: "A focused foundation for digital invoicing.", details: ["Electronic invoice management", "Validation & digital signing", "NRS e-invoicing workflows"], accent: "invoice", status: "Available" },
-  { id: "banking", icon: Banknote, name: "Banking", descriptor: "Business banking operations and financial transaction management.", details: ["Business banking operations", "Financial transactions", "Banking-related workflows"], accent: "banking", status: "Coming soon" },
-  { id: "accounting", icon: Calculator, name: "Accounting", descriptor: "A connected home for financial records and bookkeeping operations.", details: ["Financial records", "Bookkeeping", "Accounting operations & reporting"], accent: "accounting", status: "Coming soon" },
-  { id: "human-resources", icon: UsersRound, name: "Human Resources", descriptor: "Workforce activities and people operations, together.", details: ["Employee management", "Workforce administration", "HR operations"], accent: "people", status: "Coming soon" },
-  { id: "inventory", icon: Boxes, name: "Inventory", descriptor: "A clearer view of products and stock movement.", details: ["Product & stock management", "Inventory monitoring", "Stock operations"], accent: "inventory", status: "Coming soon" },
-  { id: "sales", icon: ShoppingCart, name: "Sales", descriptor: "Customer transactions and day-to-day sales management.", details: ["Sales management", "Customer transactions", "Business sales operations"], accent: "sales", status: "Coming soon" },
-];
-
-export function PlatformEcosystem() {
-  return <section className="platform-ecosystem" aria-labelledby="ecosystem-heading">
-    <div className="shell">
-      <div className="ecosystem-heading">
-        <div><p className="eyebrow">The TS-Flow platform</p><h2 id="ecosystem-heading">One platform. Every essential business operation.</h2></div>
-        <p>TS-Flow brings essential business functions together in one connected platform, helping organisations manage financial operations, workforce activities, inventory and business processes.</p>
-      </div>
-      <div className="ecosystem-grid">
-        {platformModules.map(({ id, icon: Icon, name, descriptor, details, accent, status }, index) => <article className={`ecosystem-module ecosystem-${accent}`} id={id} key={id}>
-          <div className="ecosystem-module-top"><span className="ecosystem-icon"><Icon size={19} strokeWidth={1.8} /></span><span className="ecosystem-module-status">{status}</span></div>
-          <div className="ecosystem-module-copy"><h3>{name}</h3><p>{descriptor}</p></div>
-          <ul>{details.map((detail) => <li key={detail}>{detail}</li>)}</ul>
-          <div className="module-art" aria-hidden="true"><span/><span/><span/></div>
-        </article>)}
-      </div>
-      <p className="ecosystem-note">A connected platform vision, bringing core business functions into one experience.</p>
-    </div>
-  </section>;
-}
-
-export function ProductPreview() {
-  return (
-    <div className="relative mx-auto w-full max-w-[610px]">
-      <div className="absolute -inset-8 rounded-full bg-blue-200/50 blur-3xl" aria-hidden="true" />
-      <div className="relative overflow-hidden rounded-[22px] border border-slate-200 bg-white shadow-[0_28px_90px_-35px_rgba(24,54,105,.35)]">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-7">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-xs font-bold text-white">TS</div>
-            <div><p className="text-sm font-semibold text-slate-900">TS-Flow workspace</p><p className="text-xs text-slate-500">Invoice management</p></div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Workspace ready</span>
-        </div>
-        <div className="grid min-h-[330px] grid-cols-[118px_1fr] sm:grid-cols-[150px_1fr]">
-          <aside className="border-r border-slate-100 bg-slate-50/70 p-3 sm:p-4">
-            <p className="mb-3 px-2 text-[9px] font-bold uppercase tracking-[.16em] text-slate-400">Workspace</p>
-            <div className="space-y-1 text-[11px] font-medium">
-              <div className="flex items-center gap-2 rounded-lg bg-blue-50 px-2.5 py-2 text-blue-700"><FileText size={14} />Invoices</div>
-              <div className="flex items-center gap-2 px-2.5 py-2 text-slate-500"><UsersRound size={14} />Customers</div>
-              <div className="flex items-center gap-2 px-2.5 py-2 text-slate-500"><ScrollText size={14} />Reports</div>
-              <div className="flex items-center gap-2 px-2.5 py-2 text-slate-500"><ShieldCheck size={14} />Audit logs</div>
-            </div>
-            <div className="mt-10 rounded-xl border border-slate-200 bg-white p-3">
-              <div className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold text-slate-700"><ShieldCheck size={13} className="text-blue-600" />Compliance workflow</div>
-              <div className="space-y-2"><div className="h-1.5 rounded-full bg-blue-100"><div className="h-1.5 w-2/3 rounded-full bg-blue-600" /></div><p className="text-[9px] text-slate-500">Review invoice details</p></div>
-            </div>
-          </aside>
-          <div className="p-4 sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div><p className="text-[10px] font-medium text-slate-500">Business workspace / Invoices</p><h3 className="mt-1 text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">Your invoices</h3></div>
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-[10px] font-semibold text-white"><span className="text-base leading-none">+</span> New invoice</span>
-            </div>
-            <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-3">
-              {["All invoices", "Drafts", "In review"].map((label, index) => <div key={label} className={`rounded-xl border p-2.5 sm:p-3 ${index === 0 ? "border-blue-100 bg-blue-50/60" : "border-slate-100 bg-white"}`}><p className="text-[9px] leading-tight text-slate-500 sm:text-[10px]">{label}</p><div className={`mt-3 h-1.5 w-1/2 rounded-full ${index === 0 ? "bg-blue-200" : "bg-slate-100"}`} /></div>)}
-            </div>
-            <div className="mt-5 overflow-hidden rounded-xl border border-slate-100">
-              <div className="grid grid-cols-[1fr_auto] border-b border-slate-100 bg-slate-50/80 px-3 py-2.5 text-[9px] font-semibold uppercase tracking-wide text-slate-400 sm:grid-cols-[1fr_1fr_auto] sm:px-4"><span>Invoice record</span><span className="hidden sm:block">Last updated</span><span>Status</span></div>
-              {["Customer invoice", "Sales invoice", "Service invoice"].map((row, index) => <div key={row} className="grid grid-cols-[1fr_auto] items-center border-b border-slate-50 px-3 py-3 last:border-0 sm:grid-cols-[1fr_1fr_auto] sm:px-4"><div className="flex min-w-0 items-center gap-2.5"><div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500"><FileText size={13} /></div><span className="truncate text-[10px] font-medium text-slate-700 sm:text-[11px]">{row}</span></div><span className="hidden text-[10px] text-slate-400 sm:block">Invoice activity</span><span className={`rounded-full px-2 py-1 text-[9px] font-semibold ${index === 0 ? "bg-amber-50 text-amber-700" : index === 1 ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{["In review", "Draft", "Updated"][index]}</span></div>)}
-            </div>
-            <p className="mt-4 flex items-center gap-1.5 text-[9px] text-slate-400"><Check size={12} className="text-emerald-600" />A clear view of invoice records and their workflow</p>
-          </div>
-        </div>
-      </div>
-      <div className="absolute -bottom-5 -left-4 hidden items-center gap-3 rounded-2xl border border-slate-100 bg-white px-4 py-3 shadow-lg sm:flex"><div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><FileCheck2 size={18} /></div><div><p className="text-[11px] font-semibold text-slate-800">Structured workflow</p><p className="text-[10px] text-slate-500">Create · Validate · Track</p></div></div>
-    </div>
-  );
-}
 
 export function TrustStrip() {
   const marks = [
