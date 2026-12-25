@@ -12,6 +12,7 @@ import {
   FileJson,
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { PaymentStatusBadge } from "@/components/shared/PaymentStatusBadge";
 import { InvoicePayments } from "@/components/accounting/InvoicePayments";
@@ -72,7 +73,7 @@ const MANUAL_REJECTION_STATUSES: readonly DBInvoiceStatus[] = [
 
 export default function InvoiceDetails() {
   const { id } = useParams();
-  const { data: invoice, isLoading, refetch: refetchInvoice } = useInvoice(id);
+  const { data: invoice, isLoading, isError, isFetching, refetch: refetchInvoice } = useInvoice(id);
   const { data: customer } = useCustomer(invoice?.customer_id ?? undefined);
   const { data: company } = useCurrentCompany();
   const updateStatus = useUpdateInvoiceStatus();
@@ -111,6 +112,10 @@ export default function InvoiceDetails() {
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
+  }
+
+  if (!invoice && isError) {
+    return <LoadError subject="this invoice" onRetry={() => void refetchInvoice()} retrying={isFetching} className="min-h-64" />;
   }
 
   if (!invoice) {
@@ -254,11 +259,12 @@ export default function InvoiceDetails() {
         }
       />
 
-      <div className="grid gap-6 p-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <Card className="p-6 shadow-elegant-sm">
-            <div className="flex items-start justify-between">
-              <div>
+      {isError && <RefreshFailedNotice subject="this invoice" onRetry={() => void refetchInvoice()} retrying={isFetching} className="mx-4 mt-4 md:mx-8" />}
+      <div className="grid grid-cols-1 gap-6 p-4 md:px-8 md:py-6 lg:grid-cols-3">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
+          <Card className="p-4 shadow-elegant-sm sm:p-6">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Invoice</p>
                 <h2 className="text-xl font-semibold">{invoice.number}</h2>
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -268,13 +274,13 @@ export default function InvoiceDetails() {
                   <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
                 </div>
               </div>
-              <div className="text-right text-sm">
+              <div className="min-w-0 text-sm sm:max-w-[45%] sm:text-right">
                 <p className="text-muted-foreground">IRN</p>
-                <p className="font-mono text-xs">{invoice.irn ?? "Not yet assigned"}</p>
+                <p className="break-all font-mono text-xs">{invoice.irn ?? "Not yet assigned"}</p>
               </div>
             </div>
 
-            <div className="mt-6 grid gap-6 md:grid-cols-2">
+            <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6">
               <div>
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Bill from</p>
                 <p className="mt-1 font-medium">{company?.name ?? "—"}</p>
@@ -339,7 +345,7 @@ export default function InvoiceDetails() {
                 inv.payment_means_code;
               if (!hasNrs) return null;
               return (
-                <div className="mt-6 grid gap-4 rounded-md border border-border bg-muted/20 p-4 md:grid-cols-3">
+                <div className="mt-6 grid grid-cols-2 gap-4 rounded-md border border-border bg-muted/20 p-4 md:grid-cols-3">
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Invoice type</p>
                     <p className="mt-1 text-sm">{inv.invoice_type ?? "—"}</p>
@@ -375,18 +381,23 @@ export default function InvoiceDetails() {
                 <thead className="bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
                   <tr>
                     <th className="px-4 py-2.5 text-left font-medium">Description</th>
-                    <th className="w-20 px-4 py-2.5 text-right font-medium">Qty</th>
-                    <th className="w-32 px-4 py-2.5 text-right font-medium">Unit price</th>
+                    <th className="hidden w-20 px-4 sm:table-cell py-2.5 text-right font-medium">Qty</th>
+                    <th className="hidden w-32 px-4 py-2.5 text-right font-medium sm:table-cell">Unit price</th>
                     <th className="w-32 px-4 py-2.5 text-right font-medium">Total</th>
                   </tr>
                 </thead>
                 <tbody>
                   {lines.map((line, i) => (
                     <tr key={i} className="border-t border-border">
-                      <td className="px-4 py-3">{line.description}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{line.qty}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{formatCurrency((line as typeof line & { unit_price_text: string }).unit_price_text, invoice.currency ?? "NGN")}</td>
-                      <td className="px-4 py-3 text-right tabular-nums font-medium">
+                      <td className="break-words px-4 py-3">
+                        {line.description}
+                        <span className="mt-0.5 block text-xs tabular-nums text-muted-foreground sm:hidden">
+                          {line.qty} × {formatCurrency((line as typeof line & { unit_price_text: string }).unit_price_text, invoice.currency ?? "NGN")}
+                        </span>
+                      </td>
+                      <td className="hidden px-4 py-3 text-right tabular-nums sm:table-cell">{line.qty}</td>
+                      <td className="hidden px-4 py-3 text-right tabular-nums sm:table-cell">{formatCurrency((line as typeof line & { unit_price_text: string }).unit_price_text, invoice.currency ?? "NGN")}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums font-medium">
                         {formatCurrency((line as typeof line & { line_total_text: string }).line_total_text, invoice.currency ?? "NGN")}
                       </td>
                     </tr>
@@ -402,7 +413,7 @@ export default function InvoiceDetails() {
               </table>
             </div>
 
-            <div className="ml-auto mt-4 w-full max-w-xs space-y-1.5 text-sm">
+            <div className="ml-auto mt-4 w-full space-y-1.5 sm:max-w-xs text-sm">
               <Row label="Subtotal" value={formatCurrency(invoice.subtotal_text, invoice.currency ?? "NGN")} />
               <Row label="VAT" value={formatCurrency(invoice.tax_text, invoice.currency ?? "NGN")} />
               <div className="my-2 border-t border-border" />
@@ -508,9 +519,9 @@ export default function InvoiceDetails() {
 
 function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return (
-    <div className="flex items-center justify-between">
-      <span className={bold ? "font-semibold" : "text-muted-foreground"}>{label}</span>
-      <span className={`tabular-nums ${bold ? "text-base font-semibold" : ""}`}>{value}</span>
+    <div className="flex items-start justify-between gap-4">
+      <span className={cn("shrink-0", bold ? "font-semibold" : "text-muted-foreground")}>{label}</span>
+      <span className={`min-w-0 break-words text-right tabular-nums ${bold ? "text-base font-semibold" : ""}`}>{value}</span>
     </div>
   );
 }
