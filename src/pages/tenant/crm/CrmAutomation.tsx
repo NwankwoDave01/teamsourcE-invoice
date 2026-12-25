@@ -57,7 +57,7 @@ import type {
 import type { Json } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 
-type ConditionDraft = { field: string; operator: "equals" | "contains"; value: string };
+type ConditionDraft = { field: string; operator: "equals" | "not_equals" | "contains" | "is_not_empty" | "is_empty" | "gt" | "lt"; value: string };
 type ActionDraft = { type: "create_task" | "assign_owner" | "notify_owner" | "update_status"; subject: string; value?: string; user_id?: string };
 
 const TRIGGER_LABELS: Record<CrmWorkflow["trigger_event"], string> = {
@@ -69,15 +69,26 @@ const TRIGGER_LABELS: Record<CrmWorkflow["trigger_event"], string> = {
   deal_stage_changed: "When deal stage changes",
 };
 
-const LEAD_FIELDS = ["source", "status", "email", "business_name"];
+const WORKFLOW_FIELDS_BY_TRIGGER: Record<CrmWorkflow["trigger_event"], string[]> = {
+  lead_created: ["source", "status", "email", "business_name", "full_name", "tin"],
+  lead_status_changed: ["source", "status", "email", "business_name", "full_name", "tin"],
+  lead_updated: ["source", "status", "email", "business_name", "full_name", "tin"],
+  contact_created: ["full_name", "email", "phone", "job_title", "department"],
+  deal_created: ["title", "amount", "currency", "stage_name", "expected_close_date"],
+  deal_stage_changed: ["title", "amount", "currency", "stage_name", "expected_close_date"],
+};
 const SCORING_FIELDS = ["email", "phone", "tin", "business_name", "source", "status"];
 
 function parseCondition(raw: Json): ConditionDraft {
   if (Array.isArray(raw) && raw.length > 0 && raw[0] && typeof raw[0] === "object") {
     const first = raw[0] as Record<string, unknown>;
+    const validOps: ConditionDraft["operator"][] = ["equals", "not_equals", "contains", "is_not_empty", "is_empty", "gt", "lt"];
+    const op = validOps.includes(first.operator as ConditionDraft["operator"])
+      ? (first.operator as ConditionDraft["operator"])
+      : "equals";
     return {
       field: String(first.field ?? "source"),
-      operator: first.operator === "contains" ? "contains" : "equals",
+      operator: op,
       value: String(first.value ?? ""),
     };
   }
@@ -224,7 +235,7 @@ export default function CrmAutomation() {
         name: wfName.trim(),
         description: wfDescription.trim() || null,
         trigger_event: wfTrigger,
-        conditions: wfCondition.value.trim()
+        conditions: (wfCondition.operator === "is_empty" || wfCondition.operator === "is_not_empty" || wfCondition.value.trim())
           ? ([{ field: wfCondition.field, operator: wfCondition.operator, value: wfCondition.value.trim() }] as unknown as Json)
           : ([] as unknown as Json),
         actions: [yesSerialized] as unknown as Json,
@@ -466,7 +477,18 @@ export default function CrmAutomation() {
                         <div className="min-w-0 flex-1 space-y-2">
                           <span className="text-xs font-semibold uppercase tracking-wide text-primary">Trigger</span>
                           <p className="text-sm font-medium">{TRIGGER_LABELS[wfTrigger]}</p>
-                          <Select value={wfTrigger} disabled={!canManage} onValueChange={(v) => setWfTrigger(v as CrmWorkflow["trigger_event"])}>
+                          <Select
+                            value={wfTrigger}
+                            disabled={!canManage}
+                            onValueChange={(v) => {
+                              const next = v as CrmWorkflow["trigger_event"];
+                              setWfTrigger(next);
+                              const allowedFields = WORKFLOW_FIELDS_BY_TRIGGER[next];
+                              if (!allowedFields.includes(wfCondition.field)) {
+                                setWfCondition((c) => ({ ...c, field: allowedFields[0] }));
+                              }
+                            }}
+                          >
                             <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                             <SelectContent>
                               {Object.entries(TRIGGER_LABELS).map(([k, lbl]) => (
@@ -492,20 +514,25 @@ export default function CrmAutomation() {
                             <Select value={wfCondition.field} disabled={!canManage} onValueChange={(v) => setWfCondition((c) => ({ ...c, field: v }))}>
                               <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                               <SelectContent>
-                                {LEAD_FIELDS.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}
+                                {WORKFLOW_FIELDS_BY_TRIGGER[wfTrigger].map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}
                               </SelectContent>
                             </Select>
                             <Select value={wfCondition.operator} disabled={!canManage} onValueChange={(v) => setWfCondition((c) => ({ ...c, operator: v as ConditionDraft["operator"] }))}>
                               <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="equals">equals</SelectItem>
+                                <SelectItem value="not_equals">not equals</SelectItem>
                                 <SelectItem value="contains">contains</SelectItem>
+                                <SelectItem value="is_not_empty">is not empty</SelectItem>
+                                <SelectItem value="is_empty">is empty</SelectItem>
+                                <SelectItem value="gt">greater than</SelectItem>
+                                <SelectItem value="lt">less than</SelectItem>
                               </SelectContent>
                             </Select>
                             <Input
                               className="h-8 text-xs"
                               placeholder="Value"
-                              disabled={!canManage}
+                              disabled={!canManage || wfCondition.operator === "is_empty" || wfCondition.operator === "is_not_empty"}
                               value={wfCondition.value}
                               onChange={(e) => setWfCondition((c) => ({ ...c, value: e.target.value }))}
                             />

@@ -72,7 +72,16 @@ export function useCrmFacetCounts(moduleKey: CrmModuleKey, enabled = true) {
         if (isMigrationMissingError(error)) return { data: null, migrationPending: true };
         throw error;
       }
-      return { data: (data as unknown as CrmFacetCountsResult) ?? null, migrationPending: false };
+      const raw = (data ?? {}) as { views?: Record<string, number>; system_views?: Record<string, number>; facets?: Record<string, Record<string, number>> };
+      return {
+        data: data
+          ? {
+              system_views: raw.system_views ?? raw.views ?? {},
+              facets: raw.facets ?? {},
+            }
+          : null,
+        migrationPending: false,
+      };
     },
   });
 }
@@ -140,7 +149,39 @@ export function useCrmGlobalSearch(queryText: string, enabled = true) {
         }
         throw error;
       }
-      return { results: (data ?? []) as CrmGlobalSearchResult[], migrationPending: false };
+      const rows = (Array.isArray(data) ? data : []) as Array<{
+        module_key?: string;
+        record_id?: string;
+        entity_type?: CrmGlobalSearchResult["entity_type"];
+        entity_id?: string;
+        title?: string;
+        subtitle?: string | null;
+        badge?: string | null;
+        route?: string;
+        path?: string;
+      }>;
+      const mapped: CrmGlobalSearchResult[] = rows.map((r) => {
+        const mod = r.module_key ?? r.entity_type ?? "lead";
+        const entityType: CrmGlobalSearchResult["entity_type"] =
+          mod === "leads" || mod === "lead"
+            ? "lead"
+            : mod === "contacts" || mod === "contact"
+              ? "contact"
+              : mod === "deals" || mod === "deal"
+                ? "deal"
+                : mod === "accounts" || mod === "account"
+                  ? "account"
+                  : "activity";
+        return {
+          entity_type: entityType,
+          entity_id: String(r.record_id ?? r.entity_id ?? ""),
+          title: String(r.title ?? ""),
+          subtitle: r.subtitle ?? null,
+          badge: r.badge ?? null,
+          path: String(r.route ?? r.path ?? "/app/crm"),
+        };
+      });
+      return { results: mapped, migrationPending: false };
     },
   });
 }
@@ -164,7 +205,67 @@ export function useCrmDashboardSummary(params: { from?: string | null; to?: stri
         if (isMigrationMissingError(error)) return { data: null, migrationPending: true };
         throw error;
       }
-      return { data: (data as unknown as CrmDashboardSummaryResult) ?? null, migrationPending: false };
+      if (!data || typeof data !== "object") return { data: null, migrationPending: false };
+      const raw = data as Record<string, unknown>;
+      const kpis = (raw.kpis ?? {}) as Record<string, number>;
+      const rawFunnel = (Array.isArray(raw.pipeline_stages) ? raw.pipeline_stages : Array.isArray(raw.pipeline_funnel) ? raw.pipeline_funnel : []) as Array<Record<string, unknown>>;
+      const rawActs = (Array.isArray(raw.my_activities) ? raw.my_activities : Array.isArray(raw.upcoming_activities) ? raw.upcoming_activities : []) as Array<Record<string, unknown>>;
+      const rawRecs = (Array.isArray(raw.recent_records) ? raw.recent_records : []) as Array<Record<string, unknown>>;
+      const normalized: CrmDashboardSummaryResult = {
+        period: (raw.period as CrmDashboardSummaryResult["period"]) ?? {
+          from: params.from ?? "",
+          to: params.to ?? "",
+          prev_from: "",
+          prev_to: "",
+        },
+        kpis: {
+          new_leads: Number(kpis.new_leads ?? 0),
+          prev_new_leads: Number(kpis.prev_new_leads ?? 0),
+          open_deals_count: Number(kpis.open_deals_count ?? 0),
+          open_deals_value: Number(kpis.open_deals_value ?? 0),
+          prev_open_deals_value: Number(kpis.prev_open_deals_value ?? 0),
+          won_deals_count: Number(kpis.won_deals_count ?? 0),
+          won_deals_value: Number(kpis.won_deals_value ?? 0),
+          prev_won_deals_value: Number(kpis.prev_won_deals_value ?? 0),
+          activities_due: Number(kpis.activities_due ?? 0),
+          prev_activities_due: Number(kpis.prev_activities_due ?? 0),
+          overdue_activities: Number(kpis.overdue_activities ?? 0),
+          total_contacts: Number(kpis.total_contacts ?? 0),
+          total_accounts: Number(kpis.total_accounts ?? 0),
+        },
+        pipeline_stages: rawFunnel.map((s) => ({
+          stage_id: String(s.stage_id ?? ""),
+          stage_name: String(s.stage_name ?? ""),
+          position: Number(s.position ?? 0),
+          is_won: Boolean(s.is_won),
+          is_lost: Boolean(s.is_lost),
+          deal_count: Number(s.deal_count ?? s.count ?? 0),
+          total_amount: Number(s.total_amount ?? 0),
+        })),
+        deal_trend: (Array.isArray(raw.deal_trend) ? raw.deal_trend : []) as CrmDashboardSummaryResult["deal_trend"],
+        my_activities: rawActs.map((a) => ({
+          id: String(a.id ?? ""),
+          subject: String(a.subject ?? ""),
+          activity_type: String(a.activity_type ?? "Task"),
+          due_at: (a.due_at as string | null) ?? null,
+          completed_at: (a.completed_at as string | null) ?? null,
+          related_label: (a.related_label as string | null) ?? null,
+          lead_id: (a.lead_id as string | null) ?? null,
+          contact_id: (a.contact_id as string | null) ?? null,
+          deal_id: (a.deal_id as string | null) ?? null,
+          customer_id: (a.customer_id as string | null) ?? null,
+        })),
+        recent_records: rawRecs.map((r) => ({
+          entity_type: String(r.entity_type ?? r.module_key ?? ""),
+          entity_id: String(r.entity_id ?? r.id ?? ""),
+          title: String(r.title ?? r.label ?? ""),
+          subtitle: (r.subtitle ?? r.meta ?? null) as string | null,
+          value: typeof r.value === "number" ? r.value : null,
+          occurred_at: String(r.occurred_at ?? r.updated_at ?? ""),
+          path: String(r.path ?? r.route ?? "/app/crm"),
+        })),
+      };
+      return { data: normalized, migrationPending: false };
     },
   });
 }
@@ -205,7 +306,66 @@ export function useCrmAnalyticsReport(params: {
         if (isMigrationMissingError(error)) return { data: null, migrationPending: true };
         throw error;
       }
-      return { data: (data as unknown as CrmAnalyticsReportResult) ?? null, migrationPending: false };
+      if (!data || typeof data !== "object") return { data: null, migrationPending: false };
+      const raw = data as Record<string, unknown>;
+      const kpis = ((raw.summary ?? raw.kpis ?? {}) as Record<string, number>);
+      const byStage = (Array.isArray(raw.deals_by_stage) ? raw.deals_by_stage : Array.isArray(raw.by_stage) ? raw.by_stage : []) as Array<Record<string, unknown>>;
+      const byOwner = (Array.isArray(raw.sales_by_owner) ? raw.sales_by_owner : Array.isArray(raw.by_owner) ? raw.by_owner : []) as Array<Record<string, unknown>>;
+      const bySource = (Array.isArray(raw.leads_by_source) ? raw.leads_by_source : Array.isArray(raw.by_source) ? raw.by_source : []) as Array<Record<string, unknown>>;
+      const byStatus = (Array.isArray(raw.leads_by_status) ? raw.leads_by_status : Array.isArray(raw.by_status) ? raw.by_status : []) as Array<Record<string, unknown>>;
+      const byType = (Array.isArray(raw.activities_by_type) ? raw.activities_by_type : Array.isArray(raw.by_type) ? raw.by_type : []) as Array<Record<string, unknown>>;
+      const trend = (Array.isArray(raw.monthly_trend) ? raw.monthly_trend : Array.isArray(raw.trend) ? raw.trend : []) as Array<Record<string, unknown>>;
+      const normalized: CrmAnalyticsReportResult = {
+        summary: {
+          total_revenue: Number(kpis.total_revenue ?? 0),
+          won_deals: Number(kpis.won_deals ?? 0),
+          lost_deals: Number(kpis.lost_deals ?? 0),
+          open_deals: Number(kpis.open_deals ?? 0),
+          win_rate: Number(kpis.win_rate ?? 0),
+          avg_deal_size: Number(kpis.avg_deal_size ?? 0),
+          total_leads: Number(kpis.total_leads ?? kpis.total ?? 0),
+          converted_leads: Number(kpis.converted_leads ?? kpis.converted ?? 0),
+          conversion_rate: Number(kpis.conversion_rate ?? 0),
+          completed_activities: Number(kpis.completed_activities ?? kpis.completed ?? 0),
+          overdue_activities: Number(kpis.overdue_activities ?? kpis.overdue ?? 0),
+        },
+        deals_by_stage: byStage.map((s) => ({
+          stage_name: String(s.stage_name ?? s.name ?? ""),
+          deal_count: Number(s.deal_count ?? s.count ?? 0),
+          total_amount: Number(s.total_amount ?? s.amount ?? 0),
+          is_won: Boolean(s.is_won),
+          is_lost: Boolean(s.is_lost),
+        })),
+        sales_by_owner: byOwner.map((o) => ({
+          owner_id: String(o.owner_id ?? ""),
+          display_name: String(o.display_name ?? o.owner_id ?? "Unassigned"),
+          won_count: Number(o.won_count ?? o.count ?? 0),
+          won_amount: Number(o.won_amount ?? o.won_amt ?? 0),
+          open_amount: Number(o.open_amount ?? o.open_amt ?? 0),
+        })),
+        leads_by_source: bySource.map((s) => ({
+          source: String(s.source ?? s.name ?? ""),
+          count: Number(s.count ?? 0),
+          converted: Number(s.converted ?? 0),
+        })),
+        leads_by_status: byStatus.map((s) => ({
+          status: String(s.status ?? s.name ?? ""),
+          count: Number(s.count ?? 0),
+        })),
+        activities_by_type: byType.map((t) => ({
+          activity_type: String(t.activity_type ?? t.name ?? ""),
+          total: Number(t.total ?? t.count ?? 0),
+          completed: Number(t.completed ?? 0),
+          overdue: Number(t.overdue ?? 0),
+        })),
+        monthly_trend: trend.map((m) => ({
+          month: String(m.month ?? m.period ?? ""),
+          won_amount: Number(m.won_amount ?? 0),
+          deal_count: Number(m.deal_count ?? m.count ?? 0),
+          leads_created: Number(m.leads_created ?? 0),
+        })),
+      };
+      return { data: normalized, migrationPending: false };
     },
   });
 }
@@ -255,6 +415,7 @@ export function useCreateCrmNote(link: CrmRecordLink) {
           deal_id: link.dealId ?? null,
           title: input.title?.trim() || null,
           body,
+          created_by: user.id,
         })
         .select("*")
         .single();
@@ -331,7 +492,7 @@ export function useCreateCrmAttachment(link: CrmRecordLink) {
   return useMutation({
     mutationFn: async (file: File) => {
       if (!companyId || !user) throw new Error("Authentication required.");
-      if (file.size > 20 * 1024 * 1024) throw new Error("File must be 20 MB or smaller.");
+      if (file.size <= 0 || file.size > 26_214_400) throw new Error("File must be between 1 byte and 25 MB.");
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
       const storagePath = `${companyId}/${crypto.randomUUID()}-${safeName}`;
       const bucket = "crm-attachments";
@@ -347,11 +508,11 @@ export function useCreateCrmAttachment(link: CrmRecordLink) {
           contact_id: link.contactId ?? null,
           customer_id: link.customerId ?? null,
           deal_id: link.dealId ?? null,
-          file_name: file.name.slice(0, 200),
-          content_type: file.type || "application/octet-stream",
-          file_size: file.size,
-          storage_bucket: bucket,
+          file_name: file.name.slice(0, 255),
+          mime_type: file.type || "application/octet-stream",
+          size_bytes: file.size,
           storage_path: storagePath,
+          uploaded_by: user.id,
         })
         .select("*")
         .single();
@@ -373,7 +534,7 @@ export function useDeleteCrmAttachment() {
       if (!companyId) throw new Error("Company required.");
       const { error } = await supabase.from("crm_attachments").delete().eq("company_id", companyId).eq("id", row.id);
       if (error) throw error;
-      await supabase.storage.from(row.storage_bucket).remove([row.storage_path]).catch(() => undefined);
+      await supabase.storage.from("crm-attachments").remove([row.storage_path]).catch(() => undefined);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["crm-attachments", companyId] }),
   });
@@ -401,14 +562,14 @@ export function useCrmAccountProfiles() {
 }
 
 export function useUpsertCrmAccountProfile() {
-  const { companyId } = useAuth();
+  const { companyId, user } = useAuth();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (profile: Partial<Omit<CrmAccountProfile, "created_at" | "updated_at">> & { customer_id: string }) => {
-      if (!companyId) throw new Error("Company required.");
+      if (!companyId || !user) throw new Error("Company and authentication required.");
       const { data, error } = await supabase
         .from("crm_account_profiles")
-        .upsert({ ...profile, company_id: companyId }, { onConflict: "customer_id" })
+        .upsert({ ...profile, company_id: companyId, updated_by: user.id }, { onConflict: "customer_id" })
         .select("*")
         .single();
       if (error) throw error;
@@ -460,7 +621,7 @@ export function useCrmNotifications() {
         .from("crm_in_app_notifications")
         .select("*")
         .eq("company_id", companyId)
-        .eq("user_id", user.id)
+        .eq("recipient_user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(20);
       if (error) {
@@ -478,9 +639,13 @@ export function useMarkCrmNotificationRead() {
   return useMutation({
     mutationFn: async (id: string | "all") => {
       if (!companyId || !user) return;
-      let q = supabase.from("crm_in_app_notifications").update({ read_at: new Date().toISOString() }).eq("company_id", companyId).eq("user_id", user.id);
+      let q = supabase
+        .from("crm_in_app_notifications")
+        .update({ is_read: true })
+        .eq("company_id", companyId)
+        .eq("recipient_user_id", user.id);
       if (id !== "all") q = q.eq("id", id);
-      else q = q.is("read_at", null);
+      else q = q.eq("is_read", false);
       const { error } = await q;
       if (error) throw error;
     },
@@ -528,6 +693,7 @@ export function useSaveCrmReport() {
           report_type: input.report_type,
           visibility: input.visibility,
           config: input.config,
+          created_by: user.id,
         })
         .select("*")
         .single();
@@ -596,7 +762,7 @@ export function useDecideCrmApprovalRequest() {
   const { companyId } = useAuth();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { requestId: string; decision: "approved" | "rejected" | "cancelled"; note?: string }) => {
+    mutationFn: async (input: { requestId: string; decision: "approved" | "rejected"; note?: string }) => {
       const { data, error } = await supabase.rpc("crm_decide_approval_request", {
         _request_id: input.requestId,
         _decision: input.decision,

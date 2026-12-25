@@ -13,7 +13,7 @@ export function CrmNotificationsPopover() {
 
   const rows = notificationsQuery.data?.rows ?? [];
   const migrationPending = Boolean(notificationsQuery.data?.migrationPending);
-  const unreadCount = rows.filter((n) => !n.read_at).length;
+  const unreadCount = rows.filter((n) => !n.is_read).length;
 
   return (
     <Popover>
@@ -63,7 +63,7 @@ export function CrmNotificationsPopover() {
           ) : (
             <div className="divide-y divide-border">
               {rows.map((item) => {
-                const isUnread = !item.read_at;
+                const isUnread = !item.is_read;
                 return (
                   <button
                     key={item.id}
@@ -73,7 +73,7 @@ export function CrmNotificationsPopover() {
                     }`}
                     onClick={() => {
                       if (isUnread) void markRead.mutateAsync(item.id);
-                      if (item.link_path) navigate(item.link_path);
+                      if (item.route) navigate(item.route);
                     }}
                   >
                     <div className="flex items-center justify-between gap-2">

@@ -16,10 +16,12 @@ import { useCustomers, useCreateCustomer, useTeam } from "@/hooks/useCompanyData
 import { useCrmAccountProfiles, useUpsertCrmAccountProfile } from "@/hooks/useCrmEnterprise";
 import type { CrmAccountProfile } from "@/integrations/supabase/appSchema";
 
-const TIER_COLORS: Record<string, string> = {
+const CLASSIFICATION_COLORS: Record<string, string> = {
   Enterprise: "bg-primary/15 text-primary",
-  Gold: "bg-amber-500/15 text-amber-700",
-  Silver: "bg-slate-500/15 text-slate-700",
+  "Mid-Market": "bg-indigo-500/15 text-indigo-700",
+  SMB: "bg-sky-500/15 text-sky-700",
+  Partner: "bg-amber-500/15 text-amber-700",
+  Government: "bg-emerald-500/15 text-emerald-700",
   Standard: "bg-muted text-muted-foreground",
 };
 
@@ -32,7 +34,7 @@ export default function CrmAccounts() {
   const upsertProfile = useUpsertCrmAccountProfile();
 
   const [search, setSearch] = useState("");
-  const [tierFilter, setTierFilter] = useState("all");
+  const [classificationFilter, setClassificationFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -46,9 +48,8 @@ export default function CrmAccounts() {
     state: "",
     tin: "",
     industry: "",
-    segment: "",
     website: "",
-    account_tier: "Standard" as CrmAccountProfile["account_tier"],
+    classification: "Standard" as CrmAccountProfile["classification"],
   });
 
   useEffect(() => {
@@ -76,7 +77,7 @@ export default function CrmAccounts() {
     return customers.filter((c) => {
       const p = profileByCustomer.get(c.id);
       if (statusFilter !== "all" && c.status !== statusFilter) return false;
-      if (tierFilter !== "all" && (p?.account_tier ?? "Standard") !== tierFilter) return false;
+      if (classificationFilter !== "all" && (p?.classification ?? "Standard") !== classificationFilter) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q)
@@ -86,7 +87,7 @@ export default function CrmAccounts() {
         || (p?.industry?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [customers, profileByCustomer, search, tierFilter, statusFilter]);
+  }, [customers, profileByCustomer, search, classificationFilter, statusFilter]);
 
   const pagedRows = filtered.slice((page - 1) * pageSize, page * pageSize);
 
@@ -104,18 +105,17 @@ export default function CrmAccounts() {
         status: "Active",
         country_code: "NG",
       } as Parameters<typeof createCustomer.mutateAsync>[0]);
-      if (created?.id && !profilesQuery.data?.migrationPending && (draft.industry || draft.segment || draft.website || draft.account_tier !== "Standard")) {
+      if (created?.id && !profilesQuery.data?.migrationPending && (draft.industry || draft.website || draft.classification !== "Standard")) {
         await upsertProfile.mutateAsync({
           customer_id: created.id,
           industry: draft.industry.trim() || null,
-          segment: draft.segment.trim() || null,
           website: draft.website.trim() || null,
-          account_tier: draft.account_tier,
+          classification: draft.classification,
         }).catch(() => undefined);
       }
       toast.success(`Account "${draft.name.trim()}" created`);
       setCreateOpen(false);
-      setDraft({ name: "", email: "", phone: "", city: "", state: "", tin: "", industry: "", segment: "", website: "", account_tier: "Standard" });
+      setDraft({ name: "", email: "", phone: "", city: "", state: "", tin: "", industry: "", website: "", classification: "Standard" });
     } catch (err) {
       toast.error("Could not create account", { description: err instanceof Error ? err.message : "Check permissions and try again." });
     }
@@ -159,13 +159,15 @@ export default function CrmAccounts() {
               <SelectItem value="Disabled">Disabled</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={tierFilter} onValueChange={(v) => { setTierFilter(v); setPage(1); }}>
-            <SelectTrigger className="h-9 w-[140px]" aria-label="Account tier"><SelectValue /></SelectTrigger>
+          <Select value={classificationFilter} onValueChange={(v) => { setClassificationFilter(v); setPage(1); }}>
+            <SelectTrigger className="h-9 w-[150px]" aria-label="Account classification"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All tiers</SelectItem>
+              <SelectItem value="all">All classifications</SelectItem>
               <SelectItem value="Enterprise">Enterprise</SelectItem>
-              <SelectItem value="Gold">Gold</SelectItem>
-              <SelectItem value="Silver">Silver</SelectItem>
+              <SelectItem value="Mid-Market">Mid-Market</SelectItem>
+              <SelectItem value="SMB">SMB</SelectItem>
+              <SelectItem value="Partner">Partner</SelectItem>
+              <SelectItem value="Government">Government</SelectItem>
               <SelectItem value="Standard">Standard</SelectItem>
             </SelectContent>
           </Select>
@@ -201,7 +203,7 @@ export default function CrmAccounts() {
                   <tbody>
                     {pagedRows.map((acc) => {
                       const prof = profileByCustomer.get(acc.id);
-                      const tier = prof?.account_tier ?? "Standard";
+                      const classification = prof?.classification ?? "Standard";
                       return (
                         <tr key={acc.id} className="border-b border-border last:border-0 hover:bg-muted/20">
                           <td className="px-5 py-3">
@@ -224,12 +226,12 @@ export default function CrmAccounts() {
                           </td>
                           <td className="px-5 py-3">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge variant="secondary" className={TIER_COLORS[tier]}>{tier}</Badge>
+                              <Badge variant="secondary" className={CLASSIFICATION_COLORS[classification]}>{classification}</Badge>
                               {prof?.industry && <span className="text-xs text-muted-foreground">{prof.industry}</span>}
                             </div>
                           </td>
                           <td className="px-5 py-3 text-xs text-muted-foreground">
-                            {prof?.owner_id ? memberNames.get(prof.owner_id) ?? "Assigned" : "Unassigned"}
+                            {prof?.account_owner_id ? memberNames.get(prof.account_owner_id) ?? "Assigned" : "Unassigned"}
                           </td>
                           <td className="px-5 py-3">
                             <Badge variant={acc.status === "Active" ? "secondary" : "outline"}>{acc.status}</Badge>
@@ -284,14 +286,16 @@ export default function CrmAccounts() {
               <Input id="acc-industry" placeholder="e.g. Logistics, Energy" value={draft.industry} onChange={(e) => setDraft((d) => ({ ...d, industry: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
-              <Label>Account tier</Label>
-              <Select value={draft.account_tier} onValueChange={(v) => setDraft((d) => ({ ...d, account_tier: v as CrmAccountProfile["account_tier"] }))}>
+              <Label>Classification</Label>
+              <Select value={draft.classification} onValueChange={(v) => setDraft((d) => ({ ...d, classification: v as CrmAccountProfile["classification"] }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="Standard">Standard</SelectItem>
-                  <SelectItem value="Silver">Silver</SelectItem>
-                  <SelectItem value="Gold">Gold</SelectItem>
+                  <SelectItem value="SMB">SMB</SelectItem>
+                  <SelectItem value="Mid-Market">Mid-Market</SelectItem>
                   <SelectItem value="Enterprise">Enterprise</SelectItem>
+                  <SelectItem value="Partner">Partner</SelectItem>
+                  <SelectItem value="Government">Government</SelectItem>
                 </SelectContent>
               </Select>
             </div>

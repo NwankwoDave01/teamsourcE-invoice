@@ -166,7 +166,7 @@ CREATE POLICY crm_saved_views_delete_scoped ON public.crm_saved_views
 CREATE OR REPLACE FUNCTION public.crm_bulk_update_contacts(
   p_contact_ids UUID[],
   p_is_active BOOLEAN DEFAULT NULL,
-  p_update_owner BOOLEAN DEFAULT false,
+  p_update_assignee BOOLEAN DEFAULT false,
   p_assigned_user_id UUID DEFAULT NULL
 )
 RETURNS INTEGER
@@ -191,7 +191,7 @@ BEGIN
     RAISE EXCEPTION 'Select between 1 and 50 unique contacts';
   END IF;
 
-  IF p_is_active IS NULL AND NOT COALESCE(p_update_owner, false) THEN
+  IF p_is_active IS NULL AND NOT COALESCE(p_update_assignee, false) THEN
     RAISE EXCEPTION 'Choose an active status or owner change';
   END IF;
 
@@ -215,7 +215,7 @@ BEGIN
     RAISE EXCEPTION 'One or more selected contacts are outside your write scope' USING ERRCODE = '42501';
   END IF;
 
-  IF COALESCE(p_update_owner, false) AND EXISTS (
+  IF COALESCE(p_update_assignee, false) AND EXISTS (
     SELECT 1 FROM public.crm_contacts c
     WHERE c.id = ANY(v_ids)
       AND NOT public.crm_can_assign_record(v_company, 'crm.contacts.assign', c.assigned_user_id, p_assigned_user_id)
@@ -225,7 +225,7 @@ BEGIN
 
   UPDATE public.crm_contacts c
      SET is_active = COALESCE(p_is_active, c.is_active),
-         assigned_user_id = CASE WHEN COALESCE(p_update_owner, false) THEN p_assigned_user_id ELSE c.assigned_user_id END
+         assigned_user_id = CASE WHEN COALESCE(p_update_assignee, false) THEN p_assigned_user_id ELSE c.assigned_user_id END
    WHERE c.company_id = v_company
      AND c.id = ANY(v_ids);
 
@@ -244,7 +244,7 @@ GRANT EXECUTE ON FUNCTION public.crm_bulk_update_contacts(UUID[], BOOLEAN, BOOLE
 CREATE OR REPLACE FUNCTION public.crm_bulk_update_activities(
   p_activity_ids UUID[],
   p_mark_complete BOOLEAN DEFAULT NULL,
-  p_update_owner BOOLEAN DEFAULT false,
+  p_update_assignee BOOLEAN DEFAULT false,
   p_assigned_user_id UUID DEFAULT NULL,
   p_due_at TIMESTAMPTZ DEFAULT NULL
 )
@@ -270,11 +270,11 @@ BEGIN
     RAISE EXCEPTION 'Select between 1 and 50 unique activities';
   END IF;
 
-  IF p_mark_complete IS NULL AND NOT COALESCE(p_update_owner, false) AND p_due_at IS NULL THEN
+  IF p_mark_complete IS NULL AND NOT COALESCE(p_update_assignee, false) AND p_due_at IS NULL THEN
     RAISE EXCEPTION 'Choose a completion status, owner, or due date update';
   END IF;
 
-  IF COALESCE(p_update_owner, false) AND p_assigned_user_id IS NOT NULL THEN
+  IF COALESCE(p_update_assignee, false) AND p_assigned_user_id IS NOT NULL THEN
     SELECT (array_agg(DISTINCT a.company_id))[1], count(*)
       INTO v_company, v_count
     FROM public.crm_activities a
@@ -306,7 +306,7 @@ BEGIN
            WHEN p_mark_complete IS FALSE THEN NULL
            ELSE a.completed_at
          END,
-         assigned_user_id = CASE WHEN COALESCE(p_update_owner, false) THEN p_assigned_user_id ELSE a.assigned_user_id END,
+         assigned_user_id = CASE WHEN COALESCE(p_update_assignee, false) THEN p_assigned_user_id ELSE a.assigned_user_id END,
          due_at = COALESCE(p_due_at, a.due_at)
    WHERE a.company_id = v_company
      AND a.id = ANY(v_ids);

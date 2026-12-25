@@ -1,7 +1,8 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { FileText, Loader2, Paperclip, Trash2, Upload } from "lucide-react";
+import { Download, FileText, Loader2, Paperclip, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 import {
   useCreateCrmAttachment,
   useCrmAttachments,
@@ -31,6 +32,24 @@ export function CrmAttachmentsPanel({ link, canWrite = true }: CrmAttachmentsPan
 
   const rows = query.data?.rows ?? [];
   const migrationPending = Boolean(query.data?.migrationPending);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownload = async (doc: { id: string; file_name: string; storage_path: string }) => {
+    setDownloadingId(doc.id);
+    try {
+      const { data, error } = await supabase.storage.from("crm-attachments").createSignedUrl(doc.storage_path, 60);
+      if (error || !data?.signedUrl) throw error ?? new Error("Could not generate download link.");
+      const a = document.createElement("a");
+      a.href = data.signedUrl;
+      a.download = doc.file_name;
+      a.rel = "noopener noreferrer";
+      a.click();
+    } catch (err) {
+      toast.error("Download failed", { description: err instanceof Error ? err.message : "Try again." });
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -82,22 +101,35 @@ export function CrmAttachmentsPanel({ link, canWrite = true }: CrmAttachmentsPan
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{doc.file_name}</p>
                     <p className="text-[11px] text-muted-foreground">
-                      {formatBytes(doc.file_size)} · {formatDistanceToNow(new Date(doc.created_at), { addSuffix: true })}
+                      {formatBytes(doc.size_bytes)} · {formatDistanceToNow(new Date(doc.created_at), { addSuffix: true })}
                     </p>
                   </div>
                 </div>
-                {canWrite && (
+                <div className="flex shrink-0 items-center gap-1">
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-destructive hover:text-destructive"
-                    title="Delete attachment"
-                    onClick={() => void deleteMutation.mutateAsync(doc).then(() => toast.success("Attachment deleted"))}
+                    className="h-7 w-7"
+                    title="Download attachment"
+                    disabled={downloadingId === doc.id}
+                    onClick={() => void handleDownload(doc)}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    {downloadingId === doc.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                   </Button>
-                )}
+                  {canWrite && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-destructive hover:text-destructive"
+                      title="Delete attachment"
+                      onClick={() => void deleteMutation.mutateAsync(doc).then(() => toast.success("Attachment deleted"))}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

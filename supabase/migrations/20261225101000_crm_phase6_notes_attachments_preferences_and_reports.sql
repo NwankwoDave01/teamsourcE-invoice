@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS public.crm_saved_reports (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 100),
-  report_type TEXT NOT NULL CHECK (report_type IN ('sales', 'leads', 'activities', 'performance')),
+  description TEXT,
+  report_type TEXT NOT NULL CHECK (report_type IN ('sales', 'leads', 'activities', 'performance', 'custom')),
   config JSONB NOT NULL DEFAULT '{}'::JSONB,
   visibility TEXT NOT NULL DEFAULT 'personal' CHECK (visibility IN ('personal', 'shared')),
   created_by UUID NOT NULL REFERENCES auth.users(id),
@@ -151,7 +152,7 @@ DROP POLICY IF EXISTS crm_notes_update ON public.crm_notes;
 CREATE POLICY crm_notes_update ON public.crm_notes
   FOR UPDATE TO authenticated
   USING (public.crm_is_member(company_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)))
-  WITH CHECK (public.crm_is_member(company_id));
+  WITH CHECK (public.crm_is_member(company_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)));
 DROP POLICY IF EXISTS crm_notes_delete ON public.crm_notes;
 CREATE POLICY crm_notes_delete ON public.crm_notes
   FOR DELETE TO authenticated
@@ -279,11 +280,11 @@ BEGIN
     'recent_records', COALESCE((
       SELECT jsonb_agg(row_to_json(rr))
       FROM (
-        (SELECT 'deal' AS module_key, d.id, d.title AS label, d.currency || ' ' || d.amount::TEXT AS meta, d.updated_at, '/app/crm/deals/' || d.id::TEXT AS route FROM public.crm_deals d WHERE d.company_id = _company_id ORDER BY d.updated_at DESC LIMIT 3)
+        (SELECT 'deal' AS module_key, d.id, d.title AS label, d.currency || ' ' || d.amount::TEXT AS meta, d.updated_at, '/app/crm/deals/' || d.id::TEXT AS route FROM public.crm_deals d WHERE d.company_id = _company_id AND (_owner_id IS NULL OR d.owner_id = _owner_id) ORDER BY d.updated_at DESC LIMIT 3)
         UNION ALL
-        (SELECT 'lead' AS module_key, l.id, COALESCE(NULLIF(l.business_name, ''), l.full_name) AS label, l.status AS meta, l.updated_at, '/app/crm/leads/' || l.id::TEXT AS route FROM public.crm_leads l WHERE l.company_id = _company_id ORDER BY l.updated_at DESC LIMIT 3)
+        (SELECT 'lead' AS module_key, l.id, COALESCE(NULLIF(l.business_name, ''), l.full_name) AS label, l.status AS meta, l.updated_at, '/app/crm/leads/' || l.id::TEXT AS route FROM public.crm_leads l WHERE l.company_id = _company_id AND (_owner_id IS NULL OR l.assigned_user_id = _owner_id) ORDER BY l.updated_at DESC LIMIT 3)
         UNION ALL
-        (SELECT 'contact' AS module_key, c.id, c.full_name AS label, COALESCE(c.job_title, 'Contact') AS meta, c.updated_at, '/app/crm/contacts/' || c.id::TEXT AS route FROM public.crm_contacts c WHERE c.company_id = _company_id ORDER BY c.updated_at DESC LIMIT 2)
+        (SELECT 'contact' AS module_key, c.id, c.full_name AS label, COALESCE(c.job_title, 'Contact') AS meta, c.updated_at, '/app/crm/contacts/' || c.id::TEXT AS route FROM public.crm_contacts c WHERE c.company_id = _company_id AND (_owner_id IS NULL OR c.assigned_user_id = _owner_id) ORDER BY c.updated_at DESC LIMIT 2)
         ORDER BY updated_at DESC LIMIT 6
       ) rr
     ), '[]'::JSONB)
@@ -427,3 +428,136 @@ END $$;
 
 REVOKE ALL ON FUNCTION public.crm_analytics_report(UUID, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.crm_analytics_report(UUID, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, UUID, UUID) TO authenticated;
+
+-- 9) Cross-tenant entity reference & immutability guards for Phase 6 tables
+CREATE OR REPLACE FUNCTION public.crm_validate_account_profile_tenant()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.customers cu
+    WHERE cu.id = NEW.customer_id AND cu.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Account profile customer must belong to the same company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.parent_customer_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.customers cu
+    WHERE cu.id = NEW.parent_customer_id AND cu.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Parent customer must belong to the same company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.account_owner_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.company_members m
+    WHERE m.company_id = NEW.company_id AND m.user_id = NEW.account_owner_id AND m.status = 'Active'
+  ) THEN
+    RAISE EXCEPTION 'Account owner must be an active member of this company' USING ERRCODE = '42501';
+  END IF;
+
+  NEW.updated_at := now();
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS crm_account_profiles_validate_tenant ON public.crm_account_profiles;
+CREATE TRIGGER crm_account_profiles_validate_tenant
+  BEFORE INSERT OR UPDATE ON public.crm_account_profiles
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_account_profile_tenant();
+
+CREATE OR REPLACE FUNCTION public.crm_validate_record_link_tenant()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    NEW.company_id := OLD.company_id;
+    IF TG_TABLE_NAME = 'crm_notes' THEN
+      NEW.created_by := OLD.created_by;
+      NEW.updated_at := now();
+    END IF;
+  END IF;
+
+  IF NEW.lead_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.crm_leads l WHERE l.id = NEW.lead_id AND l.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Linked lead does not belong to this company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.contact_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.crm_contacts c WHERE c.id = NEW.contact_id AND c.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Linked contact does not belong to this company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.customer_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.customers cu WHERE cu.id = NEW.customer_id AND cu.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Linked account does not belong to this company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.deal_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.crm_deals d WHERE d.id = NEW.deal_id AND d.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Linked deal does not belong to this company' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS crm_notes_validate_tenant ON public.crm_notes;
+CREATE TRIGGER crm_notes_validate_tenant
+  BEFORE INSERT OR UPDATE ON public.crm_notes
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_record_link_tenant();
+
+DROP TRIGGER IF EXISTS crm_attachments_validate_tenant ON public.crm_attachments;
+CREATE TRIGGER crm_attachments_validate_tenant
+  BEFORE INSERT OR UPDATE ON public.crm_attachments
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_record_link_tenant();
+
+-- 10) Private Supabase Storage bucket and tenant-scoped RLS for CRM attachments
+INSERT INTO storage.buckets (id, name, public, file_size_limit)
+VALUES ('crm-attachments', 'crm-attachments', false, 26214400)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS crm_attachments_storage_select ON storage.objects;
+CREATE POLICY crm_attachments_storage_select ON storage.objects
+  FOR SELECT TO authenticated
+  USING (
+    bucket_id = 'crm-attachments'
+    AND private.current_authenticated_session_is_active(auth.uid())
+    AND (NOT private.user_mfa_needs_aal2(auth.uid()) OR COALESCE(auth.jwt() ->> 'aal', '') = 'aal2')
+    AND (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AND public.crm_is_member(((storage.foldername(name))[1])::UUID)
+  );
+
+DROP POLICY IF EXISTS crm_attachments_storage_insert ON storage.objects;
+CREATE POLICY crm_attachments_storage_insert ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    bucket_id = 'crm-attachments'
+    AND private.current_authenticated_session_is_active(auth.uid())
+    AND (NOT private.user_mfa_needs_aal2(auth.uid()) OR COALESCE(auth.jwt() ->> 'aal', '') = 'aal2')
+    AND (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AND public.crm_is_member(((storage.foldername(name))[1])::UUID)
+    AND owner = (SELECT auth.uid())
+  );
+
+DROP POLICY IF EXISTS crm_attachments_storage_delete ON storage.objects;
+CREATE POLICY crm_attachments_storage_delete ON storage.objects
+  FOR DELETE TO authenticated
+  USING (
+    bucket_id = 'crm-attachments'
+    AND private.current_authenticated_session_is_active(auth.uid())
+    AND (NOT private.user_mfa_needs_aal2(auth.uid()) OR COALESCE(auth.jwt() ->> 'aal', '') = 'aal2')
+    AND (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    AND public.crm_is_member(((storage.foldername(name))[1])::UUID)
+    AND (
+      owner = (SELECT auth.uid())
+      OR public.crm_can_manage_shared_views(((storage.foldername(name))[1])::UUID)
+    )
+  );

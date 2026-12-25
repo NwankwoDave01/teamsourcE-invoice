@@ -54,7 +54,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import {
-  sha256Hex,
   useCrmApiTokens,
   useCrmApprovalProcesses,
   useCrmApprovalRequests,
@@ -621,12 +620,16 @@ function CrmSetupContent() {
   const createWebhook = useMutation({
     mutationFn: async () => {
       if (!companyId || !user || whName.trim().length < 2 || !whUrl.trim()) throw new Error("Webhook name and HTTPS URL are required.");
-      if (!whUrl.trim().startsWith("https://")) throw new Error("Webhook URL must start with https://");
+      const normalizedUrl = whUrl.trim();
+      if (!normalizedUrl.startsWith("https://")) throw new Error("Webhook URL must start with https://");
+      if (/^https:\/\/(localhost|127\.|0\.0\.0\.0|10\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|\[?::1\]?)/i.test(normalizedUrl)) {
+        throw new Error("Webhook URL cannot target localhost or private network addresses.");
+      }
       const eventTypes = whEvents.split(",").map((s) => s.trim()).filter(Boolean);
       const { error } = await supabase.from("crm_webhooks").insert({
         company_id: companyId,
         name: whName.trim(),
-        target_url: whUrl.trim(),
+        target_url: normalizedUrl,
         event_types: eventTypes.length ? eventTypes : ["lead.created"],
         is_active: true,
         created_by: user.id,
@@ -645,21 +648,16 @@ function CrmSetupContent() {
   const createApiToken = useMutation({
     mutationFn: async () => {
       if (!companyId || !user || tokName.trim().length < 2) throw new Error("Token name is required.");
-      const rawBytes = new Uint8Array(24);
-      crypto.getRandomValues(rawBytes);
-      const rawSecret = `tsf_${Array.from(rawBytes).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-      const tokenHash = await sha256Hex(rawSecret);
       const scopes = tokScopes.split(",").map((s) => s.trim()).filter(Boolean);
-      const { error } = await supabase.from("crm_api_tokens").insert({
-        company_id: companyId,
-        name: tokName.trim(),
-        token_prefix: rawSecret.slice(0, 12),
-        token_hash: tokenHash,
-        scopes: scopes.length ? scopes : ["crm.read"],
-        created_by: user.id,
+      const { data, error } = await supabase.rpc("crm_create_api_token", {
+        _company_id: companyId,
+        _name: tokName.trim(),
+        _scopes: scopes.length ? scopes : ["crm.read"],
       });
       if (error) throw error;
-      return rawSecret;
+      const created = Array.isArray(data) ? data[0] : data;
+      if (!created?.raw_token) throw new Error("Server did not return a token.");
+      return created.raw_token as string;
     },
     onSuccess: async (secret) => {
       setTokName("");
@@ -674,7 +672,10 @@ function CrmSetupContent() {
   const revokeApiToken = useMutation({
     mutationFn: async (id: string) => {
       if (!companyId) throw new Error("No active company.");
-      const { error } = await supabase.from("crm_api_tokens").update({ revoked_at: new Date().toISOString() }).eq("company_id", companyId).eq("id", id);
+      const { error } = await supabase.rpc("crm_revoke_api_token", {
+        _company_id: companyId,
+        _token_id: id,
+      });
       if (error) throw error;
     },
     onSuccess: async () => {

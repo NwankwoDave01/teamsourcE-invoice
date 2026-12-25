@@ -378,15 +378,15 @@ export type CrmSavedViewPreference = {
 export type CrmAccountProfile = {
   customer_id: string;
   company_id: string;
-  industry: string | null;
-  segment: string | null;
-  annual_revenue: number | null;
-  employee_count: number | null;
-  website: string | null;
+  account_owner_id: string | null;
   parent_customer_id: string | null;
-  owner_id: string | null;
-  account_tier: "Standard" | "Silver" | "Gold" | "Enterprise";
-  notes: string | null;
+  classification: "Enterprise" | "Mid-Market" | "SMB" | "Partner" | "Government" | "Standard";
+  industry: string | null;
+  website: string | null;
+  employee_count: number | null;
+  annual_revenue: number | null;
+  crm_notes: string | null;
+  updated_by: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -401,7 +401,6 @@ export type CrmNote = {
   body: string;
   is_pinned: boolean;
   created_by: string;
-  updated_by: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -413,18 +412,19 @@ export type CrmAttachment = {
   customer_id: string | null;
   deal_id: string | null;
   file_name: string;
-  content_type: string | null;
-  file_size: number;
-  storage_bucket: string;
   storage_path: string;
+  mime_type: string;
+  size_bytes: number;
   uploaded_by: string;
   created_at: string;
 };
 export type CrmUserPreference = {
   company_id: string;
   user_id: string;
-  default_views: Json;
-  visible_columns: Json;
+  default_module: "dashboard" | "leads" | "contacts" | "accounts" | "deals" | "activities";
+  default_page_size: number;
+  default_date_range: "this_week" | "this_month" | "last_30_days" | "this_quarter" | "this_year";
+  column_preferences: Json;
   sort_preferences: Json;
   dashboard_layout: Json;
   updated_at: string;
@@ -438,21 +438,18 @@ export type CrmSavedReport = {
   visibility: CrmSavedViewVisibility;
   config: Json;
   created_by: string;
-  updated_by: string | null;
   created_at: string;
   updated_at: string;
 };
 export type CrmInAppNotification = {
   id: string;
   company_id: string;
-  user_id: string;
-  category: string;
+  recipient_user_id: string;
   title: string;
   body: string | null;
-  link_path: string | null;
-  entity_type: string | null;
-  entity_id: string | null;
-  read_at: string | null;
+  route: string | null;
+  category: "crm" | "workflow" | "approval" | "reminder" | "system";
+  is_read: boolean;
   created_at: string;
 };
 export type CrmWorkflow = {
@@ -477,7 +474,8 @@ export type CrmWorkflow = {
 export type CrmWorkflowRun = {
   id: string;
   company_id: string;
-  workflow_id: string;
+  workflow_id: string | null;
+  assignment_rule_id: string | null;
   entity_type: string;
   entity_id: string;
   trigger_event: string;
@@ -875,8 +873,8 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       crm_notes: {
         Row: CrmNote;
-        Insert: Omit<CrmNote, "id" | "created_by" | "updated_by" | "created_at" | "updated_at" | "is_pinned"> & { id?: string; created_by?: string; updated_by?: string | null; is_pinned?: boolean };
-        Update: Partial<Pick<CrmNote, "title" | "body" | "is_pinned" | "updated_by">>;
+        Insert: Omit<CrmNote, "id" | "created_by" | "created_at" | "updated_at" | "is_pinned"> & { id?: string; created_by?: string; is_pinned?: boolean };
+        Update: Partial<Pick<CrmNote, "title" | "body" | "is_pinned">>;
         Relationships: [];
       };
       crm_attachments: {
@@ -893,14 +891,14 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       crm_saved_reports: {
         Row: CrmSavedReport;
-        Insert: Omit<CrmSavedReport, "id" | "created_by" | "updated_by" | "created_at" | "updated_at"> & { id?: string; created_by?: string; updated_by?: string | null };
+        Insert: Omit<CrmSavedReport, "id" | "created_by" | "created_at" | "updated_at"> & { id?: string; created_by?: string };
         Update: Partial<Omit<CrmSavedReport, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
         Relationships: [];
       };
       crm_in_app_notifications: {
         Row: CrmInAppNotification;
         Insert: never;
-        Update: { read_at?: string | null };
+        Update: { is_read?: boolean };
         Relationships: [];
       };
       crm_workflows: {
@@ -1086,8 +1084,16 @@ export type AppDatabase = Omit<Database, "public"> & {
         Returns: CrmAnalyticsReportResult;
       };
       crm_decide_approval_request: {
-        Args: { _request_id: string; _decision: "approved" | "rejected" | "cancelled"; _note?: string | null };
-        Returns: Json;
+        Args: { _request_id: string; _decision: "approved" | "rejected"; _note?: string | null };
+        Returns: undefined;
+      };
+      crm_create_api_token: {
+        Args: { _company_id: string; _name: string; _scopes?: string[]; _expires_at?: string | null };
+        Returns: Array<{ id: string; token_prefix: string; raw_token: string }>;
+      };
+      crm_revoke_api_token: {
+        Args: { _company_id: string; _token_id: string };
+        Returns: undefined;
       };
       update_invoice_atomic: {
         Args: { p_invoice_id: string; p_company_id: string; p_header: Json; p_lines: Json };

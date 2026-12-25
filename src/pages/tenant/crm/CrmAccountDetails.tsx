@@ -79,9 +79,8 @@ export default function CrmAccountDetails() {
 
   const profile = profilesQuery.data?.rows.find((p) => p.customer_id === id);
   const [industry, setIndustry] = useState("");
-  const [segment, setSegment] = useState("");
   const [website, setWebsite] = useState("");
-  const [tier, setTier] = useState<CrmAccountProfile["account_tier"]>("Standard");
+  const [classification, setClassification] = useState<CrmAccountProfile["classification"]>("Standard");
 
   if (accountQuery.isLoading) {
     return <div className="flex items-center justify-center p-16 text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading account…</div>;
@@ -102,9 +101,8 @@ export default function CrmAccountDetails() {
       await upsertProfile.mutateAsync({
         customer_id: account.id,
         industry: industry.trim() || profile?.industry || null,
-        segment: segment.trim() || profile?.segment || null,
         website: website.trim() || profile?.website || null,
-        account_tier: tier,
+        classification: classification || profile?.classification || "Standard",
       });
       toast.success("Account CRM profile updated");
     } catch (err) {
@@ -124,7 +122,7 @@ export default function CrmAccountDetails() {
             <div className="mt-1 flex flex-wrap items-center gap-2.5">
               <h1 className="text-2xl font-bold tracking-tight">{account.name}</h1>
               <Badge variant={account.status === "Active" ? "secondary" : "outline"}>{account.status}</Badge>
-              {profile?.account_tier && <Badge variant="outline">{profile.account_tier}</Badge>}
+              {profile?.classification && <Badge variant="outline">{profile.classification}</Badge>}
             </div>
             <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
               {account.tin && <span className="font-mono">TIN: {account.tin}</span>}
@@ -155,8 +153,7 @@ export default function CrmAccountDetails() {
                 <CardHeader className="pb-2"><CardTitle className="text-sm font-semibold">Account Information</CardTitle></CardHeader>
                 <CardContent className="space-y-2 text-sm">
                   <div className="flex justify-between"><span className="text-muted-foreground">Industry</span><span>{profile?.industry ?? "—"}</span></div>
-                  <div className="flex justify-between"><span className="text-muted-foreground">Segment</span><span>{profile?.segment ?? "—"}</span></div>
-                  <div className="flex justify-between"><span className="text-muted-foreground">Tier</span><span>{profile?.account_tier ?? "Standard"}</span></div>
+                  <div className="flex justify-between"><span className="text-muted-foreground">Classification</span><span>{profile?.classification ?? "Standard"}</span></div>
                   <div className="flex justify-between"><span className="text-muted-foreground">RC Number</span><span className="font-mono text-xs">{account.rc_number ?? "—"}</span></div>
                   <div className="flex justify-between"><span className="text-muted-foreground">Buyer Type</span><span className="capitalize">{account.buyer_type ?? "—"}</span></div>
                 </CardContent>
@@ -170,17 +167,18 @@ export default function CrmAccountDetails() {
                   ) : (
                     <>
                       <div className="space-y-1"><Label className="text-xs">Industry</Label><Input className="h-8 text-xs" defaultValue={profile?.industry ?? ""} onChange={(e) => setIndustry(e.target.value)} /></div>
-                      <div className="space-y-1"><Label className="text-xs">Segment</Label><Input className="h-8 text-xs" defaultValue={profile?.segment ?? ""} onChange={(e) => setSegment(e.target.value)} /></div>
                       <div className="space-y-1"><Label className="text-xs">Website</Label><Input className="h-8 text-xs" defaultValue={profile?.website ?? ""} onChange={(e) => setWebsite(e.target.value)} /></div>
                       <div className="space-y-1">
-                        <Label className="text-xs">Tier</Label>
-                        <Select defaultValue={profile?.account_tier ?? "Standard"} onValueChange={(v) => setTier(v as CrmAccountProfile["account_tier"])}>
+                        <Label className="text-xs">Classification</Label>
+                        <Select defaultValue={profile?.classification ?? "Standard"} onValueChange={(v) => setClassification(v as CrmAccountProfile["classification"])}>
                           <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="Standard">Standard</SelectItem>
-                            <SelectItem value="Silver">Silver</SelectItem>
-                            <SelectItem value="Gold">Gold</SelectItem>
+                            <SelectItem value="SMB">SMB</SelectItem>
+                            <SelectItem value="Mid-Market">Mid-Market</SelectItem>
                             <SelectItem value="Enterprise">Enterprise</SelectItem>
+                            <SelectItem value="Partner">Partner</SelectItem>
+                            <SelectItem value="Government">Government</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>

@@ -46,7 +46,8 @@ CREATE INDEX IF NOT EXISTS crm_workflows_company_trigger_idx
 CREATE TABLE IF NOT EXISTS public.crm_workflow_runs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
-  workflow_id UUID NOT NULL REFERENCES public.crm_workflows(id) ON DELETE CASCADE,
+  workflow_id UUID REFERENCES public.crm_workflows(id) ON DELETE CASCADE,
+  assignment_rule_id UUID,
   entity_type TEXT NOT NULL,
   entity_id UUID NOT NULL,
   trigger_event TEXT NOT NULL,
@@ -161,7 +162,10 @@ CREATE TABLE IF NOT EXISTS public.crm_webhooks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 2 AND 100),
-  target_url TEXT NOT NULL CHECK (target_url ~ '^https://[A-Za-z0-9.-]+'),
+  target_url TEXT NOT NULL CHECK (
+    target_url ~ '^https://[A-Za-z0-9.-]+'
+    AND target_url !~* '^https://(localhost|127\.|0\.0\.0\.0|10\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|\[?::1\]?)'
+  ),
   event_types TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
   secret_hash TEXT,
   is_active BOOLEAN NOT NULL DEFAULT true,
@@ -253,25 +257,38 @@ BEGIN
   END LOOP;
 END $$;
 
--- Grants (never expose secret_hash / token_hash directly to browser selects via explicit column grants where applicable)
+-- Grants (never expose secret_hash / token_hash directly to browser selects via explicit column grants)
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
-  public.crm_in_app_notifications, public.crm_workflows, public.crm_assignment_rules,
-  public.crm_scoring_rules, public.crm_approval_processes, public.crm_approval_requests,
+  public.crm_workflows, public.crm_assignment_rules,
+  public.crm_scoring_rules, public.crm_approval_processes,
   public.crm_import_jobs, public.crm_recycle_bin, public.crm_retention_policies,
   public.crm_org_variables, public.crm_webforms, public.crm_channel_connections
 TO authenticated, service_role;
+
+-- In-app notifications: clients can read, mark read, or delete their own; only server/triggers/RPCs insert
+GRANT SELECT, DELETE ON TABLE public.crm_in_app_notifications TO authenticated;
+GRANT UPDATE (is_read) ON TABLE public.crm_in_app_notifications TO authenticated;
+GRANT ALL ON TABLE public.crm_in_app_notifications TO service_role;
+
+-- Approval requests: clients can select and create; decisions must go through crm_decide_approval_request
+GRANT SELECT, INSERT ON TABLE public.crm_approval_requests TO authenticated;
+GRANT ALL ON TABLE public.crm_approval_requests TO service_role;
 
 GRANT SELECT ON TABLE public.crm_workflow_runs, public.crm_webhook_deliveries TO authenticated;
 GRANT INSERT ON TABLE public.crm_workflow_runs, public.crm_webhook_deliveries TO service_role;
 
 GRANT SELECT (id, company_id, name, target_url, event_types, is_active, created_by, created_at)
   ON TABLE public.crm_webhooks TO authenticated;
-GRANT INSERT, UPDATE, DELETE ON TABLE public.crm_webhooks TO authenticated;
+GRANT INSERT (company_id, name, target_url, event_types, is_active, created_by),
+      UPDATE (name, target_url, event_types, is_active),
+      DELETE
+  ON TABLE public.crm_webhooks TO authenticated;
 GRANT ALL ON TABLE public.crm_webhooks TO service_role;
 
+-- API tokens: token_hash is never readable or directly writable by authenticated clients; use RPCs
 GRANT SELECT (id, company_id, name, token_prefix, scopes, expires_at, revoked_at, created_by, created_at)
   ON TABLE public.crm_api_tokens TO authenticated;
-GRANT INSERT, UPDATE, DELETE ON TABLE public.crm_api_tokens TO authenticated;
+GRANT DELETE ON TABLE public.crm_api_tokens TO authenticated;
 GRANT ALL ON TABLE public.crm_api_tokens TO service_role;
 
 -- Admin-gated helper policies for setup tables
@@ -328,7 +345,46 @@ DROP POLICY IF EXISTS crm_approval_requests_insert ON public.crm_approval_reques
 CREATE POLICY crm_approval_requests_insert ON public.crm_approval_requests FOR INSERT TO authenticated
   WITH CHECK (public.crm_is_member(company_id) AND requested_by = (SELECT auth.uid()));
 
--- 7) Server-side Approval Decision RPC
+-- 7) Server-side Approval Validation & Decision RPC + API Token RPCs
+CREATE OR REPLACE FUNCTION public.crm_validate_approval_request_insert()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NEW.entity_type = 'deal' AND NOT EXISTS (
+    SELECT 1 FROM public.crm_deals d WHERE d.id = NEW.entity_id AND d.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Approval target deal does not belong to this company' USING ERRCODE = '42501';
+  ELSIF NEW.entity_type = 'lead' AND NOT EXISTS (
+    SELECT 1 FROM public.crm_leads l WHERE l.id = NEW.entity_id AND l.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Approval target lead does not belong to this company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.approver_user_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.company_members m
+    WHERE m.company_id = NEW.company_id AND m.user_id = NEW.approver_user_id AND m.status = 'Active'
+  ) THEN
+    RAISE EXCEPTION 'Approver must be an active member of this company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.process_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.crm_approval_processes p
+    WHERE p.id = NEW.process_id AND p.company_id = NEW.company_id
+  ) THEN
+    RAISE EXCEPTION 'Approval process does not belong to this company' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS crm_approval_requests_validate_insert ON public.crm_approval_requests;
+CREATE TRIGGER crm_approval_requests_validate_insert
+  BEFORE INSERT ON public.crm_approval_requests
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_approval_request_insert();
+
 CREATE OR REPLACE FUNCTION public.crm_decide_approval_request(
   _request_id UUID,
   _decision TEXT,
@@ -361,6 +417,10 @@ BEGIN
     RAISE EXCEPTION 'You are not authorized to decide this approval request' USING ERRCODE = '42501';
   END IF;
 
+  IF v_req.requested_by = auth.uid() AND NOT public.crm_is_company_admin(v_req.company_id) THEN
+    RAISE EXCEPTION 'Requesters cannot approve or reject their own approval requests' USING ERRCODE = '42501';
+  END IF;
+
   UPDATE public.crm_approval_requests
      SET status = _decision,
          decision_note = _note,
@@ -382,7 +442,374 @@ END $$;
 REVOKE ALL ON FUNCTION public.crm_decide_approval_request(UUID, TEXT, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.crm_decide_approval_request(UUID, TEXT, TEXT) TO authenticated;
 
--- 8) Real Trigger-Backed Workflow Automation Engine (executes inside DB with recursion guard & run logging)
+-- Server-side API Token creation & revocation RPCs (hashes never leave the server)
+CREATE OR REPLACE FUNCTION public.crm_create_api_token(
+  _company_id UUID,
+  _name TEXT,
+  _scopes TEXT[] DEFAULT ARRAY['crm.read']::TEXT[],
+  _expires_at TIMESTAMPTZ DEFAULT NULL
+)
+RETURNS TABLE (
+  id UUID,
+  token_prefix TEXT,
+  raw_token TEXT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_raw TEXT;
+  v_hash TEXT;
+  v_prefix TEXT;
+  v_id UUID;
+  v_scopes TEXT[];
+BEGIN
+  IF v_uid IS NULL
+     OR NOT private.current_authenticated_session_is_active(v_uid)
+     OR (private.user_mfa_needs_aal2(v_uid) AND COALESCE(auth.jwt() ->> 'aal', '') <> 'aal2') THEN
+    RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.crm_can_manage_shared_views(_company_id) THEN
+    RAISE EXCEPTION 'Only CRM administrators can create API tokens' USING ERRCODE = '42501';
+  END IF;
+
+  IF char_length(btrim(COALESCE(_name, ''))) < 2 THEN
+    RAISE EXCEPTION 'Token name must be at least 2 characters';
+  END IF;
+
+  v_scopes := COALESCE(NULLIF(_scopes, ARRAY[]::TEXT[]), ARRAY['crm.read']::TEXT[]);
+  v_raw := 'tsf_' || replace(gen_random_uuid()::TEXT, '-', '') || replace(gen_random_uuid()::TEXT, '-', '');
+  v_prefix := left(v_raw, 12);
+  v_hash := encode(sha256(convert_to(v_raw, 'UTF8')), 'hex');
+
+  INSERT INTO public.crm_api_tokens (company_id, name, token_prefix, token_hash, scopes, expires_at, created_by)
+  VALUES (_company_id, btrim(_name), v_prefix, v_hash, v_scopes, _expires_at, v_uid)
+  RETURNING crm_api_tokens.id INTO v_id;
+
+  RETURN QUERY SELECT v_id, v_prefix, v_raw;
+END $$;
+
+REVOKE ALL ON FUNCTION public.crm_create_api_token(UUID, TEXT, TEXT[], TIMESTAMPTZ) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.crm_create_api_token(UUID, TEXT, TEXT[], TIMESTAMPTZ) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.crm_revoke_api_token(
+  _company_id UUID,
+  _token_id UUID
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+BEGIN
+  IF v_uid IS NULL
+     OR NOT private.current_authenticated_session_is_active(v_uid)
+     OR (private.user_mfa_needs_aal2(v_uid) AND COALESCE(auth.jwt() ->> 'aal', '') <> 'aal2') THEN
+    RAISE EXCEPTION 'An active MFA-verified session is required' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.crm_can_manage_shared_views(_company_id) THEN
+    RAISE EXCEPTION 'Only CRM administrators can revoke API tokens' USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.crm_api_tokens
+     SET revoked_at = COALESCE(revoked_at, now())
+   WHERE id = _token_id AND company_id = _company_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'API token not found';
+  END IF;
+END $$;
+
+REVOKE ALL ON FUNCTION public.crm_revoke_api_token(UUID, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.crm_revoke_api_token(UUID, UUID) TO authenticated;
+
+-- Validation triggers for assignment rules, approval processes, and workflows
+CREATE OR REPLACE FUNCTION public.crm_validate_assignment_rule()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_perm TEXT;
+BEGIN
+  v_perm := CASE NEW.module_key
+    WHEN 'leads' THEN 'crm.leads.write'
+    WHEN 'contacts' THEN 'crm.contacts.write'
+    WHEN 'deals' THEN 'crm.deals.write'
+    ELSE NULL
+  END;
+
+  IF NEW.assign_to_user_id IS NULL THEN
+    RAISE EXCEPTION 'Assignment rule must specify a destination user';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.company_members m
+    WHERE m.company_id = NEW.company_id AND m.user_id = NEW.assign_to_user_id AND m.status = 'Active'
+  ) THEN
+    RAISE EXCEPTION 'Assignment target user must be an active member of this company' USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT public.crm_is_eligible_crm_owner(NEW.company_id, NEW.assign_to_user_id, v_perm) THEN
+    RAISE EXCEPTION 'Assignment target user does not have CRM write eligibility for %', NEW.module_key USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.conditions IS NOT NULL AND jsonb_typeof(NEW.conditions) <> 'array' THEN
+    RAISE EXCEPTION 'Assignment rule conditions must be a JSON array';
+  END IF;
+
+  NEW.updated_at := now();
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS crm_assignment_rules_validate ON public.crm_assignment_rules;
+CREATE TRIGGER crm_assignment_rules_validate
+  BEFORE INSERT OR UPDATE ON public.crm_assignment_rules
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_assignment_rule();
+
+CREATE OR REPLACE FUNCTION public.crm_validate_approval_process()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NEW.approver_user_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.company_members m
+    WHERE m.company_id = NEW.company_id AND m.user_id = NEW.approver_user_id AND m.status = 'Active'
+  ) THEN
+    RAISE EXCEPTION 'Approval process approver must be an active member of this company' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS crm_approval_processes_validate ON public.crm_approval_processes;
+CREATE TRIGGER crm_approval_processes_validate
+  BEFORE INSERT OR UPDATE ON public.crm_approval_processes
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_approval_process();
+
+CREATE OR REPLACE FUNCTION public.crm_validate_workflow_before_save()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_has_action BOOLEAN := false;
+  v_action JSONB;
+  v_owner UUID;
+BEGIN
+  IF NEW.conditions IS NOT NULL AND jsonb_typeof(NEW.conditions) <> 'array' THEN
+    RAISE EXCEPTION 'Workflow conditions must be a JSON array';
+  END IF;
+
+  IF NEW.actions IS NOT NULL AND jsonb_typeof(NEW.actions) <> 'array' THEN
+    RAISE EXCEPTION 'Workflow actions must be a JSON array';
+  END IF;
+
+  IF NEW.is_active THEN
+    v_has_action :=
+      jsonb_array_length(COALESCE(NEW.actions, '[]'::JSONB)) > 0
+      OR jsonb_array_length(COALESCE(NEW.branch_actions -> 'yes', '[]'::JSONB)) > 0
+      OR jsonb_array_length(COALESCE(NEW.branch_actions -> 'no', '[]'::JSONB)) > 0
+      OR COALESCE(NEW.notify_owner, false)
+      OR COALESCE(NEW.create_followup_if_no_response, false);
+
+    IF NOT v_has_action THEN
+      RAISE EXCEPTION 'Active workflows must configure at least one action or notification';
+    END IF;
+
+    FOR v_action IN
+      SELECT value FROM jsonb_array_elements(
+        COALESCE(NEW.actions, '[]'::JSONB)
+        || COALESCE(NEW.branch_actions -> 'yes', '[]'::JSONB)
+        || COALESCE(NEW.branch_actions -> 'no', '[]'::JSONB)
+      )
+    LOOP
+      IF (v_action ->> 'type') = 'assign_owner' THEN
+        IF NULLIF(btrim(COALESCE(v_action ->> 'user_id', '')), '') IS NULL THEN
+          RAISE EXCEPTION 'assign_owner workflow action requires a user_id';
+        END IF;
+        v_owner := (v_action ->> 'user_id')::UUID;
+        IF NOT EXISTS (
+          SELECT 1 FROM public.company_members m
+          WHERE m.company_id = NEW.company_id AND m.user_id = v_owner AND m.status = 'Active'
+        ) THEN
+          RAISE EXCEPTION 'Workflow assign_owner user must be an active member of this company' USING ERRCODE = '42501';
+        END IF;
+      END IF;
+    END LOOP;
+  END IF;
+
+  NEW.updated_at := now();
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS crm_workflows_validate_before_save ON public.crm_workflows;
+CREATE TRIGGER crm_workflows_validate_before_save
+  BEFORE INSERT OR UPDATE ON public.crm_workflows
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_workflow_before_save();
+
+-- 8) Shared Condition Evaluator, Assignment Engine & Trigger-Backed Workflow Automation Engine
+CREATE OR REPLACE FUNCTION private.crm_eval_workflow_conditions(
+  _conditions JSONB,
+  _record JSONB
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_cond JSONB;
+  v_field TEXT;
+  v_op TEXT;
+  v_target TEXT;
+  v_actual TEXT;
+BEGIN
+  IF _conditions IS NULL OR jsonb_typeof(_conditions) <> 'array' OR jsonb_array_length(_conditions) = 0 THEN
+    RETURN true;
+  END IF;
+
+  FOR v_cond IN SELECT * FROM jsonb_array_elements(_conditions) LOOP
+    v_field := btrim(COALESCE(v_cond ->> 'field', ''));
+    IF v_field = '' THEN
+      CONTINUE;
+    END IF;
+    v_op := COALESCE(NULLIF(v_cond ->> 'operator', ''), 'equals');
+    v_target := COALESCE(v_cond ->> 'value', '');
+    v_actual := _record ->> v_field;
+
+    IF v_op = 'is_empty' THEN
+      IF NULLIF(btrim(COALESCE(v_actual, '')), '') IS NOT NULL THEN RETURN false; END IF;
+    ELSIF v_op = 'is_not_empty' THEN
+      IF NULLIF(btrim(COALESCE(v_actual, '')), '') IS NULL THEN RETURN false; END IF;
+    ELSIF v_op = 'equals' THEN
+      IF lower(COALESCE(v_actual, '')) <> lower(v_target) THEN RETURN false; END IF;
+    ELSIF v_op = 'not_equals' THEN
+      IF lower(COALESCE(v_actual, '')) = lower(v_target) THEN RETURN false; END IF;
+    ELSIF v_op = 'contains' THEN
+      IF COALESCE(v_actual, '') NOT ILIKE '%' || v_target || '%' THEN RETURN false; END IF;
+    ELSIF v_op = 'not_contains' THEN
+      IF COALESCE(v_actual, '') ILIKE '%' || v_target || '%' THEN RETURN false; END IF;
+    ELSIF v_op IN ('gt', 'gte', 'lt', 'lte') THEN
+      IF v_actual IS NULL OR btrim(v_actual) = '' OR btrim(v_target) = '' THEN
+        RETURN false;
+      END IF;
+      IF v_actual ~ '^-?[0-9]+(\.[0-9]+)?$' AND v_target ~ '^-?[0-9]+(\.[0-9]+)?$' THEN
+        IF v_op = 'gt' AND NOT (v_actual::NUMERIC > v_target::NUMERIC) THEN RETURN false; END IF;
+        IF v_op = 'gte' AND NOT (v_actual::NUMERIC >= v_target::NUMERIC) THEN RETURN false; END IF;
+        IF v_op = 'lt' AND NOT (v_actual::NUMERIC < v_target::NUMERIC) THEN RETURN false; END IF;
+        IF v_op = 'lte' AND NOT (v_actual::NUMERIC <= v_target::NUMERIC) THEN RETURN false; END IF;
+      ELSE
+        IF v_op = 'gt' AND NOT (v_actual > v_target) THEN RETURN false; END IF;
+        IF v_op = 'gte' AND NOT (v_actual >= v_target) THEN RETURN false; END IF;
+        IF v_op = 'lt' AND NOT (v_actual < v_target) THEN RETURN false; END IF;
+        IF v_op = 'lte' AND NOT (v_actual <= v_target) THEN RETURN false; END IF;
+      END IF;
+    END IF;
+  END LOOP;
+
+  RETURN true;
+END $$;
+
+REVOKE ALL ON FUNCTION private.crm_eval_workflow_conditions(JSONB, JSONB) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION private.crm_apply_assignment_rule(
+  _company_id UUID,
+  _module_key TEXT,
+  _record_id UUID,
+  _record JSONB,
+  _actor_id UUID
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_arule public.crm_assignment_rules%ROWTYPE;
+  v_perm TEXT;
+  v_entity_type TEXT;
+  v_route TEXT;
+BEGIN
+  v_perm := CASE _module_key
+    WHEN 'leads' THEN 'crm.leads.write'
+    WHEN 'contacts' THEN 'crm.contacts.write'
+    WHEN 'deals' THEN 'crm.deals.write'
+    ELSE 'crm.leads.write'
+  END;
+  v_entity_type := CASE _module_key
+    WHEN 'leads' THEN 'lead'
+    WHEN 'contacts' THEN 'contact'
+    ELSE 'deal'
+  END;
+  v_route := '/app/crm/' || _module_key || '/' || _record_id::TEXT;
+
+  FOR v_arule IN
+    SELECT * FROM public.crm_assignment_rules
+    WHERE company_id = _company_id AND module_key = _module_key AND is_active = true
+    ORDER BY priority ASC, created_at ASC, id ASC
+  LOOP
+    IF NOT private.crm_eval_workflow_conditions(v_arule.conditions, _record) THEN
+      CONTINUE;
+    END IF;
+
+    IF v_arule.assign_to_user_id IS NULL
+       OR NOT EXISTS (
+         SELECT 1 FROM public.company_members m
+         WHERE m.company_id = _company_id AND m.user_id = v_arule.assign_to_user_id AND m.status = 'Active'
+       )
+       OR NOT public.crm_is_eligible_crm_owner(_company_id, v_arule.assign_to_user_id, v_perm) THEN
+      INSERT INTO public.crm_workflow_runs (company_id, assignment_rule_id, entity_type, entity_id, trigger_event, branch_taken, status, error_message)
+      VALUES (_company_id, v_arule.id, v_entity_type, _record_id, 'assignment_rule', 'default', 'failed', 'Destination user is not an active eligible CRM owner in this company');
+
+      IF COALESCE(_actor_id, v_arule.created_by) IS NOT NULL THEN
+        INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
+        VALUES (_company_id, COALESCE(_actor_id, v_arule.created_by), 'Assignment rule failed: ' || v_arule.name, 'Destination user is inactive or ineligible for ' || _module_key || '.', v_route, 'workflow');
+      END IF;
+      RETURN NULL;
+    END IF;
+
+    BEGIN
+      IF _module_key = 'leads' THEN
+        UPDATE public.crm_leads SET assigned_user_id = v_arule.assign_to_user_id WHERE id = _record_id AND company_id = _company_id;
+      ELSIF _module_key = 'contacts' THEN
+        UPDATE public.crm_contacts SET assigned_user_id = v_arule.assign_to_user_id WHERE id = _record_id AND company_id = _company_id;
+      ELSIF _module_key = 'deals' THEN
+        UPDATE public.crm_deals SET owner_id = v_arule.assign_to_user_id WHERE id = _record_id AND company_id = _company_id;
+      END IF;
+
+      INSERT INTO public.crm_workflow_runs (company_id, assignment_rule_id, entity_type, entity_id, trigger_event, branch_taken, status, actions_executed)
+      VALUES (_company_id, v_arule.id, v_entity_type, _record_id, 'assignment_rule', 'yes', 'succeeded', jsonb_build_array(jsonb_build_object('type', 'assign_owner', 'user_id', v_arule.assign_to_user_id)));
+
+      RETURN v_arule.assign_to_user_id;
+    EXCEPTION WHEN OTHERS THEN
+      INSERT INTO public.crm_workflow_runs (company_id, assignment_rule_id, entity_type, entity_id, trigger_event, branch_taken, status, error_message)
+      VALUES (_company_id, v_arule.id, v_entity_type, _record_id, 'assignment_rule', 'yes', 'failed', SQLERRM);
+
+      IF COALESCE(_actor_id, v_arule.created_by) IS NOT NULL THEN
+        INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
+        VALUES (_company_id, COALESCE(_actor_id, v_arule.created_by), 'Assignment rule failed: ' || v_arule.name, SQLERRM, v_route, 'workflow');
+      END IF;
+      RETURN NULL;
+    END;
+  END LOOP;
+
+  RETURN NULL;
+END $$;
+
+REVOKE ALL ON FUNCTION private.crm_apply_assignment_rule(UUID, TEXT, UUID, JSONB, UUID) FROM PUBLIC, anon, authenticated;
+
+-- Lead workflow trigger
 CREATE OR REPLACE FUNCTION public.crm_run_lead_workflows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -398,152 +825,130 @@ DECLARE
   v_action JSONB;
   v_executed JSONB;
   v_owner UUID;
-  v_cond JSONB;
+  v_assigned UUID;
   v_field_val TEXT;
   v_score INTEGER := 0;
   v_srule public.crm_scoring_rules%ROWTYPE;
-  v_arule public.crm_assignment_rules%ROWTYPE;
 BEGIN
-  -- Guard against recursive trigger loops
   IF current_setting('tsflow.in_crm_workflow', true) = '1' THEN
     RETURN NEW;
   END IF;
   PERFORM set_config('tsflow.in_crm_workflow', '1', true);
 
-  IF TG_OP = 'INSERT' THEN
-    v_event := 'lead_created';
-    -- Apply active assignment rules when no owner explicitly set
-    IF NEW.assigned_user_id IS NULL THEN
-      FOR v_arule IN
-        SELECT * FROM public.crm_assignment_rules
-        WHERE company_id = NEW.company_id AND module_key = 'leads' AND is_active = true
-        ORDER BY priority ASC, created_at ASC
-      LOOP
-        IF v_arule.assign_to_user_id IS NOT NULL AND EXISTS (
-          SELECT 1 FROM public.company_members m
-          WHERE m.company_id = NEW.company_id AND m.user_id = v_arule.assign_to_user_id AND m.status = 'Active'
-        ) THEN
-          UPDATE public.crm_leads SET assigned_user_id = v_arule.assign_to_user_id WHERE id = NEW.id;
-          NEW.assigned_user_id := v_arule.assign_to_user_id;
-          EXIT;
+  BEGIN
+    IF TG_OP = 'INSERT' THEN
+      v_event := 'lead_created';
+      IF NEW.assigned_user_id IS NULL THEN
+        v_assigned := private.crm_apply_assignment_rule(NEW.company_id, 'leads', NEW.id, to_jsonb(NEW), NEW.created_by);
+        IF v_assigned IS NOT NULL THEN
+          NEW.assigned_user_id := v_assigned;
         END IF;
-      END LOOP;
-    END IF;
-  ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
-    v_event := 'lead_status_changed';
-  ELSE
-    v_event := 'lead_updated';
-  END IF;
-
-  -- Calculate deterministic lead score from active scoring rules
-  FOR v_srule IN
-    SELECT * FROM public.crm_scoring_rules
-    WHERE company_id = NEW.company_id AND is_active = true
-  LOOP
-    v_field_val := CASE v_srule.field_key
-      WHEN 'email' THEN NEW.email
-      WHEN 'phone' THEN NEW.phone
-      WHEN 'tin' THEN NEW.tin
-      WHEN 'business_name' THEN NEW.business_name
-      WHEN 'source' THEN NEW.source
-      WHEN 'status' THEN NEW.status
-      ELSE NULL
-    END;
-    IF (v_srule.operator = 'is_not_empty' AND NULLIF(btrim(COALESCE(v_field_val, '')), '') IS NOT NULL)
-       OR (v_srule.operator = 'equals' AND lower(COALESCE(v_field_val, '')) = lower(COALESCE(v_srule.match_value, '')))
-       OR (v_srule.operator = 'contains' AND COALESCE(v_field_val, '') ILIKE '%' || COALESCE(v_srule.match_value, '') || '%') THEN
-      v_score := v_score + v_srule.score_delta;
-    END IF;
-  END LOOP;
-  IF v_score IS DISTINCT FROM NEW.score THEN
-    UPDATE public.crm_leads SET score = GREATEST(v_score, 0), score_updated_at = now() WHERE id = NEW.id;
-  END IF;
-
-  -- Execute matching active workflow rules
-  FOR v_wf IN
-    SELECT * FROM public.crm_workflows
-    WHERE company_id = NEW.company_id AND is_active = true
-      AND (trigger_event = v_event OR (TG_OP = 'UPDATE' AND trigger_event = 'lead_updated'))
-  LOOP
-    IF NOT v_wf.allow_reentry AND EXISTS (
-      SELECT 1 FROM public.crm_workflow_runs
-      WHERE workflow_id = v_wf.id AND entity_id = NEW.id AND status = 'succeeded'
-    ) THEN
-      CONTINUE;
+      END IF;
+    ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
+      v_event := 'lead_status_changed';
+    ELSE
+      v_event := 'lead_updated';
     END IF;
 
-    v_matched := true;
-    v_executed := '[]'::JSONB;
-    FOR v_cond IN SELECT * FROM jsonb_array_elements(COALESCE(v_wf.conditions, '[]'::JSONB)) LOOP
-      v_field_val := CASE v_cond ->> 'field'
+    -- Calculate deterministic lead score from active scoring rules
+    FOR v_srule IN
+      SELECT * FROM public.crm_scoring_rules
+      WHERE company_id = NEW.company_id AND is_active = true
+    LOOP
+      v_field_val := CASE v_srule.field_key
+        WHEN 'email' THEN NEW.email
+        WHEN 'phone' THEN NEW.phone
+        WHEN 'tin' THEN NEW.tin
+        WHEN 'business_name' THEN NEW.business_name
         WHEN 'source' THEN NEW.source
         WHEN 'status' THEN NEW.status
-        WHEN 'email' THEN NEW.email
-        WHEN 'business_name' THEN NEW.business_name
         ELSE NULL
       END;
-      IF COALESCE(v_cond ->> 'operator', 'equals') = 'equals'
-         AND lower(COALESCE(v_field_val, '')) <> lower(COALESCE(v_cond ->> 'value', '')) THEN
-        v_matched := false;
-      ELSIF (v_cond ->> 'operator') = 'contains'
-         AND COALESCE(v_field_val, '') NOT ILIKE '%' || COALESCE(v_cond ->> 'value', '') || '%' THEN
-        v_matched := false;
+      IF (v_srule.operator = 'is_not_empty' AND NULLIF(btrim(COALESCE(v_field_val, '')), '') IS NOT NULL)
+         OR (v_srule.operator = 'equals' AND lower(COALESCE(v_field_val, '')) = lower(COALESCE(v_srule.match_value, '')))
+         OR (v_srule.operator = 'contains' AND COALESCE(v_field_val, '') ILIKE '%' || COALESCE(v_srule.match_value, '') || '%') THEN
+        v_score := v_score + v_srule.score_delta;
       END IF;
     END LOOP;
+    IF GREATEST(v_score, 0) IS DISTINCT FROM NEW.score THEN
+      UPDATE public.crm_leads SET score = GREATEST(v_score, 0), score_updated_at = now() WHERE id = NEW.id;
+      NEW.score := GREATEST(v_score, 0);
+    END IF;
 
-    v_branch := CASE WHEN v_matched THEN 'yes' ELSE 'no' END;
-    v_actions := CASE
-      WHEN jsonb_array_length(COALESCE(v_wf.branch_actions -> v_branch, '[]'::JSONB)) > 0 THEN v_wf.branch_actions -> v_branch
-      WHEN v_matched THEN COALESCE(v_wf.actions, '[]'::JSONB)
-      ELSE '[]'::JSONB
-    END;
+    FOR v_wf IN
+      SELECT * FROM public.crm_workflows
+      WHERE company_id = NEW.company_id AND is_active = true
+        AND (trigger_event = v_event OR (TG_OP = 'UPDATE' AND trigger_event = 'lead_updated'))
+      ORDER BY created_at ASC, id ASC
+    LOOP
+      IF NOT v_wf.allow_reentry AND EXISTS (
+        SELECT 1 FROM public.crm_workflow_runs
+        WHERE company_id = NEW.company_id AND workflow_id = v_wf.id AND entity_id = NEW.id AND status = 'succeeded'
+      ) THEN
+        CONTINUE;
+      END IF;
 
-    BEGIN
-      FOR v_action IN SELECT * FROM jsonb_array_elements(v_actions) LOOP
-        IF (v_action ->> 'type') = 'assign_owner' AND (v_action ->> 'user_id') IS NOT NULL THEN
-          v_owner := (v_action ->> 'user_id')::UUID;
-          IF EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id = NEW.company_id AND m.user_id = v_owner AND m.status = 'Active') THEN
+      v_matched := private.crm_eval_workflow_conditions(v_wf.conditions, to_jsonb(NEW));
+      v_executed := '[]'::JSONB;
+      v_branch := CASE WHEN v_matched THEN 'yes' ELSE 'no' END;
+      v_actions := CASE
+        WHEN jsonb_array_length(COALESCE(v_wf.branch_actions -> v_branch, '[]'::JSONB)) > 0 THEN v_wf.branch_actions -> v_branch
+        WHEN v_matched THEN COALESCE(v_wf.actions, '[]'::JSONB)
+        ELSE '[]'::JSONB
+      END;
+
+      BEGIN
+        FOR v_action IN SELECT * FROM jsonb_array_elements(v_actions) LOOP
+          IF (v_action ->> 'type') = 'assign_owner' AND NULLIF(btrim(COALESCE(v_action ->> 'user_id', '')), '') IS NOT NULL THEN
+            v_owner := (v_action ->> 'user_id')::UUID;
+            IF NOT EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id = NEW.company_id AND m.user_id = v_owner AND m.status = 'Active')
+               OR NOT public.crm_is_eligible_crm_owner(NEW.company_id, v_owner, 'crm.leads.write') THEN
+              RAISE EXCEPTION 'Target owner is not an active eligible CRM lead owner in this company';
+            END IF;
             UPDATE public.crm_leads SET assigned_user_id = v_owner WHERE id = NEW.id;
             NEW.assigned_user_id := v_owner;
             v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'assign_owner', 'user_id', v_owner));
+          ELSIF (v_action ->> 'type') = 'update_status' AND (v_action ->> 'value') IN ('New', 'Contacted', 'Qualified', 'Unqualified') THEN
+            UPDATE public.crm_leads SET status = v_action ->> 'value' WHERE id = NEW.id AND status <> 'Converted';
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'update_status', 'value', v_action ->> 'value'));
+          ELSIF (v_action ->> 'type') = 'create_task' THEN
+            INSERT INTO public.crm_activities (company_id, lead_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
+            VALUES (
+              NEW.company_id, NEW.id, COALESCE(NEW.assigned_user_id, v_wf.created_by),
+              'Task', COALESCE(NULLIF(v_action ->> 'subject', ''), 'Follow up: ' || COALESCE(NEW.business_name, NEW.full_name)),
+              'Created automatically by workflow: ' || v_wf.name,
+              now() + make_interval(days => COALESCE(v_wf.followup_delay_days, 3)),
+              v_wf.created_by
+            );
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'create_task'));
+          ELSIF (v_action ->> 'type') = 'notify_owner' AND NEW.assigned_user_id IS NOT NULL THEN
+            INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
+            VALUES (NEW.company_id, NEW.assigned_user_id, v_wf.name, COALESCE(NULLIF(v_action ->> 'message', ''), 'Lead updated: ' || NEW.full_name), '/app/crm/leads/' || NEW.id::TEXT, 'workflow');
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'notify_owner'));
           END IF;
-        ELSIF (v_action ->> 'type') = 'update_status' AND (v_action ->> 'value') IN ('New', 'Contacted', 'Qualified', 'Unqualified') THEN
-          UPDATE public.crm_leads SET status = v_action ->> 'value' WHERE id = NEW.id AND status <> 'Converted';
-          v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'update_status', 'value', v_action ->> 'value'));
-        ELSIF (v_action ->> 'type') = 'create_task' THEN
-          INSERT INTO public.crm_activities (company_id, lead_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
-          VALUES (
-            NEW.company_id, NEW.id, COALESCE(NEW.assigned_user_id, v_wf.created_by),
-            'Task', COALESCE(NULLIF(v_action ->> 'subject', ''), 'Follow up: ' || COALESCE(NEW.business_name, NEW.full_name)),
-            'Created automatically by workflow: ' || v_wf.name,
-            now() + make_interval(days => COALESCE(v_wf.followup_delay_days, 3)),
-            v_wf.created_by
-          );
-          v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'create_task'));
-        ELSIF (v_action ->> 'type') = 'notify_owner' AND NEW.assigned_user_id IS NOT NULL THEN
+        END LOOP;
+
+        IF v_wf.notify_owner AND NEW.assigned_user_id IS NOT NULL AND v_matched THEN
           INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
-          VALUES (NEW.company_id, NEW.assigned_user_id, v_wf.name, COALESCE(NULLIF(v_action ->> 'message', ''), 'Lead updated: ' || NEW.full_name), '/app/crm/leads/' || NEW.id::TEXT, 'workflow');
-          v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'notify_owner'));
+          VALUES (NEW.company_id, NEW.assigned_user_id, 'Workflow triggered: ' || v_wf.name, 'Matched lead ' || COALESCE(NEW.business_name, NEW.full_name), '/app/crm/leads/' || NEW.id::TEXT, 'workflow');
         END IF;
-      END LOOP;
 
-      IF v_wf.notify_owner AND NEW.assigned_user_id IS NOT NULL AND v_matched THEN
-        INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
-        VALUES (NEW.company_id, NEW.assigned_user_id, 'Workflow triggered: ' || v_wf.name, 'Matched lead ' || COALESCE(NEW.business_name, NEW.full_name), '/app/crm/leads/' || NEW.id::TEXT, 'workflow');
-      END IF;
+        IF v_wf.create_followup_if_no_response AND v_matched THEN
+          INSERT INTO public.crm_activities (company_id, lead_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
+          VALUES (NEW.company_id, NEW.id, COALESCE(NEW.assigned_user_id, v_wf.created_by), 'Task', 'Follow up if no response: ' || COALESCE(NEW.business_name, NEW.full_name), 'Scheduled by workflow: ' || v_wf.name, now() + make_interval(days => v_wf.followup_delay_days), v_wf.created_by);
+        END IF;
 
-      IF v_wf.create_followup_if_no_response AND v_matched THEN
-        INSERT INTO public.crm_activities (company_id, lead_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
-        VALUES (NEW.company_id, NEW.id, COALESCE(NEW.assigned_user_id, v_wf.created_by), 'Task', 'Follow up if no response: ' || COALESCE(NEW.business_name, NEW.full_name), 'Scheduled by workflow: ' || v_wf.name, now() + make_interval(days => v_wf.followup_delay_days), v_wf.created_by);
-      END IF;
-
-      INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, actions_executed)
-      VALUES (NEW.company_id, v_wf.id, 'lead', NEW.id, v_event, v_branch, 'succeeded', v_executed);
-    EXCEPTION WHEN OTHERS THEN
-      INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, error_message)
-      VALUES (NEW.company_id, v_wf.id, 'lead', NEW.id, v_event, v_branch, 'failed', SQLERRM);
-    END;
-  END LOOP;
+        INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, actions_executed)
+        VALUES (NEW.company_id, v_wf.id, 'lead', NEW.id, v_event, v_branch, 'succeeded', v_executed);
+      EXCEPTION WHEN OTHERS THEN
+        INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, error_message)
+        VALUES (NEW.company_id, v_wf.id, 'lead', NEW.id, v_event, v_branch, 'failed', SQLERRM);
+      END;
+    END LOOP;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM set_config('tsflow.in_crm_workflow', '0', true);
+    RAISE;
+  END;
 
   PERFORM set_config('tsflow.in_crm_workflow', '0', true);
   RETURN NEW;
@@ -556,7 +961,119 @@ CREATE TRIGGER crm_leads_run_workflows
   AFTER INSERT OR UPDATE ON public.crm_leads
   FOR EACH ROW EXECUTE FUNCTION public.crm_run_lead_workflows();
 
--- Deal workflow trigger
+-- Contact workflow trigger (supports contact_created and contact assignment rules)
+CREATE OR REPLACE FUNCTION public.crm_run_contact_workflows()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_wf public.crm_workflows%ROWTYPE;
+  v_matched BOOLEAN;
+  v_branch TEXT;
+  v_actions JSONB;
+  v_action JSONB;
+  v_executed JSONB;
+  v_owner UUID;
+  v_assigned UUID;
+BEGIN
+  IF current_setting('tsflow.in_crm_workflow', true) = '1' THEN
+    RETURN NEW;
+  END IF;
+  PERFORM set_config('tsflow.in_crm_workflow', '1', true);
+
+  BEGIN
+    IF NEW.assigned_user_id IS NULL THEN
+      v_assigned := private.crm_apply_assignment_rule(NEW.company_id, 'contacts', NEW.id, to_jsonb(NEW), NEW.created_by);
+      IF v_assigned IS NOT NULL THEN
+        NEW.assigned_user_id := v_assigned;
+      END IF;
+    END IF;
+
+    FOR v_wf IN
+      SELECT * FROM public.crm_workflows
+      WHERE company_id = NEW.company_id AND is_active = true AND trigger_event = 'contact_created'
+      ORDER BY created_at ASC, id ASC
+    LOOP
+      IF NOT v_wf.allow_reentry AND EXISTS (
+        SELECT 1 FROM public.crm_workflow_runs
+        WHERE company_id = NEW.company_id AND workflow_id = v_wf.id AND entity_id = NEW.id AND status = 'succeeded'
+      ) THEN
+        CONTINUE;
+      END IF;
+
+      v_matched := private.crm_eval_workflow_conditions(v_wf.conditions, to_jsonb(NEW));
+      v_executed := '[]'::JSONB;
+      v_branch := CASE WHEN v_matched THEN 'yes' ELSE 'no' END;
+      v_actions := CASE
+        WHEN jsonb_array_length(COALESCE(v_wf.branch_actions -> v_branch, '[]'::JSONB)) > 0 THEN v_wf.branch_actions -> v_branch
+        WHEN v_matched THEN COALESCE(v_wf.actions, '[]'::JSONB)
+        ELSE '[]'::JSONB
+      END;
+
+      BEGIN
+        FOR v_action IN SELECT * FROM jsonb_array_elements(v_actions) LOOP
+          IF (v_action ->> 'type') = 'assign_owner' AND NULLIF(btrim(COALESCE(v_action ->> 'user_id', '')), '') IS NOT NULL THEN
+            v_owner := (v_action ->> 'user_id')::UUID;
+            IF NOT EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id = NEW.company_id AND m.user_id = v_owner AND m.status = 'Active')
+               OR NOT public.crm_is_eligible_crm_owner(NEW.company_id, v_owner, 'crm.contacts.write') THEN
+              RAISE EXCEPTION 'Target owner is not an active eligible CRM contact owner in this company';
+            END IF;
+            UPDATE public.crm_contacts SET assigned_user_id = v_owner WHERE id = NEW.id;
+            NEW.assigned_user_id := v_owner;
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'assign_owner', 'user_id', v_owner));
+          ELSIF (v_action ->> 'type') = 'create_task' THEN
+            INSERT INTO public.crm_activities (company_id, contact_id, customer_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
+            VALUES (
+              NEW.company_id, NEW.id, NEW.customer_id, COALESCE(NEW.assigned_user_id, v_wf.created_by),
+              'Task', COALESCE(NULLIF(v_action ->> 'subject', ''), 'Follow up with contact: ' || NEW.full_name),
+              'Created automatically by workflow: ' || v_wf.name,
+              now() + make_interval(days => COALESCE(v_wf.followup_delay_days, 3)),
+              v_wf.created_by
+            );
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'create_task'));
+          ELSIF (v_action ->> 'type') = 'notify_owner' AND NEW.assigned_user_id IS NOT NULL THEN
+            INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
+            VALUES (NEW.company_id, NEW.assigned_user_id, v_wf.name, COALESCE(NULLIF(v_action ->> 'message', ''), 'New contact: ' || NEW.full_name), '/app/crm/contacts/' || NEW.id::TEXT, 'workflow');
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'notify_owner'));
+          END IF;
+        END LOOP;
+
+        IF v_wf.notify_owner AND NEW.assigned_user_id IS NOT NULL AND v_matched THEN
+          INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
+          VALUES (NEW.company_id, NEW.assigned_user_id, 'Workflow triggered: ' || v_wf.name, 'New contact ' || NEW.full_name, '/app/crm/contacts/' || NEW.id::TEXT, 'workflow');
+        END IF;
+
+        IF v_wf.create_followup_if_no_response AND v_matched THEN
+          INSERT INTO public.crm_activities (company_id, contact_id, customer_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
+          VALUES (NEW.company_id, NEW.id, NEW.customer_id, COALESCE(NEW.assigned_user_id, v_wf.created_by), 'Task', 'Follow up with contact: ' || NEW.full_name, 'Scheduled by workflow: ' || v_wf.name, now() + make_interval(days => v_wf.followup_delay_days), v_wf.created_by);
+        END IF;
+
+        INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, actions_executed)
+        VALUES (NEW.company_id, v_wf.id, 'contact', NEW.id, 'contact_created', v_branch, 'succeeded', v_executed);
+      EXCEPTION WHEN OTHERS THEN
+        INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, error_message)
+        VALUES (NEW.company_id, v_wf.id, 'contact', NEW.id, 'contact_created', v_branch, 'failed', SQLERRM);
+      END;
+    END LOOP;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM set_config('tsflow.in_crm_workflow', '0', true);
+    RAISE;
+  END;
+
+  PERFORM set_config('tsflow.in_crm_workflow', '0', true);
+  RETURN NEW;
+END $$;
+
+REVOKE ALL ON FUNCTION public.crm_run_contact_workflows() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS crm_contacts_run_workflows ON public.crm_contacts;
+CREATE TRIGGER crm_contacts_run_workflows
+  AFTER INSERT ON public.crm_contacts
+  FOR EACH ROW EXECUTE FUNCTION public.crm_run_contact_workflows();
+
+-- Deal workflow trigger (with condition evaluation, yes/no branches, reentry guard & stage requirements)
 CREATE OR REPLACE FUNCTION public.crm_run_deal_workflows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -566,37 +1083,125 @@ AS $$
 DECLARE
   v_event TEXT;
   v_wf public.crm_workflows%ROWTYPE;
+  v_matched BOOLEAN;
+  v_branch TEXT;
+  v_actions JSONB;
+  v_action JSONB;
+  v_executed JSONB;
+  v_owner UUID;
+  v_stage_name TEXT;
+  v_record JSONB;
+  v_target_stage_id UUID;
+  v_req RECORD;
 BEGIN
   IF current_setting('tsflow.in_crm_workflow', true) = '1' THEN
     RETURN NEW;
   END IF;
   PERFORM set_config('tsflow.in_crm_workflow', '1', true);
-  v_event := CASE WHEN TG_OP = 'INSERT' THEN 'deal_created' ELSE 'deal_stage_changed' END;
-  IF TG_OP = 'UPDATE' AND NEW.stage_id IS NOT DISTINCT FROM OLD.stage_id THEN
-    PERFORM set_config('tsflow.in_crm_workflow', '0', true);
-    RETURN NEW;
-  END IF;
 
-  FOR v_wf IN
-    SELECT * FROM public.crm_workflows
-    WHERE company_id = NEW.company_id AND is_active = true AND trigger_event = v_event
-  LOOP
-    BEGIN
-      IF v_wf.notify_owner THEN
-        INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
-        VALUES (NEW.company_id, NEW.owner_id, 'Workflow: ' || v_wf.name, 'Deal triggered: ' || NEW.title, '/app/crm/deals/' || NEW.id::TEXT, 'workflow');
+  BEGIN
+    v_event := CASE WHEN TG_OP = 'INSERT' THEN 'deal_created' ELSE 'deal_stage_changed' END;
+    IF TG_OP = 'UPDATE' AND NEW.stage_id IS NOT DISTINCT FROM OLD.stage_id THEN
+      PERFORM set_config('tsflow.in_crm_workflow', '0', true);
+      RETURN NEW;
+    END IF;
+
+    SELECT s.name INTO v_stage_name FROM public.crm_pipeline_stages s WHERE s.id = NEW.stage_id AND s.company_id = NEW.company_id;
+    v_record := to_jsonb(NEW) || jsonb_build_object('stage_name', COALESCE(v_stage_name, ''));
+
+    FOR v_wf IN
+      SELECT * FROM public.crm_workflows
+      WHERE company_id = NEW.company_id AND is_active = true AND trigger_event = v_event
+      ORDER BY created_at ASC, id ASC
+    LOOP
+      IF NOT v_wf.allow_reentry AND EXISTS (
+        SELECT 1 FROM public.crm_workflow_runs
+        WHERE company_id = NEW.company_id AND workflow_id = v_wf.id AND entity_id = NEW.id AND status = 'succeeded'
+      ) THEN
+        CONTINUE;
       END IF;
-      IF v_wf.create_followup_if_no_response THEN
-        INSERT INTO public.crm_activities (company_id, deal_id, customer_id, contact_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
-        VALUES (NEW.company_id, NEW.id, NEW.account_id, NEW.contact_id, NEW.owner_id, 'Task', 'Follow up on deal: ' || NEW.title, 'Scheduled by workflow: ' || v_wf.name, now() + make_interval(days => v_wf.followup_delay_days), v_wf.created_by);
-      END IF;
-      INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, actions_executed)
-      VALUES (NEW.company_id, v_wf.id, 'deal', NEW.id, v_event, 'yes', 'succeeded', '[]'::JSONB);
-    EXCEPTION WHEN OTHERS THEN
-      INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, error_message)
-      VALUES (NEW.company_id, v_wf.id, 'deal', NEW.id, v_event, 'yes', 'failed', SQLERRM);
-    END;
-  END LOOP;
+
+      v_matched := private.crm_eval_workflow_conditions(v_wf.conditions, v_record);
+      v_executed := '[]'::JSONB;
+      v_branch := CASE WHEN v_matched THEN 'yes' ELSE 'no' END;
+      v_actions := CASE
+        WHEN jsonb_array_length(COALESCE(v_wf.branch_actions -> v_branch, '[]'::JSONB)) > 0 THEN v_wf.branch_actions -> v_branch
+        WHEN v_matched THEN COALESCE(v_wf.actions, '[]'::JSONB)
+        ELSE '[]'::JSONB
+      END;
+
+      BEGIN
+        FOR v_action IN SELECT * FROM jsonb_array_elements(v_actions) LOOP
+          IF (v_action ->> 'type') = 'assign_owner' AND NULLIF(btrim(COALESCE(v_action ->> 'user_id', '')), '') IS NOT NULL THEN
+            v_owner := (v_action ->> 'user_id')::UUID;
+            IF NOT EXISTS (SELECT 1 FROM public.company_members m WHERE m.company_id = NEW.company_id AND m.user_id = v_owner AND m.status = 'Active')
+               OR NOT public.crm_is_eligible_crm_owner(NEW.company_id, v_owner, 'crm.deals.write') THEN
+              RAISE EXCEPTION 'Target owner is not an active eligible CRM deal owner in this company';
+            END IF;
+            UPDATE public.crm_deals SET owner_id = v_owner WHERE id = NEW.id;
+            NEW.owner_id := v_owner;
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'assign_owner', 'user_id', v_owner));
+          ELSIF (v_action ->> 'type') = 'update_stage' AND NULLIF(btrim(COALESCE(v_action ->> 'stage_id', '')), '') IS NOT NULL THEN
+            v_target_stage_id := (v_action ->> 'stage_id')::UUID;
+            IF NOT EXISTS (
+              SELECT 1 FROM public.crm_pipeline_stages s
+              WHERE s.id = v_target_stage_id AND s.company_id = NEW.company_id AND s.pipeline_id = NEW.pipeline_id AND s.is_active = true
+            ) THEN
+              RAISE EXCEPTION 'Target deal stage is invalid for this pipeline';
+            END IF;
+            SELECT * INTO v_req FROM public.crm_pipeline_stage_requirements r WHERE r.company_id = NEW.company_id AND r.stage_id = v_target_stage_id;
+            IF FOUND THEN
+              IF v_req.require_amount_gt_zero AND COALESCE(NEW.amount, 0) <= 0 THEN
+                RAISE EXCEPTION 'Stage transition requires deal amount greater than zero';
+              END IF;
+              IF v_req.require_expected_close_date AND NEW.expected_close_date IS NULL THEN
+                RAISE EXCEPTION 'Stage transition requires an expected close date';
+              END IF;
+              IF v_req.require_contact AND NEW.contact_id IS NULL THEN
+                RAISE EXCEPTION 'Stage transition requires a linked contact';
+              END IF;
+            END IF;
+            UPDATE public.crm_deals SET stage_id = v_target_stage_id WHERE id = NEW.id;
+            NEW.stage_id := v_target_stage_id;
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'update_stage', 'stage_id', v_target_stage_id));
+          ELSIF (v_action ->> 'type') = 'create_task' THEN
+            INSERT INTO public.crm_activities (company_id, deal_id, customer_id, contact_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
+            VALUES (
+              NEW.company_id, NEW.id, NEW.account_id, NEW.contact_id, NEW.owner_id,
+              'Task', COALESCE(NULLIF(v_action ->> 'subject', ''), 'Follow up on deal: ' || NEW.title),
+              'Created automatically by workflow: ' || v_wf.name,
+              now() + make_interval(days => COALESCE(v_wf.followup_delay_days, 3)),
+              v_wf.created_by
+            );
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'create_task'));
+          ELSIF (v_action ->> 'type') = 'notify_owner' THEN
+            INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
+            VALUES (NEW.company_id, NEW.owner_id, v_wf.name, COALESCE(NULLIF(v_action ->> 'message', ''), 'Deal updated: ' || NEW.title), '/app/crm/deals/' || NEW.id::TEXT, 'workflow');
+            v_executed := v_executed || jsonb_build_array(jsonb_build_object('type', 'notify_owner'));
+          END IF;
+        END LOOP;
+
+        IF v_wf.notify_owner AND v_matched THEN
+          INSERT INTO public.crm_in_app_notifications (company_id, recipient_user_id, title, body, route, category)
+          VALUES (NEW.company_id, NEW.owner_id, 'Workflow: ' || v_wf.name, 'Deal triggered: ' || NEW.title, '/app/crm/deals/' || NEW.id::TEXT, 'workflow');
+        END IF;
+
+        IF v_wf.create_followup_if_no_response AND v_matched THEN
+          INSERT INTO public.crm_activities (company_id, deal_id, customer_id, contact_id, assigned_user_id, activity_type, subject, details, due_at, created_by)
+          VALUES (NEW.company_id, NEW.id, NEW.account_id, NEW.contact_id, NEW.owner_id, 'Task', 'Follow up on deal: ' || NEW.title, 'Scheduled by workflow: ' || v_wf.name, now() + make_interval(days => v_wf.followup_delay_days), v_wf.created_by);
+        END IF;
+
+        INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, actions_executed)
+        VALUES (NEW.company_id, v_wf.id, 'deal', NEW.id, v_event, v_branch, 'succeeded', v_executed);
+      EXCEPTION WHEN OTHERS THEN
+        INSERT INTO public.crm_workflow_runs (company_id, workflow_id, entity_type, entity_id, trigger_event, branch_taken, status, error_message)
+        VALUES (NEW.company_id, v_wf.id, 'deal', NEW.id, v_event, v_branch, 'failed', SQLERRM);
+      END;
+    END LOOP;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM set_config('tsflow.in_crm_workflow', '0', true);
+    RAISE;
+  END;
 
   PERFORM set_config('tsflow.in_crm_workflow', '0', true);
   RETURN NEW;
