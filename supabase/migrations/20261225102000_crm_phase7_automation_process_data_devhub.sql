@@ -155,7 +155,7 @@ CREATE INDEX IF NOT EXISTS crm_recycle_bin_company_idx
 
 CREATE TABLE IF NOT EXISTS public.crm_retention_policies (
   company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
-  module_key TEXT NOT NULL CHECK (module_key IN ('leads', 'contacts', 'deals', 'activities', 'recycle_bin', 'workflow_runs')),
+  module_key TEXT NOT NULL CHECK (module_key IN ('contacts', 'recycle_bin', 'workflow_runs', 'webhook_deliveries')),
   retain_days INTEGER NOT NULL CHECK (retain_days BETWEEN 30 AND 3650),
   auto_archive BOOLEAN NOT NULL DEFAULT false,
   updated_by UUID REFERENCES auth.users(id),

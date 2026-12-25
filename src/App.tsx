@@ -58,6 +58,7 @@ import CrmAccounts from "./pages/tenant/crm/CrmAccounts";
 import CrmAccountDetails from "./pages/tenant/crm/CrmAccountDetails";
 import CrmReports from "./pages/tenant/crm/CrmReports";
 import CrmAutomation from "./pages/tenant/crm/CrmAutomation";
+import PublicWebform from "./pages/PublicWebform";
 
 import AdminOverview from "./pages/admin/Overview";
 import AdminCompanies from "./pages/admin/Companies";
@@ -94,6 +95,7 @@ const App = () => (
             <Route path="/auth/confirm" element={<ConfirmSignup />} />
             <Route path="/auth/mfa" element={<Mfa />} />
             <Route path="/api-docs" element={<ApiDocs />} />
+            <Route path="/forms/:id" element={<PublicWebform />} />
             <Route path="/sla" element={<SLA />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
             <Route path="/insights" element={<InsightsPage />} />

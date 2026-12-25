@@ -120,6 +120,15 @@ const CHANNEL_CATALOG: Array<{ key: CrmChannelConnection["channel_key"]; label: 
   { key: "portals", label: "Customer Portal", description: "Self-service portal for approved accounts to view invoices and updates.", providers: "TS-Flow Tenant Portal" },
 ];
 
+const WEBHOOK_EVENTS = ["lead.created", "lead.updated", "lead.status_changed", "contact.created", "contact.updated", "deal.created", "deal.updated", "deal.stage_changed"];
+
+const RETENTION_RULES: Array<{ key: CrmRetentionPolicy["module_key"]; label: string; effect: string }> = [
+  { key: "contacts", label: "Dormant contacts", effect: "Marks contacts inactive when they have had no changes, activities or open deals" },
+  { key: "recycle_bin", label: "Recycle bin", effect: "Permanently deletes notes that can still be restored" },
+  { key: "workflow_runs", label: "Workflow history", effect: "Deletes old run history" },
+  { key: "webhook_deliveries", label: "Webhook history", effect: "Deletes completed and failed delivery records" },
+];
+
 const DATA_MODEL_SUMMARY = [
   { table: "crm_leads", desc: "Inbound prospects, scoring metadata, source, status, conversion links" },
   { table: "crm_contacts", desc: "Individual people linked to canonical customer accounts" },
@@ -231,7 +240,9 @@ function CrmSetupContent() {
   // Developer Hub state
   const [whName, setWhName] = useState("");
   const [whUrl, setWhUrl] = useState("");
-  const [whEvents, setWhEvents] = useState("lead.created, deal.stage_changed");
+  const [whEvents, setWhEvents] = useState<string[]>(["lead.created"]);
+  const [webhookSecretOnce, setWebhookSecretOnce] = useState<string | null>(null);
+  const [retentionDays, setRetentionDays] = useState<Record<string, number>>({});
   const [tokName, setTokName] = useState("");
   const [tokScopes, setTokScopes] = useState("crm.read");
   const [createdTokenOnce, setCreatedTokenOnce] = useState<string | null>(null);
@@ -627,24 +638,58 @@ function CrmSetupContent() {
       if (!companyId || !user || whName.trim().length < 2 || !whUrl.trim()) throw new Error("Webhook name and HTTPS URL are required.");
       const validated = validateWebhookTargetUrl(whUrl);
       if (!validated.ok) throw new Error((validated as { ok: false; reason: string }).reason);
-      const eventTypes = whEvents.split(",").map((s) => s.trim()).filter(Boolean);
-      const { error } = await supabase.from("crm_webhooks").insert({
+      if (whEvents.length === 0) throw new Error("Choose at least one event.");
+      const { data: created, error } = await supabase.from("crm_webhooks").insert({
         company_id: companyId,
         name: whName.trim(),
         target_url: validated.url.toString(),
-        event_types: eventTypes.length ? eventTypes : ["lead.created"],
+        event_types: whEvents,
         is_active: true,
         created_by: user.id,
-      });
+      }).select("id").single();
       if (error) throw error;
+      const secret = await supabase.rpc("crm_rotate_webhook_secret", { _webhook_id: created.id });
+      if (secret.error) throw secret.error;
+      return secret.data as string;
     },
-    onSuccess: async () => {
+    onSuccess: async (secret) => {
+      setWebhookSecretOnce(secret);
       setWhName("");
       setWhUrl("");
-      toast.success("Webhook registered.");
+      toast.success("Webhook registered. Copy its signing secret now.");
       await qc.invalidateQueries({ queryKey: ["crm-webhooks", companyId] });
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not register webhook."),
+  });
+
+  const updateWebhook = useMutation({
+    mutationFn: async (change: { id: string; is_active?: boolean; rotate?: boolean; remove?: boolean }) => {
+      if (!companyId) throw new Error("No active company.");
+      if (change.rotate) {
+        const { data, error } = await supabase.rpc("crm_rotate_webhook_secret", { _webhook_id: change.id });
+        if (error) throw error;
+        return data as string;
+      }
+      const table = supabase.from("crm_webhooks");
+      const { error } = await (change.remove ? table.delete() : table.update({ is_active: change.is_active })).eq("company_id", companyId).eq("id", change.id);
+      if (error) throw error;
+      return null;
+    },
+    onSuccess: async (secret) => {
+      if (secret) setWebhookSecretOnce(secret);
+      await qc.invalidateQueries({ queryKey: ["crm-webhooks", companyId] });
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not update the webhook."),
+  });
+
+  const toggleWebform = useMutation({
+    mutationFn: async ({ id, active }: { id: string; active: boolean }) => {
+      if (!companyId) throw new Error("No active company.");
+      const { error } = await supabase.from("crm_webforms").update({ is_active: active }).eq("company_id", companyId).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm-webforms", companyId] }),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not update the webform."),
   });
 
   const createApiToken = useMutation({
@@ -1228,7 +1273,7 @@ function CrmSetupContent() {
                 <Card className="space-y-4 p-5">
                   <div>
                     <h2 className="font-semibold">Create lead capture webform</h2>
-                    <p className="text-xs text-muted-foreground">Define capture forms stored in <code className="rounded bg-muted px-1">crm_webforms</code>. Definitions only: the public submission endpoint is not built yet, so forms cannot receive leads.</p>
+                    <p className="text-xs text-muted-foreground">Define capture forms stored in <code className="rounded bg-muted px-1">crm_webforms</code>. Each active form has a public page. Submissions become leads and go through your assignment rules.</p>
                   </div>
                   <div className="grid gap-3 md:grid-cols-3">
                     <Input placeholder="Form name" value={wfName} onChange={(e) => setWfName(e.target.value)} />
@@ -1255,7 +1300,7 @@ function CrmSetupContent() {
                         <th className="px-4 py-3">Source</th>
                         <th className="px-4 py-3">CAPTCHA</th>
                         <th className="px-4 py-3">Submissions</th>
-                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Accepting submissions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1265,7 +1310,12 @@ function CrmSetupContent() {
                           <td className="px-4 py-3">{f.default_source}</td>
                           <td className="px-4 py-3">{f.require_captcha ? "Required" : "Optional"}</td>
                           <td className="px-4 py-3">{f.submissions_count}</td>
-                          <td className="px-4 py-3"><Badge variant={f.is_active ? "default" : "secondary"}>{f.is_active ? "Active" : "Paused"}</Badge></td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <Switch checked={f.is_active} disabled={toggleWebform.isPending} onCheckedChange={(active) => toggleWebform.mutate({ id: f.id, active })} aria-label={`Accept submissions for ${f.name}`} />
+                              {f.is_active && <a className="text-primary hover:underline" href={`/forms/${f.id}`} target="_blank" rel="noreferrer">Open form</a>}
+                            </div>
+                          </td>
                         </tr>
                       ))}
                       {(webformsQuery.data?.rows ?? []).length === 0 && (
@@ -1706,25 +1756,31 @@ function CrmSetupContent() {
             {/* Retention Policies */}
             <Card className="space-y-3 p-5">
               <h2 className="font-semibold">Data Retention Policies</h2>
-              <p className="text-xs text-muted-foreground">Recorded for your compliance records. Automatic archiving is not running yet: no data is removed by these settings.</p>
+              <p className="text-xs text-muted-foreground">Runs every night for the rules you switch on. Leads, deals and activities are never removed automatically.</p>
               <div className="grid gap-3 md:grid-cols-2">
-                {(["leads", "contacts", "deals", "activities"] as const).map((mod) => {
+                {RETENTION_RULES.map(({ key: mod, label, effect }) => {
                   const existing = (retentionQuery.data?.rows ?? []).find((r) => r.module_key === mod);
                   return (
                     <div key={mod} className="flex items-center justify-between gap-3 rounded border p-3 text-sm">
                       <div>
-                        <p className="font-medium capitalize">{mod}</p>
-                        <p className="text-xs text-muted-foreground">{existing ? `${existing.retain_days} days · auto-archive ${existing.auto_archive ? "on" : "off"}` : "Default (retain indefinitely)"}</p>
+                        <p className="font-medium">{label}</p>
+                        <p className="text-xs text-muted-foreground">{effect}.</p>
+                        {existing?.last_run_at && <p className="text-xs text-muted-foreground">Last run {new Date(existing.last_run_at).toLocaleDateString()}: {existing.last_affected ?? 0} affected</p>}
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={saveRetention.isPending || retentionQuery.data?.migrationPending}
-                        onClick={() => saveRetention.mutate({ module_key: mod, retain_days: existing?.retain_days ?? 365, auto_archive: !(existing?.auto_archive ?? false) })}
-                      >
-                        <Switch checked={Boolean(existing?.auto_archive)} className="mr-2 pointer-events-none" />
-                        365d
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Input
+                          type="number" min={30} max={3650} className="h-8 w-20" aria-label={`Days to keep: ${label}`}
+                          value={retentionDays[mod] ?? existing?.retain_days ?? 365}
+                          onChange={(e) => setRetentionDays((days) => ({ ...days, [mod]: Number(e.target.value) }))}
+                        />
+                        <span className="text-xs text-muted-foreground">days</span>
+                        <Switch
+                          checked={Boolean(existing?.auto_archive)}
+                          disabled={saveRetention.isPending || retentionQuery.data?.migrationPending}
+                          onCheckedChange={(on) => saveRetention.mutate({ module_key: mod, retain_days: retentionDays[mod] ?? existing?.retain_days ?? 365, auto_archive: on })}
+                          aria-label={`Apply retention: ${label}`}
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -1742,12 +1798,19 @@ function CrmSetupContent() {
             <Card className="space-y-4 p-5">
               <div>
                 <h2 className="flex items-center gap-2 font-semibold"><Webhook className="h-4 w-4 text-primary" /> Webhooks</h2>
-                <p className="text-xs text-muted-foreground">Register public HTTPS endpoints. Event delivery is not switched on yet: no events are sent to these addresses.</p>
+                <p className="text-xs text-muted-foreground">Changes are sent as signed HTTPS POST requests, usually within a minute, and retried up to 6 times. Verify the X-TSFlow-Signature header with the signing secret.</p>
               </div>
               <div className="grid gap-3 md:grid-cols-3">
                 <Input placeholder="Webhook name" value={whName} onChange={(e) => setWhName(e.target.value)} />
                 <Input placeholder="https://example.com/crm-hook" value={whUrl} onChange={(e) => setWhUrl(e.target.value)} />
-                <Input placeholder="lead.created, deal.stage_changed" value={whEvents} onChange={(e) => setWhEvents(e.target.value)} />
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-2">
+                {WEBHOOK_EVENTS.map((event) => (
+                  <label key={event} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={whEvents.includes(event)} onChange={(e) => setWhEvents((current) => e.target.checked ? [...current, event] : current.filter((item) => item !== event))} />
+                    {event}
+                  </label>
+                ))}
               </div>
               <Button size="sm" disabled={createWebhook.isPending || webhooksQuery.data?.migrationPending} onClick={() => createWebhook.mutate()}>
                 <Plus className="mr-1.5 h-4 w-4" /> Register webhook
@@ -1760,13 +1823,30 @@ function CrmSetupContent() {
                         <p className="font-medium">{wh.name}</p>
                         <p className="text-xs text-muted-foreground">{wh.target_url} · {wh.event_types.join(", ")}</p>
                       </div>
-                      <Badge variant={wh.is_active ? "default" : "secondary"}>{wh.is_active ? "Active" : "Paused"}</Badge>
+                      <div className="flex items-center gap-2">
+                        <Switch checked={wh.is_active} disabled={updateWebhook.isPending} onCheckedChange={(active) => updateWebhook.mutate({ id: wh.id, is_active: active })} aria-label={`Deliver events to ${wh.name}`} />
+                        <Button size="sm" variant="outline" disabled={updateWebhook.isPending} onClick={() => updateWebhook.mutate({ id: wh.id, rotate: true })}>New secret</Button>
+                        <Button size="sm" variant="outline" aria-label={`Delete ${wh.name}`} disabled={updateWebhook.isPending} onClick={() => updateWebhook.mutate({ id: wh.id, remove: true })}><Trash2 className="h-3.5 w-3.5" /></Button>
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
               {(deliveriesQuery.data?.rows ?? []).length > 0 && (
-                <p className="text-xs text-muted-foreground">Recent delivery attempts logged: {deliveriesQuery.data?.rows.length}</p>
+                <ul className="space-y-1 text-xs">
+                  {(deliveriesQuery.data?.rows ?? []).slice(0, 10).map((d) => (
+                    <li key={d.id} className="flex flex-wrap gap-2 text-muted-foreground">
+                      <Badge variant={d.status === "succeeded" ? "default" : d.status === "failed" ? "destructive" : "secondary"}>{d.status}</Badge>
+                      <span>{d.event_type} · {new Date(d.created_at).toLocaleString()} · {d.attempts} attempt{d.attempts === 1 ? "" : "s"}{d.error_message ? ` · ${d.error_message}` : ""}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {webhookSecretOnce && (
+                <div className="space-y-1 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-xs dark:border-emerald-800 dark:bg-emerald-950/30">
+                  <p className="font-medium">Signing secret (shown once)</p>
+                  <code className="break-all font-mono">{webhookSecretOnce}</code>
+                </div>
               )}
             </Card>
 
@@ -1774,7 +1854,7 @@ function CrmSetupContent() {
             <Card className="space-y-4 p-5">
               <div>
                 <h2 className="flex items-center gap-2 font-semibold"><KeyRound className="h-4 w-4 text-primary" /> API Tokens</h2>
-                <p className="text-xs text-muted-foreground">Only a hash is stored; the token is shown once. The public CRM API is not available yet, so tokens cannot be used until it ships.</p>
+                <p className="text-xs text-muted-foreground">Shown once. Use it as a Bearer token on GET /api/crm/leads, /contacts or /deals (crm.read) and POST /api/crm/leads (crm.write).</p>
               </div>
               <div className="grid gap-3 md:grid-cols-2">
                 <Input placeholder="Token name (e.g. ERP Sync)" value={tokName} onChange={(e) => setTokName(e.target.value)} />

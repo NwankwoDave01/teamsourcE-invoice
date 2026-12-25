@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 const url = process.env.CRM_TEST_URL;
@@ -2170,13 +2171,13 @@ try {
       ["crm_workflow_runs", { company_id: ent.a, entity_type: "lead", entity_id: randomUUID(), trigger_event: "x", status: "succeeded" }],
       ["crm_import_jobs", { company_id: ent.a, module_key: "leads", file_name: "x", imported_rows: 9, created_by: ent.admin.id }],
       ["crm_in_app_notifications", { company_id: ent.a, recipient_user_id: ent.admin.id, title: "forged" }],
-      ["crm_webhook_deliveries", { company_id: ent.a, webhook_id: randomUUID(), event_type: "x", success: true }],
+      ["crm_webhook_deliveries", { company_id: ent.a, webhook_id: randomUUID(), event_type: "lead.created", success: true }],
     ]) denied(await ent.admin.client.from(table).insert(row), `A forged ${table} row`);
 
     // The exact column lists and ordering the application requests.
     must(await ent.admin.client.from("crm_webhooks").select("id,company_id,name,target_url,event_types,is_active,created_by,created_at").eq("company_id", ent.a).order("created_at", { ascending: false }), "webhook list");
-    must(await ent.admin.client.from("crm_api_tokens").select("id,company_id,name,token_prefix,scopes,expires_at,revoked_at,created_by,created_at").eq("company_id", ent.a).order("created_at", { ascending: false }), "token list");
-    must(await ent.admin.client.from("crm_webhook_deliveries").select("*").eq("company_id", ent.a).order("delivered_at", { ascending: false }), "delivery list");
+    must(await ent.admin.client.from("crm_api_tokens").select("id,company_id,name,token_prefix,scopes,expires_at,revoked_at,last_used_at,created_by,created_at").eq("company_id", ent.a).order("created_at", { ascending: false }), "token list");
+    must(await ent.admin.client.from("crm_webhook_deliveries").select("*").eq("company_id", ent.a).order("created_at", { ascending: false }), "delivery list");
 
     const hook = (host) => add(ent.admin, "crm_webhooks", { company_id: ent.a, name: "Hook", target_url: `https://${host}/x`, event_types: ["lead.created"], created_by: ent.admin.id }, "id");
     for (const host of ["127.0.0.1", "127.1", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "10.0.0.1", "169.254.169.254", "[::1]", "[0:0:0:0:0:0:0:1]", "[::7f00:1]", "[::ffff:10.0.0.1]", "[64:ff9b::7f00:1]", "[2002:7f00:1::]", "[fd00::1]", "redis", "db.internal", "user@example.com", "example.com\\@127.0.0.1"]) {
@@ -2191,7 +2192,7 @@ try {
       crm_assignment_rules: { name: "Seed", module_key: "leads", assign_to_user_id: ent.staff.id, is_active: false },
       crm_scoring_rules: { name: "Seed", field_key: "email", operator: "is_not_empty", score_delta: 1 },
       crm_approval_processes: { name: "Seed", module_key: "leads", is_active: false },
-      crm_retention_policies: { module_key: "leads", retain_days: 90 },
+      crm_retention_policies: { module_key: "contacts", retain_days: 90 },
       crm_org_variables: { var_key: "SEED_KEY", var_value: "v" },
       crm_webforms: { name: "Seed" },
       crm_channel_connections: { channel_key: "email" },
@@ -2278,6 +2279,164 @@ try {
     denied(await load(ent.admin, "leads", Array.from({ length: 501 }, () => ({ full_name: "x" }))), "Importing more than 500 rows");
     must(await admin.from("crm_assignment_rules").delete().eq("company_id", ent.a).select("id"), "clear rules");
   });
+
+  await test("webhooks: signed outbox events, tenant scope, retries and lost-claim safety", async () => {
+    must(await admin.from("crm_webhooks").delete().eq("company_id", ent.a).select("id"), "clear hooks");
+    const hook = must(await add(ent.admin, "crm_webhooks", { company_id: ent.a, name: "Outbox", target_url: "https://hooks.example.com/x", event_types: ["lead.created", "lead.status_changed"], created_by: ent.admin.id }, "id"), "webhook");
+    denied(await add(ent.admin, "crm_webhooks", { company_id: ent.a, name: "Bad event", target_url: "https://hooks.example.com/x", event_types: ["lead.exploded"], created_by: ent.admin.id }, "id"), "An unknown event type");
+    const lead = (values = {}) => add(ent.admin, "crm_leads", { company_id: ent.a, full_name: "Hooked", notes: "internal only", ...values }, "id");
+    must(await lead(), "lead before a secret exists");
+    const sent = async () => must(await admin.from("crm_webhook_deliveries").select("id,event_type,status,attempts,payload,response_status,error_message").eq("webhook_id", hook.id).order("created_at"), "deliveries");
+    assert((await sent()).length === 0, "Events were queued for a webhook that cannot sign them.");
+    for (const user of [ent.staff, ent.adminB]) denied(await user.client.rpc("crm_rotate_webhook_secret", { _webhook_id: hook.id }), "An unauthorized secret rotation");
+    const secret = must(await ent.admin.client.rpc("crm_rotate_webhook_secret", { _webhook_id: hook.id }), "secret");
+    denied(await ent.admin.client.from("crm_webhooks").select("signing_secret_id"), "Reading the secret reference");
+
+    const created = must(await lead(), "lead");
+    must(await ent.admin.client.from("crm_leads").update({ notes: "still internal" }).eq("id", created.id).select("id").single(), "internal edit");
+    must(await ent.admin.client.from("crm_leads").update({ status: "Contacted" }).eq("id", created.id).select("id").single(), "status edit");
+    must(await admin.from("crm_leads").insert({ company_id: ent.b, full_name: "Other tenant" }).select("id"), "other tenant lead");
+    const queued = await sent();
+    assert(queued.map((d) => d.event_type).join() === "lead.created,lead.status_changed", `Unexpected events: ${JSON.stringify(queued)}`);
+    assert(queued[0].payload.data.id === created.id && !JSON.stringify(queued).includes("internal"), "The payload is wrong or leaks internal notes.");
+
+    for (const user of [ent.admin, ent.staff]) denied(await user.client.rpc("crm_claim_webhook_deliveries", { _limit: 5 }), "A browser session claiming deliveries");
+    const claim = async () => must(await admin.rpc("crm_claim_webhook_deliveries", { _limit: 50 }), "claim").filter((d) => queued.some((q) => q.id === d.id));
+    const [one, two] = await claim();
+    assert(one.signing_secret === secret && two.signing_secret === secret, "The worker did not receive the signing secret.");
+    assert((await claim()).length === 0, "Two workers claimed the same delivery.");
+    const complete = async (d, attempt, status) => must(await admin.rpc("crm_complete_webhook_delivery", { _delivery_id: d.id, _attempt: attempt, _response_status: status }), "complete");
+    assert(await complete(one, 1, 204) === "succeeded" && await complete(two, 1, 500) === "pending", "Delivery outcomes are wrong.");
+    assert((await claim()).length === 0, "A failed delivery was retried without waiting.");
+    for (let attempt = 2; attempt <= 6; attempt += 1) {
+      must(await admin.from("crm_webhook_deliveries").update({ next_attempt_at: "2020-01-01" }).eq("id", two.id).select("id"), "make due");
+      const [again] = await claim();
+      assert(again?.attempts === attempt, `Retry ${attempt} did not happen.`);
+      assert(await complete(two, attempt - 1, 200) === null, "A stale worker overwrote a newer attempt.");
+      assert(await complete(two, attempt, 503) === (attempt === 6 ? "failed" : "pending"), `Attempt ${attempt} ended in the wrong state.`);
+    }
+    must(await ent.admin.client.from("crm_webhooks").update({ is_active: false }).eq("id", hook.id).select("id").single(), "pause hook");
+    must(await lead(), "lead while paused");
+    assert((await sent()).length === 2, "A paused webhook still queued events.");
+    must(await ent.admin.client.from("crm_webhooks").delete().eq("id", hook.id).select("id").single(), "delete hook");
+  });
+
+  await test("API tokens authenticate, stay in their tenant and honour scope, expiry, revocation and leavers", async () => {
+    const mint = async (user, company, scopes) => must(await user.client.rpc("crm_create_api_token", { _company_id: company, _name: "Api", _scopes: scopes }), "token")[0];
+    const call = async (raw, operation, resource, params = {}) => must(await admin.rpc("crm_api_request", { _token_hash: createHash("sha256").update(raw).digest("hex"), _operation: operation, _resource: resource, _params: params }), "api");
+    const read = await mint(ent.admin2, ent.a, ["crm.read"]);
+    const write = await mint(ent.admin2, ent.a, ["crm.write"]);
+    const foreign = await mint(ent.adminB, ent.b, ["crm.read", "crm.write"]);
+    denied(await ent.admin.client.rpc("crm_api_request", { _token_hash: "x", _operation: "list", _resource: "leads" }), "Calling the API function from a browser session");
+
+    const ids = new Set();
+    let after;
+    do {
+      const page = await call(read.raw_token, "list", "leads", { limit: "7", ...(after ? { after } : {}) });
+      assert(page.status === 200 && page.body.data.length <= 7, "Lead listing failed.");
+      for (const row of page.body.data) {
+        assert(!ids.has(row.id) && !("notes" in row) && !("company_id" in row), "A page repeated a row or exposed internal columns.");
+        ids.add(row.id);
+      }
+      after = page.body.next_after;
+    } while (after);
+    const expected = must(await admin.from("crm_leads").select("id").eq("company_id", ent.a), "leads");
+    assert(ids.size === expected.length && expected.every((row) => ids.has(row.id)), "Paging did not return exactly this company's leads.");
+    for (const resource of ["contacts", "deals"]) assert((await call(read.raw_token, "list", resource)).status === 200, `${resource} listing failed.`);
+    const foreignLeads = (await call(foreign.raw_token, "list", "leads")).body.data;
+    assert(foreignLeads.length > 0 && foreignLeads.every((row) => !ids.has(row.id)), "A token crossed tenants.");
+
+    assert((await call(read.raw_token, "create", "leads", { full_name: "x" })).status === 403, "A read token wrote data.");
+    assert((await call(write.raw_token, "list", "leads")).status === 403, "A write-only token read data.");
+    const email = `${randomUUID()}@crm-security.invalid`;
+    const created = await call(write.raw_token, "create", "leads", { full_name: "Api lead", email, source: "Partner", company_id: ent.b, assigned_user_id: ent.adminB.id, status: "Converted", score: 99 });
+    assert(created.status === 201 && created.body.data.status === "New" && created.body.data.assigned_user_id === null, `API lead: ${JSON.stringify(created)}`);
+    await expectNoChange("crm_leads", created.body.data.id, "company_id", ent.a);
+    assert((await call(write.raw_token, "create", "leads", { full_name: "Again", email })).status === 409, "A duplicate was not reported.");
+    assert((await call(write.raw_token, "create", "leads", {})).status === 422, "A nameless lead was accepted.");
+    assert((await call(write.raw_token, "create", "deals", { title: "x" })).status === 405, "Deals became writable.");
+    assert((await call(read.raw_token, "list", "customers")).status === 404, "An unknown resource was served.");
+    assert((await call(read.raw_token, "list", "leads", { after: "'; drop table x" })).status === 400, "A malformed cursor was accepted.");
+
+    assert(await readField("crm_api_tokens", read.id, "last_used_at"), "Token use was not recorded.");
+    assert(must(await admin.from("crm_settings_audit").select("id").eq("entity_id", read.id), "audit").length === 1, "Using a token wrote to the settings audit.");
+    assert((await call("tsf_unknown", "list", "leads")).status === 401, "An unknown token worked.");
+    assert(!(await ent.admin.client.rpc("crm_revoke_api_token", { _company_id: ent.a, _token_id: write.id })).error, "revoke");
+    assert((await call(write.raw_token, "create", "leads", { full_name: "x" })).status === 401, "A revoked token worked.");
+    must(await admin.from("company_members").update({ status: "Disabled" }).eq("company_id", ent.a).eq("user_id", ent.admin2.id).select("user_id"), "disable");
+    assert((await call(read.raw_token, "list", "leads")).status === 401, "A leaver's token worked.");
+    must(await admin.from("company_members").update({ status: "Active" }).eq("company_id", ent.a).eq("user_id", ent.admin2.id).select("user_id"), "enable");
+    must(await admin.from("crm_api_tokens").update({ expires_at: "2020-01-01" }).eq("id", read.id).select("id"), "expire");
+    assert((await call(read.raw_token, "list", "leads")).status === 401, "An expired token worked.");
+    const statuses = [];
+    for (let i = 0; i < 125; i += 1) statuses.push((await call(foreign.raw_token, "list", "customers")).status);
+    assert(statuses.includes(404) && statuses.at(-1) === 429, "The rate limit never applied.");
+  });
+
+  await test("public webforms create routed leads, need a CAPTCHA, and reveal nothing", async () => {
+    const form = must(await add(ent.admin, "crm_webforms", { company_id: ent.a, name: "Contact us", fields: ["full_name", "email", "notes"], default_source: "Website", assign_to_user_id: ent.staff.id, created_by: ent.admin.id }, "id"), "form");
+    denied(await add(ent.admin, "crm_webforms", { company_id: ent.a, name: "Bad field", fields: ["full_name", "status"], created_by: ent.admin.id }, "id"), "A form exposing an internal field");
+    denied(await add(ent.admin, "crm_webforms", { company_id: ent.a, name: "Foreign owner", assign_to_user_id: ent.adminB.id, created_by: ent.admin.id }, "id"), "A form owned by another tenant's user");
+    const send = async (values, captcha = true, client = randomUUID()) => must(await admin.rpc("crm_submit_webform", { _form_id: form.id, _values: values, _captcha_verified: captcha, _client_key: client }), "submit");
+    denied(await userClient().rpc("crm_submit_webform", { _form_id: form.id, _values: {}, _captcha_verified: true, _client_key: "x" }), "An anonymous visitor skipping the server's CAPTCHA check");
+    const email = `${randomUUID()}@crm-security.invalid`;
+    assert((await send({ full_name: "Visitor", email })).status === 404, "A paused form accepted a submission.");
+    must(await ent.admin.client.from("crm_webforms").update({ is_active: true }).eq("id", form.id).select("id").single(), "activate");
+    assert((await send({ full_name: "Visitor", email }, false)).status === 400, "The CAPTCHA was not enforced.");
+    assert((await send({ full_name: "Visitor" })).status === 422, "A lead with no way to reply was accepted.");
+    const ok = await send({ full_name: "Visitor", email, notes: "Hello", status: "Converted", company_id: ent.b, phone: "not asked for" });
+    assert(ok.status === 200, `Submission failed: ${JSON.stringify(ok)}`);
+    const lead = must(await admin.from("crm_leads").select("company_id,assigned_user_id,source,status,phone,notes").eq("email", email).single(), "form lead");
+    assert(lead.company_id === ent.a && lead.assigned_user_id === ent.staff.id && lead.source === "Website" && lead.status === "New" && lead.phone === null && lead.notes === "Hello", `Wrong lead: ${JSON.stringify(lead)}`);
+    assert(JSON.stringify(await send({ full_name: "Visitor", email })) === JSON.stringify(ok), "A repeat submission reveals that the person is already a lead.");
+    assert(await readField("crm_webforms", form.id, "submissions_count") === 1, "The submission count is wrong.");
+    const repeats = [];
+    for (let i = 0; i < 6; i += 1) repeats.push((await send({}, true, "same-visitor")).status);
+    assert(repeats.at(-1) === 429 && repeats[4] === 422, "One visitor can flood a form.");
+    const definition = must(await admin.rpc("crm_get_public_webform", { _form_id: form.id }), "definition");
+    assert(Object.keys(definition).sort().join() === "fields,name,require_captcha", "The public form definition exposes tenant details.");
+  });
+
+  if (process.env.CRM_TEST_DB_URL) {
+    await test("retention removes only what its rules allow, only where switched on", async () => {
+      const db = new URL(process.env.CRM_TEST_DB_URL);
+      assert(["localhost", "127.0.0.1"].includes(db.hostname), "Retention tests are restricted to a loopback database.");
+      const runSql = (sql) => execFileSync("psql", [process.env.CRM_TEST_DB_URL, "-qAt", "-v", "ON_ERROR_STOP=1", "-c", sql]).toString().trim();
+      const contact = async (name) => must(await admin.from("crm_contacts").insert({ company_id: ent.a, customer_id: entAccount, full_name: name, assigned_user_id: ent.staff.id }).select("id").single(), "contact").id;
+      const [dormant, busy, recent] = [await contact("Dormant"), await contact("Busy"), await contact("Recent")];
+      must(await admin.from("crm_activities").insert({ company_id: ent.a, contact_id: busy, customer_id: entAccount, activity_type: "Task", subject: "Open", created_by: ent.admin.id }).select("id"), "activity");
+      const workflow = must(await add(ent.admin, "crm_workflows", { company_id: ent.a, name: "Run once", trigger_event: "lead_created", is_active: false, created_by: ent.admin.id }, "id"), "workflow");
+      const run = (values) => ({ company_id: ent.a, workflow_id: workflow.id, entity_type: "lead", entity_id: randomUUID(), trigger_event: "lead_created", branch_taken: "yes", executed_at: "2020-01-01", ...values });
+      must(await admin.from("crm_workflow_runs").insert([run({ status: "succeeded" }), run({ status: "failed" })]).select("id"), "runs");
+      const binned = (company, when) => ({ company_id: company, module_key: "notes", original_id: randomUUID(), label: "x", snapshot: {}, deleted_at: when });
+      must(await admin.from("crm_recycle_bin").insert([binned(ent.a, "2020-01-01"), binned(ent.a, new Date().toISOString()), binned(ent.b, "2020-01-01")]).select("id"), "bin");
+      runSql(`set session_replication_role = replica; update public.crm_contacts set updated_at = '2020-01-01' where id in ('${dormant}','${busy}')`);
+
+      const leadsBefore = must(await admin.from("crm_leads").select("id").eq("company_id", ent.a), "leads").length;
+      must(await ent.admin.client.from("crm_retention_policies").delete().eq("company_id", ent.a).select("module_key"), "clear");
+      const policies = ["contacts", "recycle_bin", "workflow_runs"].map((module_key) => ({ company_id: ent.a, module_key, retain_days: 90, auto_archive: true }));
+      const saved = await ent.admin.client.from("crm_retention_policies").insert(policies);
+      assert(!saved.error, `Saving retention failed: ${saved.error?.message}`);
+      denied(await ent.admin.client.from("crm_retention_policies").insert({ company_id: ent.a, module_key: "leads", retain_days: 90 }), "A retention rule on leads");
+      denied(await ent.admin.client.from("crm_retention_policies").update({ last_affected: 5 }).eq("company_id", ent.a), "Forging a retention result");
+      runSql("select private.crm_apply_retention_policies()");
+
+      await expectNoChange("crm_contacts", dormant, "is_active", false);
+      await expectNoChange("crm_contacts", busy, "is_active", true);
+      await expectNoChange("crm_contacts", recent, "is_active", true);
+      const runs = must(await admin.from("crm_workflow_runs").select("status").eq("workflow_id", workflow.id), "runs");
+      assert(runs.length === 1 && runs[0].status === "succeeded", "Retention removed the record that stops a run-once workflow repeating.");
+      const old = async (company) => must(await admin.from("crm_recycle_bin").select("id").eq("company_id", company).lt("deleted_at", "2021-01-01"), "bin").length;
+      assert(await old(ent.a) === 0 && await old(ent.b) === 1, "Retention missed a row or touched a tenant that did not enable it.");
+      assert(must(await admin.from("crm_leads").select("id").eq("company_id", ent.a), "leads").length === leadsBefore, "Retention removed leads.");
+      const policy = must(await ent.admin.client.from("crm_retention_policies").select("last_affected,last_run_at").eq("company_id", ent.a).eq("module_key", "contacts").single(), "policy");
+      assert(policy.last_affected === 1 && policy.last_run_at, "The retention result was not recorded.");
+      assert(runSql("select private.crm_wake_webhook_worker()") === "f", "The worker was called without being configured.");
+      assert(runSql("select count(*) from cron.job where jobname in ('crm-webhook-worker','crm-retention')") === "2", "The background jobs are not scheduled.");
+    });
+  } else {
+    console.log("SKIP retention test (set CRM_TEST_DB_URL to the local database)");
+  }
 
   if (process.env.CRM_TEST_STORAGE === "yes") {
     await test("attachment files are private to people who can see the linked record", async () => {

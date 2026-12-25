@@ -104,7 +104,7 @@ describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
   it("requests only granted columns for tables that hide secrets", () => {
     expect(hooksFile).toMatch(/CRM_WEBHOOK_COLUMNS = "(?!.*secret_hash)[a-z_,]+"/);
     expect(hooksFile).toMatch(/CRM_API_TOKEN_COLUMNS = "(?!.*token_hash)[a-z_,]+"/);
-    expect(hooksFile).toContain('"crm-webhook-deliveries", "delivered_at"');
+    expect(hooksFile).toContain('"crm-webhook-deliveries", "created_at"');
   });
 
   it("provisions private crm-attachments storage bucket with MFA-gated tenant-scoped RLS", () => {

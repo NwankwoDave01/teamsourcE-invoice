@@ -565,9 +565,11 @@ export type CrmRecycleBinRow = {
 };
 export type CrmRetentionPolicy = {
   company_id: string;
-  module_key: "leads" | "contacts" | "deals" | "activities" | "recycle_bin" | "workflow_runs";
+  module_key: "contacts" | "recycle_bin" | "workflow_runs" | "webhook_deliveries";
   retain_days: number;
   auto_archive: boolean;
+  last_run_at: string | null;
+  last_affected: number | null;
   updated_by: string | null;
   updated_at: string;
 };
@@ -588,8 +590,12 @@ export type CrmWebhookDelivery = {
   event_type: string;
   response_status: number | null;
   success: boolean;
+  status: "pending" | "delivering" | "succeeded" | "failed";
+  attempts: number;
+  next_attempt_at: string;
   error_message: string | null;
-  delivered_at: string;
+  delivered_at: string | null;
+  created_at: string;
 };
 export type CrmApiToken = {
   id: string;
@@ -597,6 +603,7 @@ export type CrmApiToken = {
   name: string;
   token_prefix: string;
   scopes: string[];
+  last_used_at: string | null;
   expires_at: string | null;
   revoked_at: string | null;
   created_by: string;
@@ -953,13 +960,13 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       crm_retention_policies: {
         Row: CrmRetentionPolicy;
-        Insert: Omit<CrmRetentionPolicy, "updated_at" | "updated_by"> & { updated_by?: string | null };
-        Update: Partial<Pick<CrmRetentionPolicy, "retain_days" | "auto_archive" | "updated_by">>;
+        Insert: Pick<CrmRetentionPolicy, "company_id" | "module_key" | "retain_days" | "auto_archive">;
+        Update: Partial<Pick<CrmRetentionPolicy, "retain_days" | "auto_archive">>;
         Relationships: [];
       };
       crm_webhooks: {
         Row: CrmWebhook;
-        Insert: { company_id: string; name: string; target_url: string; event_types?: string[]; is_active?: boolean; secret_hash?: string | null; created_by: string };
+        Insert: { company_id: string; name: string; target_url: string; event_types?: string[]; is_active?: boolean; created_by: string };
         Update: { name?: string; target_url?: string; event_types?: string[]; is_active?: boolean };
         Relationships: [];
       };
@@ -971,8 +978,8 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       crm_api_tokens: {
         Row: CrmApiToken;
-        Insert: { company_id: string; name: string; token_prefix: string; token_hash: string; scopes?: string[]; expires_at?: string | null; created_by: string };
-        Update: { name?: string; scopes?: string[]; revoked_at?: string | null };
+        Insert: never;
+        Update: never;
         Relationships: [];
       };
       crm_org_variables: {
@@ -1092,6 +1099,10 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_create_api_token: {
         Args: { _company_id: string; _name: string; _scopes?: string[]; _expires_at?: string | null };
         Returns: Array<{ id: string; token_prefix: string; raw_token: string }>;
+      };
+      crm_rotate_webhook_secret: {
+        Args: { _webhook_id: string };
+        Returns: string;
       };
       crm_restore_recycle_bin_item: {
         Args: { _item_id: string };

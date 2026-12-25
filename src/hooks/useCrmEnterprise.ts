@@ -755,9 +755,9 @@ export const useCrmRecycleBin = (enabled = true) => useCompanyTableQuery<CrmRecy
 export const useCrmRetentionPolicies = (enabled = true) => useCompanyTableQuery<CrmRetentionPolicy>("crm_retention_policies", "crm-retention-policies", "updated_at", enabled);
 // secret_hash and token_hash are not granted to browsers, so select("*") would be refused.
 export const CRM_WEBHOOK_COLUMNS = "id,company_id,name,target_url,event_types,is_active,created_by,created_at";
-export const CRM_API_TOKEN_COLUMNS = "id,company_id,name,token_prefix,scopes,expires_at,revoked_at,created_by,created_at";
+export const CRM_API_TOKEN_COLUMNS = "id,company_id,name,token_prefix,scopes,expires_at,revoked_at,last_used_at,created_by,created_at";
 export const useCrmWebhooks = (enabled = true) => useCompanyTableQuery<CrmWebhook>("crm_webhooks", "crm-webhooks", "created_at", enabled, CRM_WEBHOOK_COLUMNS);
-export const useCrmWebhookDeliveries = (enabled = true) => useCompanyTableQuery<CrmWebhookDelivery>("crm_webhook_deliveries", "crm-webhook-deliveries", "delivered_at", enabled);
+export const useCrmWebhookDeliveries = (enabled = true) => useCompanyTableQuery<CrmWebhookDelivery>("crm_webhook_deliveries", "crm-webhook-deliveries", "created_at", enabled);
 export const useCrmApiTokens = (enabled = true) => useCompanyTableQuery<CrmApiToken>("crm_api_tokens", "crm-api-tokens", "created_at", enabled, CRM_API_TOKEN_COLUMNS);
 export const useCrmOrgVariables = (enabled = true) => useCompanyTableQuery<CrmOrgVariable>("crm_org_variables", "crm-org-variables", "updated_at", enabled);
 export const useCrmWebforms = (enabled = true) => useCompanyTableQuery<CrmWebform>("crm_webforms", "crm-webforms", "created_at", enabled);

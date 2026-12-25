@@ -15,7 +15,7 @@ on:
       - "src/integrations/supabase/appSchema.ts"
       - "src/test/**"
       - "src/lib/crm/**"
-      - "api/_lib/webhookSecurity.ts"
+      - "api/**"
       - "package-lock.json"
       - ".github/workflows/crm-database-tests.yml"
   push:
@@ -32,7 +32,7 @@ on:
       - "src/integrations/supabase/appSchema.ts"
       - "src/test/**"
       - "src/lib/crm/**"
-      - "api/_lib/webhookSecurity.ts"
+      - "api/**"
       - "package-lock.json"
       - ".github/workflows/crm-database-tests.yml"
   workflow_dispatch:
@@ -86,6 +86,7 @@ jobs:
           export CRM_TEST_PUBLIC_KEY="$ANON_KEY"
           export CRM_TEST_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
           export CRM_TEST_STORAGE=yes
+          export CRM_TEST_DB_URL="$DB_URL"
 
           npm run test:crm-rls
 

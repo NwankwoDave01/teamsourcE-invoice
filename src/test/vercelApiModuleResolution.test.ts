@@ -38,4 +38,21 @@ describe("Vercel API Node ESM module resolution", () => {
       rmSync(outputDirectory, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("loads the CRM entrypoint, which shares URL validation with the browser code", () => {
+    const projectRoot = process.cwd();
+    const outputDirectory = mkdtempSync(join(projectRoot, ".vercel-api-esm-"));
+    try {
+      execFileSync(process.execPath, [
+        resolve(projectRoot, "node_modules/typescript/bin/tsc"),
+        "--target", "ES2022", "--module", "NodeNext", "--moduleResolution", "NodeNext",
+        "--types", "node", "--skipLibCheck", "--rootDir", ".", "--outDir", outputDirectory,
+        "api/crm/[action].ts",
+      ], { cwd: projectRoot, stdio: "pipe" });
+      const entrypoint = pathToFileURL(join(outputDirectory, "api/crm/[action].js")).href;
+      execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(entrypoint)});`], { cwd: projectRoot, stdio: "pipe" });
+    } finally {
+      rmSync(outputDirectory, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
