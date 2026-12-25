@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Team from "@/pages/tenant/Team";
 import { TenantSidebar } from "@/components/shell/TenantSidebar";
+import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { parseTeam, tenantRoles } from "@/lib/tenantAdmin";
 import { useInviteTeamMember } from "@/hooks/useCompanyData";
@@ -59,12 +60,12 @@ describe("tenant team management", () => {
     openSidebar();
     expect(screen.queryByRole("link", { name: "Team" })).not.toBeInTheDocument();
   });
-  it("shows Pipelines navigation to a CRM pipeline manager without a Company Admin role", () => {
+  it("shows Pipelines navigation to a CRM pipeline manager without a Company Admin role", async () => {
     mocks.roles = ["staff_user"];
     mocks.canManagePipelines = true;
-    openSidebar();
-    fireEvent.click(screen.getByRole("button", { name: "CRM" }));
-    expect(screen.getByRole("link", { name: "Pipelines" })).toHaveAttribute("href", "/app/crm/pipelines");
+    render(<MemoryRouter><CrmNavigation /></MemoryRouter>);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Manage" }), { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: "Pipelines" })).toHaveAttribute("href", "/app/crm/pipelines");
   });
   it("offers exactly the three supported tenant roles, never super_admin", () => {
     expect([...tenantRoles]).toEqual(["company_admin", "finance_officer", "staff_user"]);
