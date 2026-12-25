@@ -1539,6 +1539,253 @@ try {
       .update({ contact_id: mismatchedAccountContact.data.id }).eq("id", contactLinkedActivity.data.id);
     assert(reparentContact.error, "An authenticated user changed the contact parent of an existing activity.");
   });
+
+  await test("Phase 5–7 enterprise CRM migrations, workflows, RLS, MFA, and cross-tenant isolation", async () => {
+    const companyA = await createCompany("p57-a");
+    const companyB = await createCompany("p57-b");
+    const adminA = await createUser("p57-admin-a");
+    const staffA = await createUser("p57-staff-a");
+    const staffA2 = await createUser("p57-staff-a2");
+    const adminB = await createUser("p57-admin-b");
+
+    await addMembership(companyA, [adminA, staffA, staffA2], {
+      [adminA.id]: ["company_admin"],
+      [staffA.id]: ["staff_user"],
+      [staffA2.id]: ["staff_user"],
+    });
+    await addMembership(companyB, [adminB], { [adminB.id]: ["company_admin"] });
+
+    // 1. Note authorship immutability + admin moderation
+    const leadAId = await createLead(companyA, staffA.id, { source: "Website" });
+    const noteIns = await staffA.client.from("crm_notes").insert({
+      company_id: companyA,
+      lead_id: leadAId,
+      title: "Staff Note",
+      body: "Initial body",
+      created_by: staffA.id,
+    }).select("id,created_by").single();
+    assert(!noteIns.error && noteIns.data, `Staff note insert failed: ${noteIns.error?.message}`);
+
+    const adminEditNote = await adminA.client.from("crm_notes").update({
+      body: "Moderated by admin",
+      is_pinned: true,
+      created_by: adminA.id,
+    }).eq("id", noteIns.data.id).select("body,is_pinned,created_by").single();
+    assert(!adminEditNote.error && adminEditNote.data, `Admin note moderation failed: ${adminEditNote.error?.message}`);
+    assert(adminEditNote.data.body === "Moderated by admin" && adminEditNote.data.is_pinned === true, "Admin could not moderate note content/pin.");
+    assert(adminEditNote.data.created_by === staffA.id, "Note authorship (created_by) was mutated on admin update.");
+
+    // Cross-tenant note link rejected
+    const crossTenantNote = await adminB.client.from("crm_notes").insert({
+      company_id: companyB,
+      lead_id: leadAId,
+      body: "Cross-tenant link",
+      created_by: adminB.id,
+    });
+    assert(crossTenantNote.error, "Cross-tenant note link to Company A lead should be rejected.");
+
+    // 2. Assignment rules: condition evaluation, priority ordering, cross-tenant rejection, and non-rollback on failure
+    const crossTenantRule = await adminA.client.from("crm_assignment_rules").insert({
+      company_id: companyA,
+      module_key: "leads",
+      name: "Cross tenant invalid",
+      conditions: [{ field: "source", operator: "equals", value: "Website" }],
+      assign_to_user_id: adminB.id,
+      priority: 1,
+      created_by: adminA.id,
+    });
+    assert(crossTenantRule.error, "Cross-tenant assignment rule target user should be rejected.");
+
+    const ruleHighPrio = await adminA.client.from("crm_assignment_rules").insert({
+      company_id: companyA,
+      module_key: "leads",
+      name: "Route Referral to StaffA2",
+      conditions: [{ field: "source", operator: "equals", value: "Referral" }],
+      assign_to_user_id: staffA2.id,
+      priority: 10,
+      is_active: true,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!ruleHighPrio.error && ruleHighPrio.data, "Could not create priority-10 assignment rule.");
+
+    const ruleLowPrio = await adminA.client.from("crm_assignment_rules").insert({
+      company_id: companyA,
+      module_key: "leads",
+      name: "Route Website to StaffA",
+      conditions: [{ field: "source", operator: "equals", value: "Website" }],
+      assign_to_user_id: staffA.id,
+      priority: 20,
+      is_active: true,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!ruleLowPrio.error && ruleLowPrio.data, "Could not create priority-20 assignment rule.");
+
+    const webLead = await adminA.client.from("crm_leads").insert({
+      company_id: companyA,
+      full_name: "Website Lead",
+      source: "Website",
+      status: "New",
+      assigned_user_id: null,
+      created_by: adminA.id,
+    }).select("id,assigned_user_id").single();
+    assert(!webLead.error && webLead.data, "Website lead creation failed.");
+    fixtures.leads.push(webLead.data.id);
+    assert(webLead.data.assigned_user_id === staffA.id, "Assignment rule did not evaluate condition to skip Referral rule and match Website rule.");
+
+    // Simulate failed assignment rule (deactivate staffA2 membership after rule creation) -> lead creation MUST still succeed
+    await admin.from("company_members").update({ status: "Inactive" }).eq("company_id", companyA).eq("user_id", staffA2.id);
+    const refLead = await adminA.client.from("crm_leads").insert({
+      company_id: companyA,
+      full_name: "Referral Lead With Failing Assignment",
+      source: "Referral",
+      status: "New",
+      assigned_user_id: null,
+      created_by: adminA.id,
+    }).select("id,assigned_user_id").single();
+    assert(!refLead.error && refLead.data, "Lead creation rolled back when assignment rule destination became inactive.");
+    fixtures.leads.push(refLead.data.id);
+    assert(refLead.data.assigned_user_id === null, "Inactive user should not be assigned.");
+
+    const failedAssignmentRun = await admin.from("crm_workflow_runs")
+      .select("status,error_message")
+      .eq("company_id", companyA)
+      .eq("assignment_rule_id", ruleHighPrio.data.id)
+      .eq("entity_id", refLead.data.id)
+      .single();
+    assert(!failedAssignmentRun.error && failedAssignmentRun.data?.status === "failed", "Failed assignment rule was not logged in crm_workflow_runs.");
+    await admin.from("company_members").update({ status: "Active" }).eq("company_id", companyA).eq("user_id", staffA2.id);
+
+    // 3. Contact workflow trigger (contact_created) + yes/no branches + allow_reentry=false
+    const contactWf = await adminA.client.from("crm_workflows").insert({
+      company_id: companyA,
+      name: "Contact Created Branch Test",
+      trigger_event: "contact_created",
+      conditions: [{ field: "job_title", operator: "contains", value: "Director" }],
+      branch_actions: {
+        yes: [{ type: "create_task", subject: "Executive onboarding" }],
+        no: [{ type: "notify_owner", message: "Standard contact added" }],
+      },
+      is_active: true,
+      allow_reentry: false,
+      notify_owner: false,
+      create_followup_if_no_response: false,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!contactWf.error && contactWf.data, `Could not create contact_created workflow: ${contactWf.error?.message}`);
+
+    const custAId = await createCustomer(companyA);
+    const dirContact = await adminA.client.from("crm_contacts").insert({
+      company_id: companyA,
+      customer_id: custAId,
+      full_name: "Director Jane",
+      job_title: "Finance Director",
+      assigned_user_id: staffA.id,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!dirContact.error && dirContact.data, "Director contact creation failed.");
+
+    const yesRun = await admin.from("crm_workflow_runs")
+      .select("branch_taken,status")
+      .eq("workflow_id", contactWf.data.id)
+      .eq("entity_id", dirContact.data.id)
+      .single();
+    assert(!yesRun.error && yesRun.data?.branch_taken === "yes" && yesRun.data?.status === "succeeded", "contact_created yes branch did not execute.");
+
+    const stdContact = await adminA.client.from("crm_contacts").insert({
+      company_id: companyA,
+      customer_id: custAId,
+      full_name: "Analyst Bob",
+      job_title: "Analyst",
+      assigned_user_id: staffA.id,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!stdContact.error && stdContact.data, "Standard contact creation failed.");
+
+    const noRun = await admin.from("crm_workflow_runs")
+      .select("branch_taken,status")
+      .eq("workflow_id", contactWf.data.id)
+      .eq("entity_id", stdContact.data.id)
+      .single();
+    assert(!noRun.error && noRun.data?.branch_taken === "no" && noRun.data?.status === "succeeded", "contact_created no branch did not execute.");
+
+    // 4. Failed workflow action must not roll back or corrupt the underlying CRM record
+    const invalidLeadWf = await adminA.client.from("crm_workflows").insert({
+      company_id: companyA,
+      name: "Failing Deal Stage Workflow",
+      trigger_event: "deal_created",
+      conditions: [],
+      branch_actions: { yes: [{ type: "update_stage", stage_id: randomUUID() }], no: [] },
+      is_active: true,
+      allow_reentry: false,
+      notify_owner: false,
+      create_followup_if_no_response: false,
+      created_by: adminA.id,
+    }).select("id").single();
+    assert(!invalidLeadWf.error && invalidLeadWf.data, "Could not create failing deal workflow fixture.");
+
+    const pipeA = await admin.from("crm_pipelines").select("id").eq("company_id", companyA).limit(1).maybeSingle();
+    if (pipeA.data?.id) {
+      const stageA = await admin.from("crm_pipeline_stages").select("id").eq("pipeline_id", pipeA.data.id).limit(1).single();
+      const dealIns = await adminA.client.from("crm_deals").insert({
+        company_id: companyA,
+        pipeline_id: pipeA.data.id,
+        stage_id: stageA.data.id,
+        account_id: custAId,
+        title: "Deal With Failing Action",
+        amount: 50000,
+        currency: "NGN",
+        owner_id: staffA.id,
+        created_by: adminA.id,
+      }).select("id,stage_id").single();
+      assert(!dealIns.error && dealIns.data, "Deal creation rolled back when workflow action failed.");
+      assert(dealIns.data.stage_id === stageA.data.id, "Deal stage was corrupted after failed workflow action.");
+      const failedDealRun = await admin.from("crm_workflow_runs")
+        .select("status")
+        .eq("workflow_id", invalidLeadWf.data.id)
+        .eq("entity_id", dealIns.data.id)
+        .single();
+      assert(!failedDealRun.error && failedDealRun.data?.status === "failed", "Failed deal workflow action was not logged.");
+    }
+
+    // 5. Approval authorization, API token security, webhook SSRF check, and notification insert block
+    const forgedNotif = await staffA.client.from("crm_in_app_notifications").insert({
+      company_id: companyA,
+      recipient_user_id: staffA.id,
+      title: "Forged",
+    });
+    assert(forgedNotif.error, "Authenticated user should not be able to insert notifications directly.");
+
+    const ssrfWebhook = await adminA.client.from("crm_webhooks").insert({
+      company_id: companyA,
+      name: "SSRF Test",
+      target_url: "https://169.254.169.254/latest/meta-data/",
+      event_types: ["lead.created"],
+      created_by: adminA.id,
+    });
+    assert(ssrfWebhook.error, "Webhook targeting link-local IMDS IP should be rejected.");
+
+    const tokenCreate = await adminA.client.rpc("crm_create_api_token", {
+      _company_id: companyA,
+      _name: "CI Integration Token",
+      _scopes: ["crm.read"],
+    });
+    assert(!tokenCreate.error && tokenCreate.data?.[0]?.raw_token?.startsWith("tsf_"), "Admin could not create API token via RPC.");
+    const staffTokenAttempt = await staffA.client.rpc("crm_create_api_token", {
+      _company_id: companyA,
+      _name: "Unauthorized",
+      _scopes: ["crm.read"],
+    });
+    assert(staffTokenAttempt.error, "Non-admin staff user should not be able to create API tokens.");
+
+    // 6. MFA/AAL2 enforcement check on Phase 6/7 tables
+    try {
+      await admin.from("mfa_rollout_config").update({ phase: "all" }).eq("singleton", true);
+      const aal1Blocked = await staffA.client.from("crm_notes").select("id").eq("company_id", companyA);
+      assert(aal1Blocked.data?.length === 0 || Boolean(aal1Blocked.error), "AAL1 session was not gated by tsflow_mfa_aal2_gate when MFA rollout phase=all.");
+    } finally {
+      await admin.from("mfa_rollout_config").update({ phase: "off" }).eq("singleton", true);
+    }
+  });
   console.log(`CRM database authorization tests passed: ${passed}`);
 } finally {
   await cleanup();

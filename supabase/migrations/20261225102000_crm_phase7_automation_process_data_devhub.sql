@@ -162,16 +162,98 @@ CREATE TABLE IF NOT EXISTS public.crm_webhooks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 2 AND 100),
-  target_url TEXT NOT NULL CHECK (
-    target_url ~ '^https://[A-Za-z0-9.-]+'
-    AND target_url !~* '^https://(localhost|127\.|0\.0\.0\.0|10\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|\[?::1\]?)'
-  ),
+  target_url TEXT NOT NULL CHECK (char_length(btrim(target_url)) BETWEEN 12 AND 2048),
   event_types TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
   secret_hash TEXT,
   is_active BOOLEAN NOT NULL DEFAULT true,
   created_by UUID NOT NULL REFERENCES auth.users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE OR REPLACE FUNCTION public.crm_validate_webhook_target_url()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_url TEXT := btrim(COALESCE(NEW.target_url, ''));
+  v_rest TEXT;
+  v_authority TEXT;
+  v_host TEXT;
+  v_octets TEXT[];
+  v_a INTEGER;
+  v_b INTEGER;
+  v_c INTEGER;
+  v_d INTEGER;
+BEGIN
+  IF v_url !~ '^https://' OR v_url ~ '[[:space:]]' THEN
+    RAISE EXCEPTION 'Webhook URL must be a valid https:// URL without whitespace';
+  END IF;
+
+  v_rest := substring(v_url FROM 9);
+  v_authority := split_part(split_part(split_part(v_rest, '/', 1), '?', 1), '#', 1);
+  IF v_authority = '' OR v_authority LIKE '%@%' THEN
+    RAISE EXCEPTION 'Webhook URL must not contain embedded credentials or an empty host';
+  END IF;
+
+  IF v_authority LIKE '[%' THEN
+    IF position(']' IN v_authority) = 0 THEN
+      RAISE EXCEPTION 'Invalid IPv6 host in webhook URL';
+    END IF;
+    v_host := lower(substring(v_authority FROM 2 FOR position(']' IN v_authority) - 2));
+    IF v_host IN ('::', '::1')
+       OR v_host ~ '^fe[89ab][0-9a-f]:'
+       OR v_host ~ '^f[cd][0-9a-f]{2}:'
+       OR v_host ~ '^ff[0-9a-f]{2}:'
+       OR v_host ~ '^::ffff:'
+       OR v_host ~ '^2001:db8:' THEN
+      RAISE EXCEPTION 'Webhook URL cannot target loopback, private, link-local, or reserved IPv6 addresses' USING ERRCODE = '42501';
+    END IF;
+  ELSE
+    v_host := lower(rtrim(split_part(v_authority, ':', 1), '.'));
+    IF v_host = ''
+       OR v_host IN ('localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback', 'metadata', 'metadata.google.internal')
+       OR v_host ~ '\.(local|internal|localhost|arpa)$' THEN
+      RAISE EXCEPTION 'Webhook URL cannot target localhost or internal hostnames' USING ERRCODE = '42501';
+    END IF;
+
+    IF v_host ~ '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' THEN
+      v_octets := string_to_array(v_host, '.');
+      v_a := v_octets[1]::INTEGER;
+      v_b := v_octets[2]::INTEGER;
+      v_c := v_octets[3]::INTEGER;
+      v_d := v_octets[4]::INTEGER;
+      IF v_a > 255 OR v_b > 255 OR v_c > 255 OR v_d > 255 THEN
+        RAISE EXCEPTION 'Invalid IPv4 address in webhook URL';
+      END IF;
+      IF v_a = 0
+         OR v_a = 10
+         OR (v_a = 100 AND v_b BETWEEN 64 AND 127)
+         OR v_a = 127
+         OR (v_a = 169 AND v_b = 254)
+         OR (v_a = 172 AND v_b BETWEEN 16 AND 31)
+         OR (v_a = 192 AND v_b = 168)
+         OR (v_a = 192 AND v_b = 0 AND v_c IN (0, 2))
+         OR (v_a = 198 AND v_b IN (18, 19))
+         OR (v_a = 198 AND v_b = 51 AND v_c = 100)
+         OR (v_a = 203 AND v_b = 0 AND v_c = 113)
+         OR v_a >= 224 THEN
+        RAISE EXCEPTION 'Webhook URL cannot target loopback, private, CGNAT, or link-local IPv4 addresses' USING ERRCODE = '42501';
+      END IF;
+    ELSIF position('.' IN v_host) = 0 THEN
+      RAISE EXCEPTION 'Webhook URL must use a public fully-qualified domain name';
+    END IF;
+  END IF;
+
+  NEW.target_url := v_url;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS crm_webhooks_validate_url ON public.crm_webhooks;
+CREATE TRIGGER crm_webhooks_validate_url
+  BEFORE INSERT OR UPDATE OF target_url ON public.crm_webhooks
+  FOR EACH ROW EXECUTE FUNCTION public.crm_validate_webhook_target_url();
 
 CREATE TABLE IF NOT EXISTS public.crm_webhook_deliveries (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

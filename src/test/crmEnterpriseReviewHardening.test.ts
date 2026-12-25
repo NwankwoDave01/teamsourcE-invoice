@@ -72,7 +72,10 @@ describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
     expect(phase7).toContain("CREATE OR REPLACE FUNCTION public.crm_revoke_api_token");
     expect(phase7).toContain("encode(sha256(convert_to(v_raw, 'UTF8')), 'hex')");
     expect(phase7).not.toContain("GRANT INSERT, UPDATE, DELETE ON TABLE public.crm_api_tokens TO authenticated;");
-    expect(phase7).toContain("169\\.254\\.");
+    expect(phase7).toContain("CREATE TRIGGER crm_webhooks_validate_url");
+    expect(phase7).toContain("crm_validate_webhook_target_url");
+    expect(phase6).toContain("NEW.created_by := OLD.created_by;");
+    expect(phase6).toContain("Authorship immutability & administrator moderation contract:");
     expect(setupPage).toContain('supabase.rpc("crm_create_api_token"');
     expect(setupPage).toContain('supabase.rpc("crm_revoke_api_token"');
     expect(setupPage).not.toContain("sha256Hex(");

@@ -141,6 +141,10 @@ CREATE POLICY crm_account_profiles_write ON public.crm_account_profiles
   WITH CHECK (public.crm_is_company_admin(company_id) OR public.crm_is_finance_officer(company_id) OR public.crm_has_permission(company_id, 'crm.contacts.write', account_owner_id) OR public.crm_has_permission(company_id, 'crm.deals.write', account_owner_id));
 
 -- Policies: crm_notes
+-- Authorship immutability & administrator moderation contract:
+--   * created_by and company_id are strictly immutable after INSERT (enforced by crm_notes_validate_tenant).
+--   * Authors can update/delete their own notes; company admins and CRM profile managers (crm.profiles.manage)
+--     may edit content/pin status or delete any note in their company for moderation, without altering created_by.
 DROP POLICY IF EXISTS crm_notes_select ON public.crm_notes;
 CREATE POLICY crm_notes_select ON public.crm_notes
   FOR SELECT TO authenticated USING (public.crm_is_member(company_id));

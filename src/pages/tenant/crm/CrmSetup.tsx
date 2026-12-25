@@ -53,6 +53,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
+import { validateWebhookTargetUrl } from "@/lib/crm/webhookUrl";
 import {
   useCrmApiTokens,
   useCrmApprovalProcesses,
@@ -620,16 +621,13 @@ function CrmSetupContent() {
   const createWebhook = useMutation({
     mutationFn: async () => {
       if (!companyId || !user || whName.trim().length < 2 || !whUrl.trim()) throw new Error("Webhook name and HTTPS URL are required.");
-      const normalizedUrl = whUrl.trim();
-      if (!normalizedUrl.startsWith("https://")) throw new Error("Webhook URL must start with https://");
-      if (/^https:\/\/(localhost|127\.|0\.0\.0\.0|10\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|\[?::1\]?)/i.test(normalizedUrl)) {
-        throw new Error("Webhook URL cannot target localhost or private network addresses.");
-      }
+      const validated = validateWebhookTargetUrl(whUrl);
+      if (!validated.ok) throw new Error((validated as { ok: false; reason: string }).reason);
       const eventTypes = whEvents.split(",").map((s) => s.trim()).filter(Boolean);
       const { error } = await supabase.from("crm_webhooks").insert({
         company_id: companyId,
         name: whName.trim(),
-        target_url: normalizedUrl,
+        target_url: validated.url.toString(),
         event_types: eventTypes.length ? eventTypes : ["lead.created"],
         is_active: true,
         created_by: user.id,
