@@ -84,7 +84,7 @@ export function CrmAttachmentsPanel({ link, canWrite = true }: CrmAttachmentsPan
       <CardContent>
         {migrationPending ? (
           <div className="rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground">
-            Document attachments await the Phase 6 migration (`crm_attachments`) and a private Supabase Storage bucket named <span className="font-mono">crm-attachments</span>.
+            Documents aren’t available yet. Ask your administrator.
           </div>
         ) : query.isLoading ? (
           <div className="flex items-center justify-center py-6 text-xs text-muted-foreground">
