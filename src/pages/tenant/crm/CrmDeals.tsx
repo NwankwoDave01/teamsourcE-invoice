@@ -10,6 +10,7 @@ import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import { CrmKanbanStageColumn } from "@/components/crm/CrmKanbanStageColumn";
 import { CrmPipelineExperienceControls } from "@/components/crm/CrmPipelineExperienceControls";
+import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
 import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
@@ -31,6 +32,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
+import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
 import { useCrmDealsPage } from "@/hooks/useCrmPagedLists";
 import { useCrmDealDetail } from "@/hooks/useCrmRecordDetails";
 import { useCrmDealDateMetrics, useCrmDealPipelineMetrics } from "@/hooks/useCrmMetrics";
@@ -49,6 +51,7 @@ const emptyHistory: CrmDealStageHistory[] = [];
 const emptyPipelines: CrmPipeline[] = [];
 const emptyStages: CrmPipelineStage[] = [];
 const emptyMembers: TeamMember[] = [];
+const emptyDeals: CrmDealSearchRow[] = [];
 type MoneyItem = { amount: number; currency: string };
 type OwnerMetric = { count: number; wonCount: number; lostCount: number; open: MoneyItem[]; won: MoneyItem[]; lost: MoneyItem[] };
 
@@ -139,7 +142,9 @@ export default function CrmDeals() {
   const historyQuery = useCrmDealStageHistory(expandedHistory ?? undefined);
   const history = historyQuery.data ?? emptyHistory;
 
-  const deals = dealsQuery.data?.rows ?? [];
+  const deals = dealsQuery.data?.rows ?? emptyDeals;
+  const dealIds = useMemo(() => deals.map((deal) => deal.id), [deals]);
+  const customColumns = useCrmCustomColumns("deals", dealIds, visibleColumns);
   const totalFilteredDeals = dealsQuery.data?.totalCount ?? 0;
   const pageCount = dealsQuery.data?.pageCount ?? 1;
   const selectableDealIds = deals.filter((deal) =>
@@ -225,6 +230,15 @@ export default function CrmDeals() {
 
   const [pendingTransition, setPendingTransition] = useState<{ deal: CrmDealSearchRow; stage: CrmPipelineStage; requirements: CrmPipelineStageRequirement | null } | null>(null);
   const [draft, setDraft] = useState<DealDraft>(() => blankDraft(user?.id));
+  // Set once a new deal exists, so saving again updates it instead of adding a second one.
+  const [savedDealId, setSavedDealId] = useState<string>();
+  const [customFieldsError, setCustomFieldsError] = useState<string | null>(null);
+  const customFields = useCrmCustomFieldsForm({ moduleKey: "deals", open: dialogOpen, recordId: editingDeal?.id });
+  useEffect(() => {
+    if (!dialogOpen) return;
+    setSavedDealId(undefined);
+    setCustomFieldsError(null);
+  }, [dialogOpen, editingDeal?.id]);
   useEffect(() => {
     if (searchParams.get("create") === "1" && canCreate && activePipelineId) {
       const initialStage = activeStages.find((stage) => !stage.is_won && !stage.is_lost) ?? activeStages[0];
@@ -256,18 +270,30 @@ export default function CrmDeals() {
       toast.error("Complete the required deal details and enter a valid amount.");
       return;
     }
+    const customProblem = customFields.validate();
+    setCustomFieldsError(customProblem);
+    if (customProblem) return;
     const payload = {
       account_id: draft.account_id, contact_id: draft.contact_id || null, title: draft.title.trim(),
       description: draft.description.trim() || null, amount, currency: draft.currency.trim().toUpperCase(),
       expected_close_date: draft.expected_close_date || null,
     };
     try {
-      if (editingDeal) {
-        await updateDeal.mutateAsync({ id: editingDeal.id, ...payload, ...(canAssignDeals ? { owner_id: draft.owner_id } : {}) });
+      let recordId = savedDealId ?? editingDeal?.id;
+      if (recordId) {
+        await updateDeal.mutateAsync({ id: recordId, ...payload, ...(canAssignDeals ? { owner_id: draft.owner_id } : {}) });
         toast.success("Deal updated");
       } else {
-        await createDeal.mutateAsync({ ...payload, pipeline_id: draft.pipeline_id, stage_id: draft.stage_id, owner_id: canAssignDeals ? draft.owner_id : user?.id ?? draft.owner_id });
+        const created = await createDeal.mutateAsync({ ...payload, pipeline_id: draft.pipeline_id, stage_id: draft.stage_id, owner_id: canAssignDeals ? draft.owner_id : user?.id ?? draft.owner_id });
+        recordId = created.id;
+        setSavedDealId(recordId);
         toast.success("Deal created");
+      }
+      try {
+        await customFields.save(recordId);
+      } catch (error) {
+        setCustomFieldsError(customFieldsSaveError("deal", error));
+        return;
       }
       setDialogOpen(false);
     } catch (error) {
@@ -481,7 +507,7 @@ export default function CrmDeals() {
 
       </>}
       toolbar={
-      <CrmSavedViewsToolbar moduleKey="deals" action={createAction} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions}>
+      <CrmSavedViewsToolbar moduleKey="deals" action={createAction} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} customColumns={customColumns.columns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions}>
         <div className="flex rounded-md border p-0.5"><Button aria-label="Board view" aria-pressed={view === "kanban"} variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" aria-pressed={view === "list"} variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
       </CrmSavedViewsToolbar>
       }
@@ -532,6 +558,7 @@ export default function CrmDeals() {
                   {visibleColumns.includes("owner_id") && <th scope="col" className="px-3 py-2 font-medium">Owner</th>}
                   {visibleColumns.includes("expected_close_date") && <th scope="col" className="px-3 py-2 font-medium">Closes</th>}
                   {visibleColumns.includes("created_at") && <th scope="col" className="px-3 py-2 font-medium">Created</th>}
+                  {customColumns.visible.map((field) => <th key={field.id} scope="col" className="max-w-52 truncate px-3 py-2 font-medium" title={field.label}>{field.label}</th>)}
                   <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
                 </tr></thead>
                 <tbody>{deals.map((deal) => {
@@ -547,9 +574,10 @@ export default function CrmDeals() {
                       {visibleColumns.includes("owner_id") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{ownerName(deal.owner_id)}</td>}
                       {visibleColumns.includes("expected_close_date") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{deal.expected_close_date ? dateLabel(deal.expected_close_date) : "—"}</td>}
                       {visibleColumns.includes("created_at") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{format(new Date(deal.created_at), "MMM d, yyyy")}</td>}
+                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2 text-muted-foreground" title={customColumns.cell(deal.id, field)}>{customColumns.cell(deal.id, field)}</td>)}
                       <td className="px-3 py-2"><div className="flex justify-end">{renderDealMenu(deal)}</div></td>
                     </tr>
-                    {expandedHistory === deal.id && <tr className="border-b"><td colSpan={10} className="px-4 pb-3">{renderHistory()}</td></tr>}
+                    {expandedHistory === deal.id && <tr className="border-b"><td colSpan={10 + customColumns.visible.length} className="px-4 pb-3">{renderHistory()}</td></tr>}
                   </Fragment>;
                 })}</tbody>
               </table></div>
@@ -584,7 +612,7 @@ export default function CrmDeals() {
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{editingDeal ? "Edit deal" : "Create deal"}</DialogTitle><DialogDescription>Keep the opportunity connected to its customer account and sales owner.</DialogDescription></DialogHeader>
       <form className="flex flex-col gap-4" onSubmit={(event) => void submitDeal(event)}><div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-2 sm:col-span-2"><Label htmlFor="crm-deal-title">Deal name *</Label><Input id="crm-deal-title" value={draft.title} onChange={(event) => setDraft((value) => ({ ...value, title: event.target.value }))} required maxLength={180} placeholder="e.g. Annual safety equipment supply" /></div>
-        {!editingDeal && <><div className="flex flex-col gap-2"><Label>Pipeline *</Label><Select value={draft.pipeline_id} onValueChange={(value) => { const nextStage = stages.filter((stage) => stage.pipeline_id === value).sort((a, b) => a.position - b.position).find((stage) => !stage.is_won && !stage.is_lost); setDraft((current) => ({ ...current, pipeline_id: value, stage_id: nextStage?.id ?? "" })); }}><SelectTrigger><SelectValue placeholder="Choose pipeline" /></SelectTrigger><SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}</SelectItem>)}</SelectContent></Select></div><div className="flex flex-col gap-2"><Label>Initial stage *</Label><Select value={draft.stage_id} onValueChange={(value) => setDraft((current) => ({ ...current, stage_id: value }))}><SelectTrigger><SelectValue placeholder="Choose stage" /></SelectTrigger><SelectContent>{stages.filter((stage) => stage.pipeline_id === draft.pipeline_id && !stage.is_won && !stage.is_lost).map((stage) => <SelectItem key={stage.id} value={stage.id}>{stage.name}</SelectItem>)}</SelectContent></Select></div></>}
+        {!editingDeal && !savedDealId && <><div className="flex flex-col gap-2"><Label>Pipeline *</Label><Select value={draft.pipeline_id} onValueChange={(value) => { const nextStage = stages.filter((stage) => stage.pipeline_id === value).sort((a, b) => a.position - b.position).find((stage) => !stage.is_won && !stage.is_lost); setDraft((current) => ({ ...current, pipeline_id: value, stage_id: nextStage?.id ?? "" })); }}><SelectTrigger><SelectValue placeholder="Choose pipeline" /></SelectTrigger><SelectContent>{pipelines.map((pipeline) => <SelectItem key={pipeline.id} value={pipeline.id}>{pipeline.name}</SelectItem>)}</SelectContent></Select></div><div className="flex flex-col gap-2"><Label>Initial stage *</Label><Select value={draft.stage_id} onValueChange={(value) => setDraft((current) => ({ ...current, stage_id: value }))}><SelectTrigger><SelectValue placeholder="Choose stage" /></SelectTrigger><SelectContent>{stages.filter((stage) => stage.pipeline_id === draft.pipeline_id && !stage.is_won && !stage.is_lost).map((stage) => <SelectItem key={stage.id} value={stage.id}>{stage.name}</SelectItem>)}</SelectContent></Select></div></>}
         <div className="flex flex-col gap-2"><Label>Customer account *</Label><CrmAsyncRecordSelect recordType="customer" value={draft.account_id} onValueChange={(value) => setDraft((current) => ({ ...current, account_id: value, contact_id: "" }))} placeholder="Search customer accounts" /></div>
         <div className="flex flex-col gap-2"><Label>Primary contact</Label><CrmAsyncRecordSelect recordType="contact" value={draft.contact_id} onValueChange={(value) => setDraft((current) => ({ ...current, contact_id: value }))} customerId={draft.account_id} disabled={!draft.account_id} placeholder="Search account contacts" /></div>
         <div className="flex flex-col gap-2"><Label>Deal amount *</Label><Input type="number" min="0" step="0.01" value={draft.amount} onChange={(event) => setDraft((current) => ({ ...current, amount: event.target.value }))} required /></div>
@@ -592,7 +620,7 @@ export default function CrmDeals() {
         <div className="flex flex-col gap-2"><Label>Expected close date</Label><Input type="date" value={draft.expected_close_date} onChange={(event) => setDraft((current) => ({ ...current, expected_close_date: event.target.value }))} /></div>
         <div className="flex flex-col gap-2"><Label>Deal owner *</Label>{canAssignDeals ? <Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))}><SelectTrigger><SelectValue placeholder="Choose owner" /></SelectTrigger><SelectContent>{(assignmentTargets.data ?? []).map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}</SelectContent></Select> : <Input readOnly value={draft.owner_id === user?.id ? "Me" : memberNames.get(draft.owner_id) ?? "Deal owner"} aria-label="Deal owner" />}</div>
         <div className="flex flex-col gap-2 sm:col-span-2"><Label htmlFor="crm-deal-description">Description / next step</Label><Textarea id="crm-deal-description" value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} rows={3} maxLength={5000} placeholder="Add context, requirements or the next action." /></div>
-      </div><DialogFooter><Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editingDeal ? "Save changes" : "Create deal"}</Button></DialogFooter></form>
+      </div>{customFields.section}{customFieldsError && <p role="alert" className="text-sm text-destructive">{customFieldsError}</p>}<DialogFooter><Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={saving || customFields.isBusy}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editingDeal ? "Save changes" : "Create deal"}</Button></DialogFooter></form>
     </DialogContent></Dialog>
   </div>;
 }

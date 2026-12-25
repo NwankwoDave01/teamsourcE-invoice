@@ -21,6 +21,7 @@ import type { CrmModuleKey, CrmSavedViewVisibility } from "@/integrations/supaba
 import {
   countFilterConditions,
   createEmptyFilterConfig,
+  type CrmColumnDefinition,
   type CrmFilterConfig,
   type CrmSelectOption,
   type CrmSortConfig,
@@ -118,6 +119,8 @@ interface CrmSavedViewsToolbarProps {
   onSortChange: (next: CrmSortConfig) => void;
   visibleColumns: string[];
   onVisibleColumnsChange: (next: string[]) => void;
+  /** The company's own fields, offered after the built-in columns. */
+  customColumns?: CrmColumnDefinition[];
   showColumnSelector?: boolean;
   dynamicOptions?: Record<string, CrmSelectOption[]>;
   /** Extra list controls, placed after Filters. */
@@ -137,6 +140,7 @@ export function CrmSavedViewsToolbar({
   onSortChange,
   visibleColumns,
   onVisibleColumnsChange,
+  customColumns = [],
   showColumnSelector = true,
   dynamicOptions,
   children,
@@ -398,7 +402,7 @@ export function CrmSavedViewsToolbar({
           </Button>
         </div>
         {showColumnSelector && (
-          <CrmColumnSelector columns={definition.columns} visibleColumns={visibleColumns} onChange={onVisibleColumnsChange} />
+          <CrmColumnSelector columns={[...definition.columns, ...customColumns]} visibleColumns={visibleColumns} onChange={onVisibleColumnsChange} />
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

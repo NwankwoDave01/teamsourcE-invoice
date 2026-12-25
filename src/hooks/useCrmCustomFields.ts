@@ -1,0 +1,133 @@
+import { useMemo } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/contexts/AuthContext";
+import type { CrmFact } from "@/components/crm/CrmRecordLayout";
+import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
+import type { CrmColumnDefinition } from "@/lib/crm/filterEngine";
+import {
+  customColumnKey,
+  formatFieldValue,
+  isCustomColumnKey,
+  parseOptions,
+  type CrmCustomFieldType,
+  type CrmCustomFieldValue,
+  type CrmCustomFieldValues,
+  type CrmFieldModule,
+  type CrmRecordField,
+} from "@/lib/crm/customFields";
+
+const noFields: CrmRecordField[] = [];
+const noValues = new Map<string, CrmCustomFieldValues>();
+
+/** The database function is missing until the phase 9 migration is applied. */
+const isNotInstalled = (error: { code?: string }) => error.code === "PGRST202" || error.code === "42883";
+
+export function useCrmRecordFields(moduleKey: CrmFieldModule) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-record-fields", companyId, user?.id, moduleKey],
+    enabled: Boolean(companyId && user),
+    staleTime: 60_000,
+    queryFn: async (): Promise<{ installed: boolean; fields: CrmRecordField[] }> => {
+      const { data, error } = await supabase.rpc("crm_list_record_fields", { _company_id: companyId!, _module_key: moduleKey });
+      if (error) {
+        if (isNotInstalled(error)) return { installed: false, fields: noFields };
+        throw error;
+      }
+      return {
+        installed: true,
+        fields: (data ?? []).map((row) => ({ ...row, field_type: row.field_type as CrmCustomFieldType, options: parseOptions(row.options) })),
+      };
+    },
+  });
+}
+
+/** Values for up to 100 records, which is the largest list page. */
+export function useCrmRecordValues(moduleKey: CrmFieldModule, recordIds: string[], enabled = true) {
+  const { companyId, user } = useAuth();
+  const ids = useMemo(() => [...recordIds].sort(), [recordIds]);
+  return useQuery({
+    queryKey: ["crm-record-values", companyId, user?.id, moduleKey, ids],
+    enabled: Boolean(companyId && user && enabled && ids.length > 0),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("crm_get_record_custom_values", { _company_id: companyId!, _module_key: moduleKey, _record_ids: ids });
+      if (error) throw error;
+      return new Map((data ?? []).map((row) => [row.record_id, (row.values ?? {}) as CrmCustomFieldValues]));
+    },
+  });
+}
+
+/** One record's fields and values together. */
+export function useCrmRecordCustomFields(moduleKey: CrmFieldModule, recordId: string | undefined, enabled = true) {
+  const fieldsQuery = useCrmRecordFields(moduleKey);
+  const fields = fieldsQuery.data?.fields ?? noFields;
+  const ids = useMemo(() => recordId ? [recordId] : [], [recordId]);
+  const needsValues = enabled && fields.length > 0 && ids.length > 0;
+  const valuesQuery = useCrmRecordValues(moduleKey, ids, needsValues);
+  return {
+    fields,
+    values: (recordId && valuesQuery.data?.get(recordId)) || undefined,
+    isLoading: fieldsQuery.isLoading || (needsValues && valuesQuery.isLoading),
+    /** Older values may still be on screen while newer ones load. */
+    isRefreshing: needsValues && valuesQuery.isFetching,
+    isError: (fieldsQuery.isError && !fieldsQuery.data) || (needsValues && valuesQuery.isError && !valuesQuery.data),
+    retry: () => { void (fieldsQuery.isError ? fieldsQuery.refetch() : valuesQuery.refetch()); },
+  };
+}
+
+export function useSaveCrmRecordValues(moduleKey: CrmFieldModule) {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ recordId, values }: { recordId: string; values: Record<string, CrmCustomFieldValue | null> }) => {
+      if (!companyId) throw new Error("An active company is required.");
+      const { error } = await supabase.rpc("crm_save_record_custom_values", { _company_id: companyId, _module_key: moduleKey, _record_id: recordId, _values: values as Json });
+      if (error) throw new Error(error.message);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["crm-record-values", companyId] }),
+  });
+}
+
+/** Optional list columns: what the Columns menu offers, and the text for each cell. */
+export function useCrmCustomColumns(moduleKey: CrmFieldModule, recordIds: string[], visibleColumns: string[]) {
+  const fields = useCrmRecordFields(moduleKey).data?.fields ?? noFields;
+  const columns = useMemo<CrmColumnDefinition[]>(() => fields.map((field) => ({ key: customColumnKey(field.field_key), label: field.label })), [fields]);
+  const visible = useMemo(() => fields.filter((field) => visibleColumns.includes(customColumnKey(field.field_key))), [fields, visibleColumns]);
+  const valuesQuery = useCrmRecordValues(moduleKey, recordIds, visible.length > 0 && visibleColumns.some(isCustomColumnKey));
+  const values = valuesQuery.data ?? noValues;
+  return {
+    columns,
+    visible,
+    cell: (recordId: string, field: CrmRecordField) => valuesQuery.isError && !valuesQuery.data
+      ? "Not loaded"
+      : formatFieldValue(field, values.get(recordId)?.[field.field_key]) || "—",
+  };
+}
+
+/** Filled-in fields only, to keep the preview panel short. */
+export function useCrmCustomFacts(moduleKey: CrmFieldModule, recordId: string): CrmFact[] {
+  const { fields, values, isError } = useCrmRecordCustomFields(moduleKey, recordId);
+  if (isError) return [{ label: "More details", value: "Couldn’t be loaded" }];
+  return fields
+    .map((field) => ({ id: field.id, label: field.label, value: formatFieldValue(field, values?.[field.field_key]) }))
+    .filter((fact) => fact.value);
+}
+
+/**
+ * Sets what one CRM profile may do with a field. The database lets the browser change only
+ * can_read and can_write on an existing row, so a plain upsert is refused.
+ */
+export async function saveCrmFieldAccess(
+  key: { company_id: string; module_key: string; field_key: string; profile: string },
+  access: { can_read: boolean; can_write: boolean },
+) {
+  const table = () => supabase.from("crm_custom_field_permissions");
+  const { data, error } = await table().update(access)
+    .eq("company_id", key.company_id).eq("module_key", key.module_key).eq("field_key", key.field_key).eq("profile", key.profile)
+    .select("profile");
+  if (error) throw error;
+  if (data?.length) return;
+  const { error: insertError } = await table().insert({ ...key, ...access });
+  if (insertError) throw insertError;
+}

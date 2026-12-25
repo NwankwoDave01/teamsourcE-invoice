@@ -205,6 +205,7 @@ async function cleanup() {
     await remove("CRM saved views", admin.from("crm_saved_views").delete().eq("company_id", companyId), companyFailures);
 
     // Phase 4 custom records and permissions depend on the custom metadata.
+    await remove("CRM record custom values", admin.from("crm_record_custom_values").delete().eq("company_id", companyId), companyFailures);
     await remove("CRM custom records", admin.from("crm_custom_records").delete().eq("company_id", companyId), companyFailures);
     await remove("CRM custom-field permissions", admin.from("crm_custom_field_permissions").delete().eq("company_id", companyId), companyFailures);
     await remove("CRM custom layouts", admin.from("crm_layouts").delete().eq("company_id", companyId), companyFailures);
@@ -281,6 +282,7 @@ async function cleanup() {
       "crm_saved_view_preferences",
       "crm_saved_views",
       "crm_custom_records",
+      "crm_record_custom_values",
       "crm_custom_field_permissions",
       "crm_layouts",
       "crm_custom_fields",
@@ -675,6 +677,137 @@ try {
     });
     assert(forgedAudit.error, "An ordinary CRM user forged a settings audit event.");
   });
+  const recordFields = {
+    add: (user, moduleKey, fieldKey, fieldType, extra = {}) => user.client.from("crm_custom_fields").insert({
+      company_id: companyA, module_key: moduleKey, field_key: fieldKey, label: extra.label ?? fieldKey, field_type: fieldType,
+      is_required: false, options: [], position: 0, ...extra,
+    }),
+    update: (moduleKey, fieldKey, patch) => crmAdminA.client.from("crm_custom_fields").update(patch)
+      .eq("company_id", companyA).eq("module_key", moduleKey).eq("field_key", fieldKey),
+    list: (user, moduleKey, companyId = companyA) => user.client.rpc("crm_list_record_fields", { _company_id: companyId, _module_key: moduleKey }),
+    get: (user, moduleKey, ids, companyId = companyA) => user.client.rpc("crm_get_record_custom_values", { _company_id: companyId, _module_key: moduleKey, _record_ids: ids }),
+    save: (user, moduleKey, id, values, companyId = companyA) => user.client.rpc("crm_save_record_custom_values", { _company_id: companyId, _module_key: moduleKey, _record_id: id, _values: values }),
+  };
+  const fine = (result, what) => { assert(!result.error, `${what} failed: ${result.error?.message}`); return result.data; };
+  const refused = (result, what, message) => {
+    assert(result.error, `${what} was accepted.`);
+    if (message) assert(result.error.message.includes(message), `${what} failed for another reason: ${result.error.message}`);
+  };
+
+  await test("custom fields on leads, contacts and deals follow each record's own access rules", async () => {
+    refused(await crmAdminA.client.from("crm_custom_modules").insert({ company_id: companyA, module_key: "leads", label: "Fake leads" }), "A custom module named leads");
+    refused(await recordFields.add(salesRepA, "leads", "branch", "text"), "A field added by a sales rep");
+    refused(await recordFields.add(crmAdminA, "invoices", "branch", "text"), "A field on an unknown module", "Custom module does not exist");
+    fine(await recordFields.add(crmAdminA, "leads", "branch", "text", { label: "Preferred branch" }), "Adding a text field");
+    fine(await recordFields.add(crmAdminA, "leads", "seats", "number"), "Adding a number field");
+    fine(await recordFields.add(crmAdminA, "leads", "start_on", "date"), "Adding a date field");
+    fine(await recordFields.add(crmAdminA, "leads", "vip", "boolean"), "Adding a yes/no field");
+    fine(await recordFields.add(crmAdminA, "leads", "tier", "select", { options: ["Gold", "Silver"] }), "Adding a pick list");
+
+    const own = await createLead(companyA, salesRepA.id);
+    const other = await createLead(companyA, staffA.id);
+    const all = { branch: "Lekki", seats: 12, start_on: "2026-12-21", vip: false, tier: "Gold" };
+    assert(JSON.stringify(Object.entries(fine(await recordFields.save(salesRepA, "leads", own, all), "Saving every field type")).sort()) === JSON.stringify(Object.entries(all).sort()), "Saved values changed on the way in.");
+    fine(await recordFields.save(crmAdminA, "leads", other, { branch: "Ikeja" }), "An administrator's save");
+    // An earlier test revoked this viewer.
+    fine(await adminA.client.rpc("crm_assign_profile_bundle", { _company_id: companyA, _user_id: crmViewerA.id, _profile: "crm_viewer" }), "Restoring the viewer");
+    const visible = fine(await recordFields.get(salesRepA, "leads", [own, other]), "Reading values");
+    assert(visible.length === 1 && visible[0].record_id === own, "A sales rep read values from someone else's lead.");
+    refused(await recordFields.save(salesRepA, "leads", other, { branch: "Yaba" }), "Saving on someone else's lead", "cannot edit this record");
+    assert(fine(await recordFields.get(crmViewerA, "leads", [own, other]), "A viewer's read").length === 2, "A CRM viewer could not read values.");
+    refused(await recordFields.save(crmViewerA, "leads", own, { branch: "Yaba" }), "A viewer's save", "cannot edit this record");
+
+    for (const [name, values] of Object.entries({ date: { start_on: "2026-02-30" }, number: { seats: "12" }, boolean: { vip: "yes" }, option: { tier: "Bronze" }, unknown: { nope: "x" } })) {
+      refused(await recordFields.save(salesRepA, "leads", own, values), `A bad ${name} value`);
+    }
+    fine(await recordFields.save(salesRepA, "leads", own, { seats: null }), "Clearing a field");
+    const cleared = fine(await recordFields.get(salesRepA, "leads", [own]), "Reading after clearing")[0].values;
+    assert(!("seats" in cleared) && cleared.branch === "Lekki", "Clearing one field changed another.");
+
+    refused(await recordFields.list(staffB, "leads"), "Another company listing fields", "Company access denied");
+    refused(await recordFields.get(staffB, "leads", [own]), "Another company reading values", "Company access denied");
+    assert(fine(await recordFields.get(staffB, "leads", [own], companyB), "A cross-company lookup").length === 0, "Values leaked through another company.");
+    refused(await recordFields.save(staffB, "leads", own, {}, companyB), "A cross-company save", "cannot edit this record");
+    refused(await userClient().rpc("crm_list_record_fields", { _company_id: companyA, _module_key: "leads" }), "A signed-out request");
+    refused(await salesRepA.client.from("crm_record_custom_values").select("*"), "Reading the values table directly");
+    refused(await crmAdminA.client.from("crm_record_custom_values").insert({ company_id: companyA, module_key: "leads", record_id: own, values: {} }), "Writing the values table directly");
+  });
+
+  await test("Sales Support uses contact fields without custom-module access", async () => {
+    const customer = await createCustomer(companyA);
+    const contact = fine(await admin.from("crm_contacts").insert({ company_id: companyA, customer_id: customer, full_name: "Support contact", assigned_user_id: salesSupportA.id, created_by: salesSupportA.id }).select("id").single(), "Contact fixture");
+    fine(await recordFields.add(crmAdminA, "contacts", "language", "text"), "Adding a contact field");
+    assert(fine(await recordFields.list(salesSupportA, "contacts"), "Listing contact fields").some((field) => field.field_key === "language" && field.can_write), "Sales Support cannot use a contact field.");
+    fine(await recordFields.save(salesSupportA, "contacts", contact.id, { language: "Yoruba" }), "Saving a contact field");
+    refused(await recordFields.list(salesSupportA, "deals"), "Sales Support listing deal fields", "not permitted");
+  });
+
+  await test("field restrictions hide and protect values without widening record access", async () => {
+    const lead = await createLead(companyA, salesRepA.id);
+    const other = await createLead(companyA, staffA.id);
+    fine(await recordFields.add(crmAdminA, "leads", "margin", "number", { is_required: true }), "Adding a required field");
+    fine(await crmAdminA.client.from("crm_custom_field_permissions").insert([
+      { company_id: companyA, module_key: "leads", field_key: "margin", profile: "sales_rep", can_read: false, can_write: false },
+      { company_id: companyA, module_key: "leads", field_key: "tier", profile: "sales_rep", can_read: true, can_write: false },
+      { company_id: companyA, module_key: "leads", field_key: "branch", profile: "sales_rep", can_read: true, can_write: true },
+    ]), "Restricting fields");
+    const listed = fine(await recordFields.list(salesRepA, "leads"), "Listing restricted fields");
+    assert(!listed.some((field) => field.field_key === "margin"), "A hidden field was listed.");
+    assert(listed.find((field) => field.field_key === "tier")?.can_write === false, "A read-only field was listed as editable.");
+    refused(await recordFields.save(crmAdminA, "leads", lead, { branch: "Lekki" }), "Leaving a required field empty", "margin is required");
+    fine(await recordFields.save(crmAdminA, "leads", lead, { margin: 30, tier: "Gold" }), "Saving restricted fields as an administrator");
+    refused(await recordFields.save(salesRepA, "leads", lead, { margin: 1 }), "Writing a hidden field");
+    refused(await recordFields.save(salesRepA, "leads", lead, { tier: "Silver" }), "Writing a read-only field", "cannot edit tier");
+    const returned = fine(await recordFields.save(salesRepA, "leads", lead, { branch: "Yaba" }), "Saving an allowed field");
+    assert(!("margin" in returned), "Saving returned a hidden value.");
+    assert(!("margin" in fine(await recordFields.get(salesRepA, "leads", [lead]), "Reading restricted values")[0].values), "A hidden value was returned.");
+    const kept = fine(await admin.from("crm_record_custom_values").select("values").eq("record_id", lead).single(), "Reading stored values").values;
+    assert(kept.margin === 30 && kept.tier === "Gold", "A save erased a field its author cannot edit.");
+    const newLead = await createLead(companyA, salesRepA.id);
+    fine(await recordFields.save(salesRepA, "leads", newLead, { branch: "Yaba" }), "Saving when a required field is hidden from the author");
+    refused(await recordFields.save(salesRepA, "leads", other, { branch: "Yaba" }), "A field permission opening another person's lead", "cannot edit this record");
+  });
+
+  await test("archiving keeps values, and used types and options are protected", async () => {
+    const lead = await createLead(companyA, staffA.id);
+    fine(await recordFields.save(crmAdminA, "leads", lead, { margin: 5, tier: "Silver" }), "Saving fixture values");
+    refused(await recordFields.update("leads", "margin", { field_type: "text" }), "Changing a used field's type", "Field type cannot change");
+    refused(await recordFields.update("leads", "tier", { options: ["Gold"] }), "Removing a used option", "cannot remove a value");
+    const change = (action) => crmAdminA.client.rpc(action, { _company_id: companyA, _module_key: "leads", _field_key: "tier" });
+    fine(await change("crm_delete_custom_field"), "Archiving a field");
+    assert(!("tier" in fine(await recordFields.get(crmAdminA, "leads", [lead]), "Reading an archived field")[0].values), "An archived field is still shown.");
+    refused(await recordFields.save(crmAdminA, "leads", lead, { tier: "Gold" }), "Saving an archived field", "Unknown custom field");
+    fine(await change("crm_restore_custom_field"), "Restoring a field");
+    assert(fine(await recordFields.get(crmAdminA, "leads", [lead]), "Reading a restored field")[0].values.tier === "Silver", "Restoring a field lost its values.");
+    fine(await admin.from("crm_leads").delete().eq("id", lead), "Deleting a lead");
+    assert(fine(await admin.from("crm_record_custom_values").select("record_id").eq("record_id", lead), "Looking for leftovers").length === 0, "Deleted records left values behind.");
+  });
+
+  await test("conversion copies matching fields, keeps contact values and never fails", async () => {
+    fine(await recordFields.add(crmAdminA, "contacts", "branch", "text"), "Adding a matching field");
+    fine(await recordFields.add(crmAdminA, "contacts", "seats", "text"), "Adding a field with another type");
+    fine(await recordFields.add(crmAdminA, "contacts", "tier", "select", { options: ["Silver"] }), "Adding a pick list with fewer options");
+    fine(await recordFields.add(crmAdminA, "contacts", "vip", "boolean"), "Adding a second matching field");
+    fine(await recordFields.add(crmAdminA, "contacts", "consent", "boolean", { is_required: true }), "Adding a required contact field");
+    const email = `${randomUUID()}@crm-security.invalid`;
+    const customer = await createCustomer(companyA);
+    const contact = fine(await admin.from("crm_contacts").insert({ company_id: companyA, customer_id: customer, full_name: "Existing contact", email, assigned_user_id: staffA.id, created_by: staffA.id }).select("id").single(), "Contact fixture");
+    fine(await recordFields.save(crmAdminA, "contacts", contact.id, { branch: "Abuja", consent: true }), "Saving contact values");
+    const lead = await createLead(companyA, staffA.id, { email });
+    fine(await recordFields.save(crmAdminA, "leads", lead, { margin: 9, branch: "Lekki", seats: 4, tier: "Gold", vip: true }), "Saving lead values");
+    const converted = fine(await adminA.client.rpc("crm_convert_lead", { p_lead_id: lead, p_existing_customer_id: customer }), "Converting the lead");
+    assert(converted.contact_id === contact.id, "Conversion did not link the existing contact.");
+    const values = fine(await recordFields.get(crmAdminA, "contacts", [contact.id]), "Reading contact values")[0].values;
+    assert(JSON.stringify(Object.entries(values).sort()) === JSON.stringify([["branch", "Abuja"], ["consent", true], ["vip", true]]), `Unexpected contact values: ${JSON.stringify(values)}`);
+    assert(fine(await recordFields.get(crmAdminA, "leads", [lead]), "Reading lead values")[0].values.branch === "Lekki", "Conversion changed the lead's own values.");
+    refused(await recordFields.save(crmAdminA, "leads", lead, { branch: "Yaba" }), "Editing a converted lead", "Converted leads");
+
+    const fresh = await createLead(companyA, staffA.id);
+    fine(await recordFields.save(crmAdminA, "leads", fresh, { margin: 2, branch: "Ibadan" }), "Saving new lead values");
+    const created = fine(await adminA.client.rpc("crm_convert_lead", { p_lead_id: fresh, p_existing_customer_id: null }), "Converting with a missing required contact field");
+    assert(fine(await recordFields.get(crmAdminA, "contacts", [created.contact_id]), "Reading new contact values")[0].values.branch === "Ibadan", "A new contact did not receive the lead's value.");
+  });
+
   const superRole = await admin.from("user_roles").insert({
     company_id: null,
     user_id: superA.id,

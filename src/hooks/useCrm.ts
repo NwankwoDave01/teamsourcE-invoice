@@ -221,6 +221,7 @@ export function useConvertCrmLead() {
       queryClient.invalidateQueries({ queryKey: ["crm-lead-next-action", companyId, variables.leadId] });
       queryClient.invalidateQueries({ queryKey: ["customers", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-contacts", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-record-values", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-activities", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-dashboard-metrics", companyId] });
     },

@@ -26,6 +26,7 @@ import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useBulkUpdateCrmContacts } from "@/hooks/useCrmBulkActions";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
+import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
 import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
 import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
 import type { TeamMember } from "@/lib/tenantAdmin";
@@ -76,6 +77,8 @@ export default function CrmContacts() {
   const bulkUpdateContacts = useBulkUpdateCrmContacts();
 
   const contacts = contactsQuery.data?.rows ?? emptyContacts;
+  const contactIds = useMemo(() => contacts.map((contact) => contact.id), [contacts]);
+  const customColumns = useCrmCustomColumns("contacts", contactIds, visibleColumns);
   const totalCount = contactsQuery.data?.totalCount ?? 0;
   const pageCount = contactsQuery.data?.pageCount ?? 1;
   const members = teamQuery.data?.members ?? emptyMembers;
@@ -144,8 +147,12 @@ export default function CrmContacts() {
         const { customer_id, ...updates } = input;
         void customer_id;
         await updateContact.mutateAsync({ ...updates, id: contactId });
-      } else await createContact.mutateAsync(input);
-      toast.success(contactId ? "Contact updated" : "Contact created");
+        toast.success("Contact updated");
+        return contactId;
+      }
+      const created = await createContact.mutateAsync(input);
+      toast.success("Contact created");
+      return created.id;
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "Contact could not be saved.");
     }
@@ -171,6 +178,7 @@ export default function CrmContacts() {
           onSortChange={(value) => { setSort(value); setPage(1); }}
           visibleColumns={visibleColumns}
           onVisibleColumnsChange={setVisibleColumns}
+          customColumns={customColumns.columns}
           dynamicOptions={dynamicOptions}
           action={createAction}
         >
@@ -243,6 +251,7 @@ export default function CrmContacts() {
                     {visibleColumns.includes("assigned_user_id") && <th className="px-3 py-2 font-medium">Owner</th>}
                     {visibleColumns.includes("is_active") && <th className="px-3 py-2 font-medium">Status</th>}
                     {visibleColumns.includes("created_at") && <th className="px-3 py-2 font-medium">Created</th>}
+                    {customColumns.visible.map((field) => <th key={field.id} className="max-w-52 truncate px-3 py-2 font-medium" title={field.label}>{field.label}</th>)}
                     <th className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
@@ -272,6 +281,7 @@ export default function CrmContacts() {
                       {visibleColumns.includes("assigned_user_id") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{ownerName(contact.assigned_user_id)}</td>}
                       {visibleColumns.includes("is_active") && <td className="px-3 py-2"><Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge></td>}
                       {visibleColumns.includes("created_at") && <td className="px-3 py-2 text-muted-foreground">{contact.created_at.slice(0, 10)}</td>}
+                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2 text-muted-foreground" title={customColumns.cell(contact.id, field)}>{customColumns.cell(contact.id, field)}</td>)}
                       <td className="px-3 py-2">
                         <div className="flex justify-end">
                           <CrmRowMenu label={contact.full_name}>

@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout, CrmRelatedCard } from "@/components/crm/CrmRecordLayout";
 import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
+import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { CrmTimeline, type CrmTimelineItem } from "@/components/crm/CrmTimeline";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
@@ -94,10 +95,11 @@ export default function CrmLeadDetails() {
   }, [lead, activities, detailQuery.data?.convertedAccount?.name]);
 
   const saveLead = async (input: CrmLeadInput, leadId?: string) => {
-    if (!leadId) return;
+    if (!leadId) throw new Error("Lead could not be updated.");
     try {
       await updateLead.mutateAsync({ ...input, id: leadId });
       toast.success("Lead updated");
+      return leadId;
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "Lead could not be updated.");
     }
@@ -179,6 +181,7 @@ export default function CrmLeadDetails() {
         >
           {lead.notes && <CrmLongText label="Notes">{lead.notes}</CrmLongText>}
         </CrmDetailsCard>
+        <CrmCustomFieldsCard moduleKey="leads" recordId={lead.id} />
         <CrmRelatedCard
           title="Related records"
           emptyMessage="An account, contact and deals appear here once this lead is converted."

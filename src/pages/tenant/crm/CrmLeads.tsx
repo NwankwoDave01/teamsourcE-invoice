@@ -23,6 +23,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmLead, useUpdateCrmLead } from "@/hooks/useCrm";
+import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
 import { useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
 import { useBulkUpdateCrmLeads } from "@/hooks/useCrmBulkActions";
 import { useAuth } from "@/contexts/AuthContext";
@@ -89,6 +90,8 @@ export default function CrmLeads() {
   const bulkUpdateLeads = useBulkUpdateCrmLeads();
 
   const leads = leadsQuery.data?.rows ?? emptyLeads;
+  const leadIds = useMemo(() => leads.map((lead) => lead.id), [leads]);
+  const customColumns = useCrmCustomColumns("leads", leadIds, visibleColumns);
   const totalCount = leadsQuery.data?.totalCount ?? 0;
   const pageCount = leadsQuery.data?.pageCount ?? 1;
   useEffect(() => {
@@ -125,9 +128,9 @@ export default function CrmLeads() {
 
   const saveLead = async (input: CrmLeadInput, leadId?: string) => {
     try {
-      if (leadId) await updateLead.mutateAsync({ ...input, id: leadId });
-      else await createLead.mutateAsync(input);
+      const saved = leadId ? await updateLead.mutateAsync({ ...input, id: leadId }) : await createLead.mutateAsync(input);
       toast.success(leadId ? "Lead updated" : "Lead added");
+      return saved.id;
     } catch (error) {
       const isDuplicate = error instanceof Error && (error.message.includes("crm_leads_company_email_unique") || error.message.includes("duplicate key"));
       throw new Error(isDuplicate ? "A lead with this email already exists in this company." : error instanceof Error ? error.message : "Lead could not be saved.");
@@ -188,6 +191,7 @@ export default function CrmLeads() {
           onSortChange={(next) => { setSort(next); setPage(1); }}
           visibleColumns={visibleColumns}
           onVisibleColumnsChange={setVisibleColumns}
+          customColumns={customColumns.columns}
           dynamicOptions={dynamicOptions}
           action={createAction}
         />
@@ -241,6 +245,7 @@ export default function CrmLeads() {
                       <th scope="col" className="px-4 py-2 whitespace-nowrap font-medium">Next activity</th>
                       {visibleColumns.includes("follow_up_at") && <th scope="col" className="px-4 py-2 font-medium">Follow-up</th>}
                       {visibleColumns.includes("status") && <th scope="col" className="px-4 py-2 font-medium">Status</th>}
+                      {customColumns.visible.map((field) => <th key={field.id} scope="col" className="max-w-52 truncate px-4 py-2 font-medium" title={field.label}>{field.label}</th>)}
                       <th scope="col" className="px-4 py-2 font-medium"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
@@ -262,6 +267,7 @@ export default function CrmLeads() {
                         <td className="px-4 py-2">{lead.status === "Converted" ? "—" : <CrmActivityMarker summary={lead} />}</td>
                         {visibleColumns.includes("follow_up_at") && <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">{lead.follow_up_at ? <span className="inline-flex items-center gap-1.5"><CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />{dateLabel(lead.follow_up_at)}</span> : "—"}</td>}
                         {visibleColumns.includes("status") && <td className="px-4 py-2"><Badge variant={statusVariant(lead.status)}>{lead.status}</Badge></td>}
+                        {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-4 py-2 text-muted-foreground" title={customColumns.cell(lead.id, field)}>{customColumns.cell(lead.id, field)}</td>)}
                         <td className="px-4 py-2">
                           <div className="flex justify-end">
                             <CrmRowMenu label={lead.business_name || lead.full_name}>

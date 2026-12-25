@@ -5,7 +5,8 @@ import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-export type CrmFact = { label: string; value: ReactNode };
+/** `id` tells apart facts that can share a label, such as a company's own fields. */
+export type CrmFact = { id?: string; label: string; value: ReactNode };
 
 /** One layout for every CRM record: who it is and what you can do, then details beside what happens next. */
 export function CrmRecordLayout({ backTo, backLabel, title, badges, actions, facts, stageBar, next, tabs, children }: {
@@ -68,8 +69,8 @@ export function CrmDetailsCard({ title, facts, action, children }: { title: stri
         {facts && facts.length > 0 && (
           <dl className="space-y-2.5">
             {facts.map((fact) => (
-              <div key={fact.label} className="flex items-start justify-between gap-4">
-                <dt className="shrink-0 text-muted-foreground">{fact.label}</dt>
+              <div key={fact.id ?? fact.label} className="flex items-start justify-between gap-4">
+                <dt className="max-w-[60%] shrink-0 break-words text-muted-foreground">{fact.label}</dt>
                 <dd className="min-w-0 break-words text-right">{fact.value || "—"}</dd>
               </div>
             ))}

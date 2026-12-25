@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
+import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -36,9 +37,13 @@ export function CrmLeadFormDialog({
   currentUserId: string;
   canAssign: boolean;
   isPending: boolean;
-  onSave: (input: CrmLeadInput, leadId?: string) => Promise<void>;
+  /** Resolves to the saved lead's id. */
+  onSave: (input: CrmLeadInput, leadId?: string) => Promise<string>;
 }) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Set once a new lead exists, so saving again updates it instead of adding a second one.
+  const [savedId, setSavedId] = useState<string>();
+  const customFields = useCrmCustomFieldsForm({ moduleKey: "leads", open, recordId: lead?.id });
   const [form, setForm] = useState({
     full_name: "",
     business_name: "",
@@ -55,6 +60,7 @@ export function CrmLeadFormDialog({
   useEffect(() => {
     if (!open) return;
     setErrorMessage(null);
+    setSavedId(undefined);
     setForm({
       full_name: lead?.full_name ?? "",
       business_name: lead?.business_name ?? "",
@@ -83,8 +89,13 @@ export function CrmLeadFormDialog({
       setErrorMessage("Enter a valid email address or leave the field blank.");
       return;
     }
+    const customProblem = customFields.validate();
+    if (customProblem) {
+      setErrorMessage(customProblem);
+      return;
+    }
     try {
-      await onSave({
+      const recordId = await onSave({
         full_name: form.full_name.trim(),
         business_name: form.business_name.trim() || null,
         email: email || null,
@@ -95,7 +106,14 @@ export function CrmLeadFormDialog({
         status: form.status,
         notes: form.notes.trim() || null,
         follow_up_at: form.follow_up_at ? new Date(form.follow_up_at).toISOString() : null,
-      }, lead?.id);
+      }, savedId ?? lead?.id);
+      setSavedId(recordId);
+      try {
+        await customFields.save(recordId);
+      } catch (error) {
+        setErrorMessage(customFieldsSaveError("lead", error));
+        return;
+      }
       onOpenChange(false);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Lead could not be saved.");
@@ -167,10 +185,11 @@ export function CrmLeadFormDialog({
               <Textarea id="crm-lead-notes" maxLength={10000} rows={4} value={form.notes} onChange={(event) => update("notes", event.target.value)} />
             </div>
           </div>
+          {customFields.section}
           {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" disabled={isPending || customFields.isBusy}>
               {isPending && <Loader2 data-icon="inline-start" className="animate-spin" />}
               {lead ? "Save changes" : "Create lead"}
             </Button>

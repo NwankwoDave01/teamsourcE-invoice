@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout } from "@/components/crm/CrmRecordLayout";
 import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
+import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { CrmTimeline } from "@/components/crm/CrmTimeline";
 import { CrmContactFormDialog } from "@/components/crm/CrmContactFormDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
@@ -70,8 +71,12 @@ export default function CrmContactDetails() {
         const { customer_id, ...updates } = input;
         void customer_id;
         await updateContact.mutateAsync({ ...updates, id: contactId });
-      } else await createContact.mutateAsync(input);
+        toast.success("Contact updated");
+        return contactId;
+      }
+      const created = await createContact.mutateAsync(input);
       toast.success("Contact updated");
+      return created.id;
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "Contact could not be saved.");
     }
@@ -152,6 +157,7 @@ export default function CrmContactDetails() {
         >
           {contact.notes && <CrmLongText label="Notes">{contact.notes}</CrmLongText>}
         </CrmDetailsCard>
+        <CrmCustomFieldsCard moduleKey="contacts" recordId={contact.id} />
         <CrmDetailsCard
           title="Account"
           facts={account ? [

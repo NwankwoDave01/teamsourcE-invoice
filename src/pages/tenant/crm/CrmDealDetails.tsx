@@ -3,6 +3,8 @@ import { Loader2, Pencil, Plus } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
+import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
+import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
 import { CrmDealStageBar } from "@/components/crm/CrmDealStageBar";
 import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout } from "@/components/crm/CrmRecordLayout";
 import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
@@ -64,6 +66,9 @@ export default function CrmDealDetails() {
   const createActivity = useCreateCrmActivity();
   const { markDone, isSaving } = useMarkActivityDone();
   const [editOpen, setEditOpen] = useState(false);
+  const customFields = useCrmCustomFieldsForm({ moduleKey: "deals", open: editOpen, recordId: id });
+  const [customFieldsError, setCustomFieldsError] = useState<string | null>(null);
+  useEffect(() => { if (editOpen) setCustomFieldsError(null); }, [editOpen]);
   const [activityOpen, setActivityOpen] = useState(false);
   const [pendingTransition, setPendingTransition] = useState<{ deal: CrmDealSearchRow; stage: CrmPipelineStage; requirements: CrmPipelineStageRequirement | null } | null>(null);
   const [draft, setDraft] = useState({
@@ -166,6 +171,9 @@ export default function CrmDealDetails() {
       toast.error("Enter a valid deal name, account, amount and three-letter currency code.");
       return;
     }
+    const customProblem = customFields.validate();
+    setCustomFieldsError(customProblem);
+    if (customProblem) return;
     const patch: CrmDealUpdateInput = {
       id: deal.id,
       title: draft.title.trim(),
@@ -180,6 +188,12 @@ export default function CrmDealDetails() {
     try {
       await updateDeal.mutateAsync(patch);
       toast.success("Deal updated");
+      try {
+        await customFields.save(deal.id);
+      } catch (error) {
+        setCustomFieldsError(customFieldsSaveError("deal", error));
+        return;
+      }
       setEditOpen(false);
     } catch (error) {
       toast.error("Deal could not be updated", { description: error instanceof Error ? error.message : "Check your access and try again." });
@@ -323,6 +337,7 @@ export default function CrmDealDetails() {
         >
           {deal.description && <CrmLongText label="Description / next step">{deal.description}</CrmLongText>}
         </CrmDetailsCard>
+        <CrmCustomFieldsCard moduleKey="deals" recordId={deal.id} />
         <CrmApprovalPanel record={{ entityType: "deal", entityId: deal.id }} canRequest={canManage && !stage?.is_won && !stage?.is_lost} />
       </CrmRecordLayout>
 
@@ -340,7 +355,9 @@ export default function CrmDealDetails() {
               <div className="flex flex-col gap-2"><Label>Deal owner</Label>{assignableMembers.length > 0 ? <Select value={draft.owner_id} onValueChange={(value) => setDraft((current) => ({ ...current, owner_id: value }))}><SelectTrigger aria-label="Deal owner"><SelectValue placeholder="Choose deal owner" /></SelectTrigger><SelectContent>{assignableMembers.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}{draft.owner_id && !assignableMembers.some((member) => member.user_id === draft.owner_id) && <SelectItem value={draft.owner_id}>{memberNames.get(draft.owner_id) ?? "Current owner"}</SelectItem>}</SelectContent></Select> : <Input value={draft.owner_id === user?.id ? "Me" : memberNames.get(draft.owner_id) ?? "Deal owner"} readOnly aria-label="Deal owner" />}</div>
               <div className="flex flex-col gap-2 sm:col-span-2"><Label htmlFor="crm-deal-detail-description">Description / next step</Label><Textarea id="crm-deal-detail-description" rows={4} maxLength={5000} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} /></div>
             </div>
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button><Button type="submit" disabled={updateDeal.isPending}>{updateDeal.isPending && <Loader2 data-icon="inline-start" className="animate-spin" />}Save deal</Button></DialogFooter>
+            {customFields.section}
+            {customFieldsError && <p role="alert" className="text-sm text-destructive">{customFieldsError}</p>}
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button><Button type="submit" disabled={updateDeal.isPending || customFields.isBusy}>{updateDeal.isPending && <Loader2 data-icon="inline-start" className="animate-spin" />}Save deal</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

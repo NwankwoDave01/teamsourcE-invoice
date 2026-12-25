@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
+import { toFieldValue } from "@/lib/crm/customFields";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 import { toast } from "sonner";
@@ -62,7 +63,7 @@ export default function CrmCustomRecords() {
     const values: Record<string, unknown> = { title: recordTitle.trim() };
     for (const field of writableFields) {
       const raw = recordValues[field.field_key] ?? "";
-      values[field.field_key] = raw === "" ? null : field.field_type === "number" ? Number(raw) : field.field_type === "boolean" ? raw === "true" : raw;
+      values[field.field_key] = toFieldValue(field.field_type, raw);
     }
     const { error } = await supabase.rpc("crm_save_custom_record", { _company_id: companyId, _module_key: moduleKey, _record_id: editingId, _values: values as Json });
     if (error) { toast.error(error.message); return; }

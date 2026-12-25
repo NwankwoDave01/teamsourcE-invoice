@@ -1,4 +1,5 @@
 import type { CrmModuleKey } from "@/integrations/supabase/appSchema";
+import { CRM_FIELD_MODULES, isCustomColumnKey } from "./customFields";
 import {
   createEmptyFilterConfig,
   type CrmModuleDefinition,
@@ -498,9 +499,10 @@ export function getDefaultVisibleColumns(moduleKey: CrmModuleKey): string[] {
 export function sanitizeColumnsForModule(moduleKey: CrmModuleKey, raw: unknown): string[] {
   const def = CRM_MODULE_REGISTRY[moduleKey];
   const allowed = new Set(def.columns.map((c) => c.key));
+  const allowsCustom = CRM_FIELD_MODULES.some((module) => module.key === moduleKey);
   const locked = def.columns.filter((c) => c.locked).map((c) => c.key);
   if (!Array.isArray(raw)) return getDefaultVisibleColumns(moduleKey);
-  const picked = raw.filter((c): c is string => typeof c === "string" && allowed.has(c));
+  const picked = raw.filter((c): c is string => typeof c === "string" && (allowed.has(c) || (allowsCustom && isCustomColumnKey(c))));
   const merged = Array.from(new Set([...locked, ...picked]));
   return merged.length > 0 ? merged : getDefaultVisibleColumns(moduleKey);
 }

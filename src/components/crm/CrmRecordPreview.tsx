@@ -3,6 +3,7 @@ import { ArrowUpRight, CalendarClock, Check, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { format } from "date-fns";
 import { activityDateLabel } from "@/lib/crm/activityMarker";
+import type { CrmFact } from "@/components/crm/CrmRecordLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -49,7 +50,7 @@ export function CrmRecordPreview({ open, onClose, kind, title, badge, href, fact
   title: string;
   badge?: ReactNode;
   href: string;
-  facts: Array<{ label: string; value: ReactNode }>;
+  facts: CrmFact[];
   actions?: ReactNode;
   next: ReactNode;
   recent: { isLoading: boolean; isError: boolean; events: CrmPreviewEvent[] };
@@ -78,7 +79,7 @@ export function CrmRecordPreview({ open, onClose, kind, title, badge, href, fact
             <h3 className="text-sm font-semibold">Key facts</h3>
             <dl className="divide-y divide-border rounded-md border text-sm">
               {facts.map((fact) => (
-                <div key={fact.label} className="flex items-start justify-between gap-4 px-3 py-2">
+                <div key={fact.id ?? fact.label} className="flex items-start justify-between gap-4 px-3 py-2">
                   <dt className="shrink-0 text-muted-foreground">{fact.label}</dt>
                   <dd className="min-w-0 break-words text-right">{fact.value || "—"}</dd>
                 </div>
