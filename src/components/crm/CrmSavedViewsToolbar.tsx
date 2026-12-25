@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import type { CrmModuleKey, CrmSavedViewVisibility } from "@/integrations/supabase/appSchema";
 import {
   countFilterConditions,
@@ -104,7 +105,8 @@ export function CrmSavedViewsToolbar({
   dynamicOptions,
 }: CrmSavedViewsToolbarProps) {
   const { user, roles } = useAuth();
-  const isCompanyAdmin = roles.includes("company_admin");
+  const crmAccess = useCrmAccess();
+  const canManageSharedViews = Boolean(crmAccess.data?.canManageSharedViews) || roles.includes("company_admin");
   const definition = CRM_MODULE_REGISTRY[moduleKey];
 
   const viewsQuery = useCrmSavedViews(moduleKey);
@@ -134,7 +136,7 @@ export function CrmSavedViewsToolbar({
     activeSavedView &&
       (activeSavedView.visibility === "personal"
         ? activeSavedView.created_by === user?.id
-        : isCompanyAdmin)
+        : canManageSharedViews)
   );
 
   const activeConditionCount = countFilterConditions(filters);
@@ -516,7 +518,7 @@ export function CrmSavedViewsToolbar({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="personal">Personal (only you)</SelectItem>
-                  {isCompanyAdmin && (
+                  {canManageSharedViews && (
                     <SelectItem value="shared">Shared (this company)</SelectItem>
                   )}
                 </SelectContent>

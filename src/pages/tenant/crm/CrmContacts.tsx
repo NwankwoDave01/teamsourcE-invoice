@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Building2, Loader2, Mail, Phone, Plus, UserRound } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
@@ -11,9 +11,12 @@ import { CrmFilterSidebar } from "@/components/crm/CrmFilterSidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
+import { useBulkUpdateCrmContacts } from "@/hooks/useCrmBulkActions";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
@@ -40,14 +43,29 @@ export default function CrmContacts() {
   const [visibleColumns, setVisibleColumns] = useState<string[]>(() => getDefaultVisibleColumns("contacts"));
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [formOpen, setFormOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<CrmContact | null>(null);
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
+  const [bulkStatus, setBulkStatus] = useState<"__none__" | "active" | "inactive">("__none__");
+  const [bulkOwner, setBulkOwner] = useState<string>("__unchanged__");
+
+  useEffect(() => {
+    if (searchParams.get("create") === "1") {
+      setEditingContact(null);
+      setFormOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete("create");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const contactsQuery = useCrmContactsPage({ search, filters, sort, page, pageSize, activeOnly: activeOnly && !containsFilterField(filters, "is_active") });
   const teamQuery = useTeam();
   const assignmentTargets = useCrmAssignmentTargets("crm.contacts.assign");
   const createContact = useCreateCrmContact();
   const updateContact = useUpdateCrmContact();
+  const bulkUpdateContacts = useBulkUpdateCrmContacts();
 
   const contacts = contactsQuery.data?.rows ?? emptyContacts;
   const totalCount = contactsQuery.data?.totalCount ?? 0;
@@ -67,6 +85,44 @@ export default function CrmContacts() {
   useEffect(() => {
     if (!contactsQuery.isLoading && page > pageCount) setPage(pageCount);
   }, [contactsQuery.isLoading, page, pageCount]);
+  useEffect(() => { setSelectedContactIds([]); }, [page, pageSize, search, filters, sort, activeOnly]);
+
+  const selectableIds = contacts.filter((c) => canManage && (canAssign || c.assigned_user_id === user?.id)).slice(0, 50).map((c) => c.id);
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedContactIds.includes(id));
+
+  const runBulkContactsStatus = async () => {
+    if (bulkStatus === "__none__" || selectedContactIds.length === 0) return;
+    try {
+      const updated = await bulkUpdateContacts.mutateAsync({
+        contactIds: selectedContactIds,
+        isActive: bulkStatus === "active",
+        updateAssignee: false,
+        assignedUserId: null,
+      });
+      toast.success(`${updated} contact${updated === 1 ? "" : "s"} updated.`);
+      setSelectedContactIds([]);
+      setBulkStatus("__none__");
+    } catch (error) {
+      toast.error("Bulk contact update failed", { description: error instanceof Error ? error.message : "Check permissions and try again." });
+    }
+  };
+
+  const runBulkContactsOwner = async () => {
+    if (!canAssign || bulkOwner === "__unchanged__" || selectedContactIds.length === 0) return;
+    try {
+      const updated = await bulkUpdateContacts.mutateAsync({
+        contactIds: selectedContactIds,
+        isActive: null,
+        updateAssignee: true,
+        assignedUserId: bulkOwner === "__unassigned__" ? null : bulkOwner,
+      });
+      toast.success(`${updated} contact${updated === 1 ? "" : "s"} reassigned.`);
+      setSelectedContactIds([]);
+      setBulkOwner("__unchanged__");
+    } catch (error) {
+      toast.error("Bulk contact assignment failed", { description: error instanceof Error ? error.message : "Check permissions and try again." });
+    }
+  };
 
   const openCreate = () => { setEditingContact(null); setFormOpen(true); };
   const openEdit = (contact: CrmContact) => { setEditingContact(contact); setFormOpen(true); };
@@ -110,7 +166,7 @@ export default function CrmContacts() {
             </Button>
           </div>
         </Card>
-        <div className="grid min-w-0 gap-4 xl:grid-cols-[292px_minmax(0,1fr)] xl:items-start">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[292px_minmax(0,1fr)] lg:items-start">
           <CrmFilterSidebar
             moduleKey="contacts"
             value={filters}
@@ -118,6 +174,36 @@ export default function CrmContacts() {
             dynamicOptions={dynamicOptions}
           />
           <div className="min-w-0 space-y-4">
+        {selectedContactIds.length > 0 && (
+          <Card className="flex flex-wrap items-center gap-2 p-3">
+            <span className="mr-2 text-sm font-medium">{selectedContactIds.length} selected (max 50)</span>
+            <Select value={bulkStatus} onValueChange={(v) => setBulkStatus(v as "__none__" | "active" | "inactive")}>
+              <SelectTrigger className="h-9 w-40" aria-label="Bulk contact status"><SelectValue placeholder="Status" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">Choose status…</SelectItem>
+                <SelectItem value="active">Mark Active</SelectItem>
+                <SelectItem value="inactive">Mark Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button size="sm" disabled={bulkStatus === "__none__" || bulkUpdateContacts.isPending} onClick={() => void runBulkContactsStatus()}>Update status</Button>
+            {canAssign && (
+              <>
+                <Select value={bulkOwner} onValueChange={setBulkOwner}>
+                  <SelectTrigger className="h-9 w-48" aria-label="Bulk contact owner"><SelectValue placeholder="Change owner" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__unchanged__">Choose owner…</SelectItem>
+                    <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                    {(assignmentTargets.data ?? []).map((member) => (
+                      <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button size="sm" variant="outline" disabled={bulkOwner === "__unchanged__" || bulkUpdateContacts.isPending} onClick={() => void runBulkContactsOwner()}>Update owner</Button>
+              </>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => setSelectedContactIds([])}>Clear</Button>
+          </Card>
+        )}
         <Card className="overflow-hidden">
           {contactsQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading contacts</div>
@@ -133,6 +219,13 @@ export default function CrmContacts() {
               <table className="w-full min-w-[850px] text-sm">
                 <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
                   <tr>
+                    <th className="w-10 px-3 py-3">
+                      <Checkbox
+                        checked={allSelected}
+                        onCheckedChange={(checked) => setSelectedContactIds(checked ? [...selectableIds] : [])}
+                        aria-label="Select up to 50 editable contacts on this page"
+                      />
+                    </th>
                     <th className="px-5 py-3 font-medium">Contact</th>
                     {visibleColumns.includes("customer_id") && <th className="px-5 py-3 font-medium">Account</th>}
                     {visibleColumns.includes("contact_info") && <th className="px-5 py-3 font-medium">Email / phone</th>}
@@ -145,6 +238,16 @@ export default function CrmContacts() {
                 <tbody>
                   {contacts.map((contact) => (
                     <tr key={contact.id} className="border-b border-border last:border-0 hover:bg-muted/20">
+                      <td className="w-10 px-3 py-3">
+                        <Checkbox
+                          checked={selectedContactIds.includes(contact.id)}
+                          disabled={!canManage || (!canAssign && contact.assigned_user_id !== user?.id) || (selectedContactIds.length >= 50 && !selectedContactIds.includes(contact.id))}
+                          onCheckedChange={(checked) =>
+                            setSelectedContactIds((cur) => checked ? [...cur, contact.id] : cur.filter((id) => id !== contact.id))
+                          }
+                          aria-label={`Select ${contact.full_name}`}
+                        />
+                      </td>
                       <td className="px-5 py-3">
                         <Link to={`/app/crm/contacts/${contact.id}`} className="font-medium text-primary hover:underline">{contact.full_name}</Link>
                         {visibleColumns.includes("job_title") && <p className="mt-1 text-xs text-muted-foreground">{[contact.job_title, contact.department].filter(Boolean).join(" · ") || "No title added"}</p>}

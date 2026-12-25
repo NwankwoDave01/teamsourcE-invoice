@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, Loader2, Pencil, Plus, UsersRound } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
@@ -52,12 +52,22 @@ export default function CrmLeads() {
   const [visibleColumns, setVisibleColumns] = useState<string[]>(() => getDefaultVisibleColumns("leads"));
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<CrmLead | null>(null);
   const [convertingLead, setConvertingLead] = useState<CrmLead | null>(null);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [bulkLeadStatus, setBulkLeadStatus] = useState<CrmLeadStatus | "__none__">("__none__");
   const [bulkLeadOwner, setBulkLeadOwner] = useState<string>("__unchanged__");
+  useEffect(() => {
+    if (searchParams.get("create") === "1") {
+      setEditingLead(null);
+      setFormOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete("create");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const leadsQuery = useCrmLeadsPage({ search, filters, sort, page, pageSize });
   const teamQuery = useTeam();
@@ -168,7 +178,7 @@ export default function CrmLeads() {
             dynamicOptions={dynamicOptions}
           />
         </Card>
-        <div className="grid min-w-0 gap-4 xl:grid-cols-[292px_minmax(0,1fr)] xl:items-start">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[292px_minmax(0,1fr)] lg:items-start">
           <CrmFilterSidebar
             moduleKey="leads"
             value={filters}
@@ -186,7 +196,11 @@ export default function CrmLeads() {
           {canAssign && <>
             <Select value={bulkLeadOwner} onValueChange={setBulkLeadOwner}>
               <SelectTrigger className="h-9 w-48" aria-label="Bulk lead owner"><SelectValue placeholder="Change owner" /></SelectTrigger>
-              <SelectContent><SelectItem value="__unchanged__">Choose owner…</SelectItem>{assignmentTargets.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}</SelectContent>
+              <SelectContent>
+                <SelectItem value="__unchanged__">Choose owner…</SelectItem>
+                <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                {assignmentTargets.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}
+              </SelectContent>
             </Select>
             <Button size="sm" variant="outline" disabled={bulkLeadOwner === "__unchanged__" || bulkUpdateLeads.isPending} onClick={() => void runBulkLeadOwner()}>Update owner</Button>
           </>}
@@ -222,7 +236,9 @@ export default function CrmLeads() {
                       <tr key={lead.id} className="border-b border-border last:border-0 hover:bg-muted/20">
                         <td className="w-10 px-3 py-3"><Checkbox checked={selectedLeadIds.includes(lead.id)} disabled={lead.status === "Converted" || !canEditLead(lead) || (selectedLeadIds.length >= 50 && !selectedLeadIds.includes(lead.id))} onCheckedChange={(checked) => setSelectedLeadIds((current) => checked ? [...current, lead.id] : current.filter((id) => id !== lead.id))} aria-label={`Select ${lead.business_name || lead.full_name}`} /></td>
                         <td className="max-w-64 px-5 py-3">
-                          <p className="truncate font-medium">{visibleColumns.includes("business_name") ? (lead.business_name || lead.full_name) : lead.full_name}</p>
+                          <Link to={`/app/crm/leads/${lead.id}`} className="block truncate font-medium text-primary hover:underline">
+                            {visibleColumns.includes("business_name") ? (lead.business_name || lead.full_name) : lead.full_name}
+                          </Link>
                           {visibleColumns.includes("contact") && (
                             <p className="mt-1 truncate text-xs text-muted-foreground">{[lead.full_name, lead.email, lead.phone].filter(Boolean).join(" · ")}</p>
                           )}

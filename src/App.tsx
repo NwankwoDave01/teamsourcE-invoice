@@ -54,6 +54,10 @@ import CrmDealDetails from "./pages/tenant/crm/CrmDealDetails";
 import CrmPipelines from "./pages/tenant/crm/CrmPipelines";
 import CrmSetup from "./pages/tenant/crm/CrmSetup";
 import CrmCustomRecords from "./pages/tenant/crm/CrmCustomRecords";
+import CrmAccounts from "./pages/tenant/crm/CrmAccounts";
+import CrmAccountDetails from "./pages/tenant/crm/CrmAccountDetails";
+import CrmReports from "./pages/tenant/crm/CrmReports";
+import CrmAutomation from "./pages/tenant/crm/CrmAutomation";
 
 import AdminOverview from "./pages/admin/Overview";
 import AdminCompanies from "./pages/admin/Companies";
@@ -105,10 +109,14 @@ const App = () => (
               <Route path="crm/leads/:id" element={<CrmLeadDetails />} />
               <Route path="crm/contacts" element={<CrmContacts />} />
               <Route path="crm/contacts/:id" element={<CrmContactDetails />} />
+              <Route path="crm/accounts" element={<CrmAccounts />} />
+              <Route path="crm/accounts/:id" element={<CrmAccountDetails />} />
               <Route path="crm/activities" element={<CrmActivities />} />
               <Route path="crm/deals" element={<CrmDeals />} />
               <Route path="crm/deals/:id" element={<CrmDealDetails />} />
               <Route path="crm/pipelines" element={<CrmPipelines />} />
+              <Route path="crm/reports" element={<CrmReports />} />
+              <Route path="crm/automation" element={<CrmAutomation />} />
               <Route element={<ProtectedRoute requireCrmCustomRecordsAccess />}>
                 <Route path="crm/custom-modules" element={<CrmCustomRecords />} />
               </Route>

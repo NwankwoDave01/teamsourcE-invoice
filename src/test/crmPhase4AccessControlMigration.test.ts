@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const migration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261221120000_crm_phase4_access_control_setup.sql"), "utf8");
+const migration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261222153128_crm_phase4_access_control_setup.sql"), "utf8");
 const crmContactsMigration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261215104344_crm_contacts_relationship_foundation.sql"), "utf8");
 const setup = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmSetup.tsx"), "utf8");
 const schema = readFileSync(resolve(process.cwd(), "src/integrations/supabase/appSchema.ts"), "utf8");
