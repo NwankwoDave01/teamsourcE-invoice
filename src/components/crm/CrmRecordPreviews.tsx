@@ -6,6 +6,7 @@ import { useCrmAccountActivities, useCrmNextActivity } from "@/hooks/useCrmNextA
 import { useCrmDealNextAction, useCrmDealTimeline, useCrmLeadNextAction, useCrmLeadTimeline } from "@/hooks/useCrmRecordDetails";
 import type { CrmActivity, CrmContactSearchRow, CrmDealSearchRow, CrmLeadSearchRow } from "@/integrations/supabase/appSchema";
 import { activityDateLabel } from "@/lib/crm/activityMarker";
+import { useCrmCustomFacts } from "@/hooks/useCrmCustomFields";
 import { CrmNextActivity, CrmRecordPreview, type CrmPreviewEvent } from "./CrmRecordPreview";
 
 interface PreviewProps {
@@ -23,6 +24,7 @@ const activityEvent = (activity: CrmActivity): CrmPreviewEvent => ({
 
 export function LeadPreview({ lead, canComplete, ...props }: PreviewProps & { lead: CrmLeadSearchRow; canComplete: boolean }) {
   const next = useCrmLeadNextAction(lead.id);
+  const customFacts = useCrmCustomFacts("leads", lead.id);
   const timeline = useCrmLeadTimeline(lead.id);
   const { markDone, isSaving } = useMarkActivityDone();
   return (
@@ -36,6 +38,7 @@ export function LeadPreview({ lead, canComplete, ...props }: PreviewProps & { le
         { label: "Owner", value: props.ownerName },
         { label: "Source", value: lead.source },
         { label: "Follow-up", value: lead.follow_up_at ? activityDateLabel(lead.follow_up_at) : null },
+        ...customFacts,
       ]}
       next={<CrmNextActivity activity={next.data ?? null} isLoading={next.isLoading} isError={next.isError} isSaving={isSaving} onComplete={canComplete ? markDone : undefined} />}
       recent={{ isLoading: timeline.isLoading, isError: timeline.isError, events: (timeline.data ?? []).map(activityEvent) }}
@@ -45,6 +48,7 @@ export function LeadPreview({ lead, canComplete, ...props }: PreviewProps & { le
 
 export function ContactPreview({ contact, canComplete, ...props }: PreviewProps & { contact: CrmContactSearchRow; canComplete: (activity: CrmActivity) => boolean }) {
   const next = useCrmNextActivity("contact_id", contact.id);
+  const customFacts = useCrmCustomFacts("contacts", contact.id);
   const activities = useCrmContactActivitiesPage(contact.id, 1, 10);
   const { markDone, isSaving } = useMarkActivityDone();
   return (
@@ -57,6 +61,7 @@ export function ContactPreview({ contact, canComplete, ...props }: PreviewProps 
         { label: "Email", value: contact.email },
         { label: "Phone", value: contact.phone },
         { label: "Owner", value: props.ownerName },
+        ...customFacts,
       ]}
       next={<CrmNextActivity activity={next.data ?? null} isLoading={next.isLoading} isError={next.isError} isSaving={isSaving} onComplete={next.data && canComplete(next.data) ? markDone : undefined} />}
       recent={{ isLoading: activities.isLoading, isError: activities.isError, events: (activities.data?.rows ?? []).map(activityEvent) }}
@@ -99,6 +104,7 @@ export function DealPreview({ deal, amount, closeDate, stageName, stageNames, ca
   canComplete: boolean;
 }) {
   const next = useCrmDealNextAction(deal.id);
+  const customFacts = useCrmCustomFacts("deals", deal.id);
   const timeline = useCrmDealTimeline(deal.id);
   const { markDone, isSaving } = useMarkActivityDone();
   const events = (timeline.data ?? []).map<CrmPreviewEvent>((row) => row.event_type === "stage_change"
@@ -115,6 +121,7 @@ export function DealPreview({ deal, amount, closeDate, stageName, stageNames, ca
         { label: "Owner", value: props.ownerName },
         { label: "Expected close", value: closeDate },
         { label: "Description", value: deal.description },
+        ...customFacts,
       ]}
       next={<CrmNextActivity activity={next.data ?? null} isLoading={next.isLoading} isError={next.isError} isSaving={isSaving} onComplete={canComplete ? markDone : undefined} />}
       recent={{ isLoading: timeline.isLoading, isError: timeline.isError, events }}

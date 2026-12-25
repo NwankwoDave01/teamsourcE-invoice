@@ -1031,6 +1031,9 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_list_custom_records: { Args: { _company_id: string; _module_key: string }; Returns: { id: string; values: Json; created_at: string; updated_at: string }[] };
       crm_save_custom_record: { Args: { _company_id: string; _module_key: string; _record_id: string | null; _values: Json }; Returns: string };
       crm_list_assignment_targets: { Args: { _company_id: string; _permission: string; _current_owner?: string | null }; Returns: { user_id: string; display_name: string | null }[] };
+      crm_list_record_fields: { Args: { _company_id: string; _module_key: string }; Returns: { id: string; field_key: string; label: string; field_type: string; is_required: boolean; options: Json; position: number; can_write: boolean }[] };
+      crm_get_record_custom_values: { Args: { _company_id: string; _module_key: string; _record_ids: string[] }; Returns: { record_id: string; values: Json }[] };
+      crm_save_record_custom_values: { Args: { _company_id: string; _module_key: string; _record_id: string; _values: Json }; Returns: Json };
       crm_restore_custom_field: { Args: { _company_id: string; _module_key: string; _field_key: string }; Returns: boolean };
       crm_convert_lead: {
         Args: { p_lead_id: string; p_existing_customer_id?: string | null };

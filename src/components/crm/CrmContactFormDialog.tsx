@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
+import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -21,16 +22,21 @@ export function CrmContactFormDialog({
   currentUserId: string;
   canAssign: boolean;
   isPending: boolean;
-  onSave: (input: CrmContactInput, contactId?: string) => Promise<void>;
+  /** Resolves to the saved contact's id. */
+  onSave: (input: CrmContactInput, contactId?: string) => Promise<string>;
 }) {
   const [form, setForm] = useState({
     customer_id: "", full_name: "", job_title: "", department: "", email: "", phone: "",
     assigned_user_id: currentUserId, is_primary: false, is_active: true, notes: "",
   });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Set once a new contact exists, so saving again updates it instead of adding a second one.
+  const [savedId, setSavedId] = useState<string>();
+  const customFields = useCrmCustomFieldsForm({ moduleKey: "contacts", open, recordId: contact?.id });
   useEffect(() => {
     if (!open) return;
     setErrorMessage(null);
+    setSavedId(undefined);
     setForm({
       customer_id: contact?.customer_id ?? "", full_name: contact?.full_name ?? "",
       job_title: contact?.job_title ?? "", department: contact?.department ?? "",
@@ -56,8 +62,13 @@ export function CrmContactFormDialog({
       setErrorMessage("Enter a valid email address or leave the field blank.");
       return;
     }
+    const customProblem = customFields.validate();
+    if (customProblem) {
+      setErrorMessage(customProblem);
+      return;
+    }
     try {
-      await onSave({
+      const recordId = await onSave({
         customer_id: form.customer_id,
         full_name: form.full_name.trim(),
         job_title: form.job_title.trim() || null,
@@ -68,7 +79,14 @@ export function CrmContactFormDialog({
         is_primary: form.is_primary,
         is_active: form.is_active,
         notes: form.notes.trim() || null,
-      }, contact?.id);
+      }, savedId ?? contact?.id);
+      setSavedId(recordId);
+      try {
+        await customFields.save(recordId);
+      } catch (error) {
+        setErrorMessage(customFieldsSaveError("contact", error));
+        return;
+      }
       onOpenChange(false);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Contact could not be saved.");
@@ -128,10 +146,11 @@ export function CrmContactFormDialog({
               <Textarea id="crm-contact-notes" rows={3} maxLength={10000} value={form.notes} onChange={(event) => update("notes", event.target.value)} />
             </div>
           </div>
+          {customFields.section}
           {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={isPending || !form.customer_id}>
+            <Button type="submit" disabled={isPending || customFields.isBusy || !form.customer_id}>
               {isPending && <Loader2 data-icon="inline-start" className="animate-spin" />}
               {contact ? "Save changes" : "Create contact"}
             </Button>

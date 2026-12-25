@@ -24,7 +24,10 @@ import {
   Webhook,
   Workflow,
 } from "lucide-react";
+import { CrmRecordFieldsManager } from "@/components/crm/CrmRecordFieldsManager";
+import { CRM_FIELD_MODULES, toFieldValue, type CrmFieldModule } from "@/lib/crm/customFields";
 import { CrmSetupGrid, CrmSetupHeader, CrmSetupMenu } from "@/components/crm/CrmSetupHub";
+import { saveCrmFieldAccess } from "@/hooks/useCrmCustomFields";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { findSetupItem, getSetupCategories, searchSetup, SETUP_SECTION_TITLES } from "@/lib/crm/setupCatalog";
 import { Badge } from "@/components/ui/badge";
@@ -186,6 +189,7 @@ function CrmSetupContent() {
   const [selectedProfile, setSelectedProfile] = useState<Profile>("sales_rep");
   const [moduleLabel, setModuleLabel] = useState("");
   const [fieldModule, setFieldModule] = useState("");
+  const [recordFieldsModule, setRecordFieldsModule] = useState<CrmFieldModule>("leads");
   const [fieldLabel, setFieldLabel] = useState("");
   const [fieldKey, setFieldKey] = useState("");
   const [fieldType, setFieldType] = useState("text");
@@ -358,6 +362,9 @@ function CrmSetupContent() {
   const apiTokensQuery = useCrmApiTokens(tab === "developer");
   const orgVarsQuery = useCrmOrgVariables(tab === "developer");
 
+  // Leads, contacts and deals have their own screen; these controls are for custom modules.
+  const usesCustomModules = (modules.data ?? []).length > 0;
+
   const profileRows = useMemo(() => catalogue.data ?? [], [catalogue.data]);
 
   const setupSearchResults = useMemo(() => {
@@ -505,8 +512,14 @@ function CrmSetupContent() {
   const saveLayout = useMutation({
     mutationFn: async () => {
       if (!companyId || !fieldModule) throw new Error("Choose a custom module.");
-      const { error } = await supabase.from("crm_layouts").upsert({ company_id: companyId, module_key: fieldModule, name: layoutName.trim() || "Default", field_order: fieldOrder }, { onConflict: "company_id,module_key,name" });
+      const name = layoutName.trim() || "Default";
+      // The database lets the browser change only some layout columns, so a plain upsert is refused.
+      const { data, error } = await supabase.from("crm_layouts").update({ field_order: fieldOrder })
+        .eq("company_id", companyId).eq("module_key", fieldModule).eq("name", name).select("id");
       if (error) throw error;
+      if (data?.length) return;
+      const { error: insertError } = await supabase.from("crm_layouts").insert({ company_id: companyId, module_key: fieldModule, name, field_order: fieldOrder });
+      if (insertError) throw insertError;
     },
     onSuccess: async () => { await refresh(); toast.success("Layout saved."); },
     onError: (error) => toast.error(error.message),
@@ -545,10 +558,7 @@ function CrmSetupContent() {
         ...Object.fromEntries(
           selectedFields.map((field) => {
             const raw = recordValues[field.field_key] ?? "";
-            if (raw === "") return [field.field_key, null];
-            if (field.field_type === "number") return [field.field_key, Number(raw)];
-            if (field.field_type === "boolean") return [field.field_key, raw === "true"];
-            return [field.field_key, raw];
+            return [field.field_key, toFieldValue(field.field_type, raw)];
           }),
         ),
       };
@@ -562,8 +572,10 @@ function CrmSetupContent() {
   const saveFieldPermission = useMutation({
     mutationFn: async (field: Field) => {
       if (!companyId) throw new Error("No active company.");
-      const { error } = await supabase.from("crm_custom_field_permissions").upsert({ company_id: companyId, module_key: field.module_key, field_key: field.field_key, profile: fieldPermissionProfile, can_read: fieldPermissionRead || fieldPermissionWrite, can_write: fieldPermissionWrite }, { onConflict: "company_id,module_key,field_key,profile" });
-      if (error) throw error;
+      await saveCrmFieldAccess(
+        { company_id: companyId, module_key: field.module_key, field_key: field.field_key, profile: fieldPermissionProfile },
+        { can_read: fieldPermissionRead || fieldPermissionWrite, can_write: fieldPermissionWrite },
+      );
     },
     onSuccess: async () => { await refresh(); toast.success("Field permissions saved."); },
     onError: (error) => toast.error(error.message),
@@ -846,8 +858,12 @@ function CrmSetupContent() {
   const openResult = (result: (typeof setupSearchResults)[number]) => {
     openSection(result.kind, result.panel);
     if (result.moduleKey) {
-      setFieldModule(result.moduleKey);
-      setRecordModule(result.moduleKey);
+      const standard = CRM_FIELD_MODULES.find((module) => module.key === result.moduleKey);
+      if (standard) setRecordFieldsModule(standard.key);
+      else {
+        setFieldModule(result.moduleKey);
+        setRecordModule(result.moduleKey);
+      }
     }
     if (result.memberId) setSelectedMember(result.memberId);
   };
@@ -1135,7 +1151,11 @@ function CrmSetupContent() {
         )}
 
         {/* CUSTOMIZATION: MODULES, FIELDS & LAYOUTS (D6 FIXED) */}
-        {tab === "modules" && shows("fields") && fieldModule && (
+        {tab === "modules" && shows("fields") && (
+          <CrmRecordFieldsManager key={recordFieldsModule} initialModule={recordFieldsModule} />
+        )}
+
+        {tab === "modules" && shows("fields") && usesCustomModules && fieldModule && (
           <Card className="space-y-4 p-5">
             <h2 className="font-semibold">Saved layout and field access</h2>
             <div className="max-w-sm space-y-2">
@@ -1180,7 +1200,7 @@ function CrmSetupContent() {
 
         {tab === "modules" && (
           <div className="space-y-5">
-            {shows("fields") && (fields.data ?? []).some((field) => field.module_key === fieldModule && field.is_archived) && (
+            {shows("fields") && usesCustomModules && (fields.data ?? []).some((field) => field.module_key === fieldModule && field.is_archived) && (
               <Card className="space-y-3 p-5">
                 <h2 className="font-semibold">Archived fields</h2>
                 <p className="text-sm text-muted-foreground">Archived fields are hidden from record forms. Existing values remain stored and can be restored.</p>
@@ -1211,8 +1231,8 @@ function CrmSetupContent() {
               </div>
             </Card>)}
 
-            {shows("fields") && (<Card className="space-y-4 p-5">
-              <h2 className="font-semibold">Field definitions and layout</h2>
+            {shows("fields") && usesCustomModules && (<Card className="space-y-4 p-5">
+              <h2 className="font-semibold">Fields in your custom modules</h2>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Module</Label>
@@ -1272,7 +1292,7 @@ function CrmSetupContent() {
               </div>
             </Card>)}
 
-            {shows("fields") && (<Card className="space-y-4 p-5">
+            {shows("fields") && usesCustomModules && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">Edit fields and arrange layout</h2>
               {orderedModuleFields.length === 0 && <p className="text-sm text-muted-foreground">{fieldModule ? "This module has no fields yet. Add one above." : "Choose a module above to see its fields."}</p>}
               {orderedModuleFields.map((field, index) => (

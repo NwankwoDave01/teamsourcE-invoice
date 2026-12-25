@@ -32,7 +32,7 @@ export function CrmColumnSelector({ columns, visibleColumns, onChange }: CrmColu
         <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
           Visible columns
         </p>
-        <div className="space-y-1.5">
+        <div className="max-h-80 space-y-1.5 overflow-y-auto">
           {columns.map((col) => {
             const checked = col.locked || visibleColumns.includes(col.key);
             return (
