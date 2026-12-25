@@ -278,7 +278,7 @@ function mapWordPressPost(
         (term) =>
           term.id === categoryId &&
           term.taxonomy === "category",
-      )?.name ?? "TS-Flow Insights";
+      )?.name ?? "TS360 Insights";
 
   const image = post.yoast_head_json?.og_image?.[0]?.url;
   const body = blocksFromHtml(post.content?.rendered);

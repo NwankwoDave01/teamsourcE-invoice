@@ -837,17 +837,17 @@ function CrmSetupContent() {
         const { data, error } = await supabase.from("crm_leads").select("full_name,business_name,email,phone,source,status,created_at").eq("company_id", companyId).limit(500);
         if (error) throw error;
         const rows = (data ?? []).map((r) => [r.full_name, r.business_name ?? "", r.email ?? "", r.phone ?? "", r.source, r.status, r.created_at]);
-        downloadCsv(generateCsv(["Full Name", "Business", "Email", "Phone", "Source", "Status", "Created At"], rows), "tsflow-crm-leads.csv");
+        downloadCsv(generateCsv(["Full Name", "Business", "Email", "Phone", "Source", "Status", "Created At"], rows), "ts360-crm-leads.csv");
       } else if (moduleKey === "contacts") {
         const { data, error } = await supabase.from("crm_contacts").select("full_name,job_title,email,phone,is_active,created_at").eq("company_id", companyId).limit(500);
         if (error) throw error;
         const rows = (data ?? []).map((r) => [r.full_name, r.job_title ?? "", r.email ?? "", r.phone ?? "", r.is_active ? "Active" : "Inactive", r.created_at]);
-        downloadCsv(generateCsv(["Full Name", "Job Title", "Email", "Phone", "Status", "Created At"], rows), "tsflow-crm-contacts.csv");
+        downloadCsv(generateCsv(["Full Name", "Job Title", "Email", "Phone", "Status", "Created At"], rows), "ts360-crm-contacts.csv");
       } else {
         const { data, error } = await supabase.from("crm_deals").select("title,amount,currency,expected_close_date,created_at").eq("company_id", companyId).limit(500);
         if (error) throw error;
         const rows = (data ?? []).map((r) => [r.title, String(r.amount), r.currency, r.expected_close_date ?? "", r.created_at]);
-        downloadCsv(generateCsv(["Title", "Amount", "Currency", "Expected Close", "Created At"], rows), "tsflow-crm-deals.csv");
+        downloadCsv(generateCsv(["Title", "Amount", "Currency", "Expected Close", "Created At"], rows), "ts360-crm-deals.csv");
       }
       toast.success(`Exported ${moduleKey} CSV.`);
     } catch (err) {
@@ -1075,7 +1075,7 @@ function CrmSetupContent() {
                     <div className="border-t pt-3 text-xs text-muted-foreground">
                       {status === "connected" && row?.provider_name
                         ? `Connected via ${row.provider_name}`
-                        : "Not connected. TS-Flow doesn’t send or receive through this channel yet."}
+                        : "Not connected. TS360 doesn’t send or receive through this channel yet."}
                     </div>
                   </Card>
                 );

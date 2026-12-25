@@ -73,7 +73,7 @@ export default function CompanyOnboarding() {
     <div className="flex min-h-screen w-full items-center justify-center bg-background px-4 py-10">
       <div className="w-full max-w-lg">
         <div className="mb-6 flex flex-col items-center gap-2 text-center">
-          <BrandMark />
+          <BrandMark variant="auth" size="md" />
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">Set up your workspace</h1>
           <p className="text-sm text-muted-foreground">
             Create your TeamSource workspace first. You can connect your NRS / APP integration from Settings next.

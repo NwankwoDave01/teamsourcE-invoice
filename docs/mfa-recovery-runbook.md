@@ -1,4 +1,4 @@
-# TS-Flow MFA recovery and verification
+# TS360 MFA recovery and verification
 
 ## Environment status
 
@@ -6,7 +6,7 @@ The Supabase ref `nsfkeojunstyzueguzxx` is connected to the live Vercel applicat
 
 ## MFA rollout and request coverage
 
-TOTP is the only supported TS-Flow MFA method in the initial rollout. A verified TOTP factor or an applicable server-owned rollout assignment/phase requires AAL2. The `private.enforce_mfa_for_data_api` PostgREST pre-request hook is required to protect direct RPC and table requests as well as Vercel proxy requests. It allows only `current_mfa_access_state()` to be queried at AAL1 so the application can route users to step-up. Auth endpoints and privileged Edge Functions use their own guards. Storage currently has no buckets; if buckets are introduced, add equivalent Storage RLS rules before enabling MFA enforcement.
+TOTP is the only supported TS360 MFA method in the initial rollout. A verified TOTP factor or an applicable server-owned rollout assignment/phase requires AAL2. The `private.enforce_mfa_for_data_api` PostgREST pre-request hook is required to protect direct RPC and table requests as well as Vercel proxy requests. It allows only `current_mfa_access_state()` to be queried at AAL1 so the application can route users to step-up. Auth endpoints and privileged Edge Functions use their own guards. Storage currently has no buckets; if buckets are introduced, add equivalent Storage RLS rules before enabling MFA enforcement.
 
 The pre-request hook is not configured on the live project yet. The migration that configures it must be reviewed and exercised on isolated staging before any production application.
 
@@ -17,7 +17,7 @@ The recovery API is disabled unless `MFA_ADMIN_RECOVERY_ENABLED=true` is set ser
 1. A super administrator other than the target creates a request.
 2. A second, different, recently AAL2-verified super administrator approves it. Both administrators must still have the global `super_admin` role at approval time.
 3. For a super administrator target, both administrators must be separate from the target. This requires at least two active super administrators besides the target.
-4. If there are too few independent super administrators, the endpoint records a `blocked` request with reason `insufficient_independent_superadmins` and performs no factor or session change. Do not override the block or approve it as a single administrator. Escalate to the Supabase organization owner and TS-Flow security management using a separately approved two-person process. Until that process is authorized, no automatic recovery exists for a sole remaining super administrator.
+4. If there are too few independent super administrators, the endpoint records a `blocked` request with reason `insufficient_independent_superadmins` and performs no factor or session change. Do not override the block or approve it as a single administrator. Escalate to the Supabase organization owner and TS360 security management using a separately approved two-person process. Until that process is authorized, no automatic recovery exists for a sole remaining super administrator.
 5. Once approved, the server first assigns mandatory MFA for the target, then deletes all TOTP factors through Supabase Auth Admin. The user must enroll a new TOTP factor before accessing ERP data. Factor-removal errors remain audited as failed; the mandatory assignment stays in place so a partial deletion cannot unlock the account.
 
 Supabase documents that deleting a verified factor revokes all of that user's active sessions. The code must still be integration-tested to confirm that the target's old cookies and requests are rejected, all browser authorization state is cleared, the approvers remain signed in, and a fresh AAL1 login cannot access protected data.

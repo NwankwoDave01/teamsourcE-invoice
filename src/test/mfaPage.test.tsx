@@ -87,7 +87,7 @@ describe("required authenticator screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Set up authenticator" }));
     expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toHaveAttribute("src", mocks.qrCode);
     expect(screen.getByLabelText("Manual setup key")).toHaveValue("setup-key");
-    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS-Flow authenticator");
+    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS360 authenticator");
   });
 
   it("starts only one enrollment when the setup action is clicked repeatedly", async () => {
@@ -99,7 +99,7 @@ describe("required authenticator screen", () => {
     fireEvent.click(setup);
     fireEvent.click(setup);
 
-    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS-Flow authenticator");
+    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS360 authenticator");
     completeEnrollment({ factor: { id: "factor-a" }, qrCode: mocks.qrCode, secret: "setup-key", challengeId: "challenge-a" });
     expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toBeInTheDocument();
   });
@@ -121,7 +121,7 @@ describe("required authenticator screen", () => {
     ]);
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Set up authenticator" }));
-    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS-Flow authenticator");
+    expect(mocks.mfaEnroll).toHaveBeenCalledExactlyOnceWith("TS360 authenticator");
     expect(await screen.findByRole("img", { name: "Authenticator enrollment QR code" })).toHaveAttribute("src", mocks.qrCode);
   });
 

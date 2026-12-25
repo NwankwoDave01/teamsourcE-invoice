@@ -1,0 +1,75 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hero360 } from "@/components/landing/Hero360";
+import { HomeFooter, HomeHeader, Modules, Security } from "@/components/landing/HomeSections";
+import { ProductTour } from "@/components/landing/ProductTour";
+import { TryInvoice } from "@/components/landing/TryInvoice";
+import { BrandMark } from "@/components/shared/BrandMark";
+
+const show = (node: React.ReactNode) => render(<MemoryRouter>{node}</MemoryRouter>);
+
+beforeEach(() => {
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("Home page", () => {
+  it("lets a visitor pick a step in the opening story, which pauses it", () => {
+    show(<Hero360 />);
+    expect(screen.getByRole("link", { name: /Create your workspace/ })).toHaveAttribute("href", "/auth/signup");
+    expect(screen.getByRole("button", { name: "Win the deal" })).toHaveAttribute("aria-current", "step");
+    fireEvent.click(screen.getByRole("button", { name: "See it in the books" }));
+    expect(screen.getByRole("button", { name: "See it in the books" })).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+    expect(screen.getByText("Example using sample data.")).toBeInTheDocument();
+  });
+
+  it("works out VAT, signs the sample invoice and shows balanced entries", () => {
+    vi.useFakeTimers();
+    show(<TryInvoice />);
+    expect(screen.getByText("₦623,500")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add one Laser printer" }));
+    expect(screen.getByText("₦956,750")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign invoice" }));
+    expect(screen.getByRole("button", { name: "Add one Laser printer" })).toBeDisabled();
+    for (let i = 0; i < 3; i += 1) act(() => { vi.advanceTimersByTime(500); });
+    const books = within(screen.getByRole("table"));
+    expect(books.getByText("₦956,750")).toBeInTheDocument();
+    expect(books.getByText("₦890,000")).toBeInTheDocument();
+    expect(books.getByText("₦66,750")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+    expect(screen.getByRole("button", { name: "Sign invoice" })).toBeEnabled();
+  });
+
+  it("does not let an empty invoice be signed", () => {
+    show(<TryInvoice />);
+    for (let i = 0; i < 4; i += 1) fireEvent.click(screen.getByRole("button", { name: "Remove one Office chair" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove one Standing desk" }));
+    expect(screen.getByRole("button", { name: "Sign invoice" })).toBeDisabled();
+  });
+
+  it("gives every on-page link a section to land on", () => {
+    const { container } = show(<><HomeHeader /><Hero360 /><ProductTour /><TryInvoice /><Modules /><Security /><section id="resources" /><HomeFooter /></>);
+    const targets = [...container.querySelectorAll('a[href^="#"]')].map((link) => link.getAttribute("href")!.slice(1));
+    expect(targets.length).toBeGreaterThan(5);
+    for (const id of targets) expect(container.querySelectorAll(`[id="${id}"]`), id).toHaveLength(1);
+  });
+
+  it("opens and closes the phone menu", () => {
+    show(<HomeHeader />);
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    expect(screen.getByRole("navigation", { name: "Mobile navigation" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Close menu" }), { key: "Escape" });
+    expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).toBeNull();
+  });
+
+  it("shows the TS360 logo, and only the TS letters when space is narrow", () => {
+    const { rerender } = render(<BrandMark variant="admin" />);
+    expect(screen.getByRole("img", { name: "TS360" })).toHaveAttribute("viewBox", "16 18 883 210");
+    expect(screen.getByText("Platform Console")).toBeInTheDocument();
+    rerender(<BrandMark showText={false} />);
+    expect(screen.getByRole("img", { name: "TS360" })).toHaveAttribute("viewBox", "16 18 324 210");
+  });
+});

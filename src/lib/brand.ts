@@ -1,8 +1,6 @@
 export const BRAND = {
-  name: "TS-Flow",
-  adminName: "TS-Flow Admin",
+  name: "TS360",
+  adminName: "TS360 Admin",
   tagline: "Business Operations & Compliance Suite",
-  shortTagline: "Business Ops Suite",
   supportEmail: "support@teamsource.net",
-  monogram: "TS",
 } as const;

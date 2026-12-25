@@ -69,7 +69,7 @@ export default function Mfa() {
     enrollmentInFlight.current = true;
     setBusy(true); setError("");
     try {
-      const enrollment = await mfaEnroll(factors.some((factor) => factor.status === "verified") ? "Backup authenticator" : "TS-Flow authenticator");
+      const enrollment = await mfaEnroll(factors.some((factor) => factor.status === "verified") ? "Backup authenticator" : "TS360 authenticator");
       setFactorId(enrollment.factor.id); setChallengeId(enrollment.challengeId); setQrCode(enrollment.qrCode); setSecret(enrollment.secret); setEnrolling(true);
     } catch (err) { setError(err instanceof Error ? err.message : "Authenticator enrollment failed."); }
     finally { enrollmentInFlight.current = false; setBusy(false); }
@@ -128,7 +128,7 @@ export default function Mfa() {
       <div className="space-y-2 text-center">
         <ShieldCheck className="mx-auto h-9 w-9 text-primary" />
         <h1 className="text-2xl font-semibold">Authenticator security</h1>
-        <p className="text-sm text-muted-foreground">{mfaRequired ? "Verify your authenticator to continue to TS-Flow." : "Manage authenticator apps for this account."}</p>
+        <p className="text-sm text-muted-foreground">{mfaRequired ? "Verify your authenticator to continue to TS360." : "Manage authenticator apps for this account."}</p>
       </div>
       {error && !factorLoadError && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
       {factorsLoading && <div role="status" className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading your authenticators…</div>}

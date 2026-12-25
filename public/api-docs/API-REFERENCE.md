@@ -1,14 +1,14 @@
-# TS-Flow NRS Invoice API Reference
+# TS360 NRS Invoice API Reference
 
 **Document version:** 1.3.0
 **Documentation date:** 23 December 2026
 **Integration role:** NRS System Integrator (SI) - Validate, Sign and supporting invoice operations
-**Platform:** TS-Flow E-Invoicing
+**Platform:** TS360 E-Invoicing
 **Public documentation route:** `/api-docs`
 
 ## 1. Overview
 
-TS-Flow is a TeamSource ERP e-invoicing module integrated with the Nigeria Revenue Service (NRS) e-Invoicing platform. In the SI workflow, TS-Flow creates and maintains the invoice record in the ERP, prepares the invoice data in the NRS JSON structure, validates the payload with NRS, and submits the same mapped payload for NRS signing. Following a successful signing response, TS-Flow generates the QR code from the taxpayer's NRS cryptographic material and renders the downloadable PDF.
+TS360 is a TeamSource ERP e-invoicing module integrated with the Nigeria Revenue Service (NRS) e-Invoicing platform. In the SI workflow, TS360 creates and maintains the invoice record in the ERP, prepares the invoice data in the NRS JSON structure, validates the payload with NRS, and submits the same mapped payload for NRS signing. Following a successful signing response, TS360 generates the QR code from the taxpayer's NRS cryptographic material and renders the downloadable PDF.
 
 ### Scope boundary
 
@@ -23,9 +23,9 @@ The public API reference documents six NRS invoice operations:
 
 NRS classifies the four additional operations under its Access Point Provider (APP) documentation or technical description. They are included here alongside the existing Validate Invoice and Sign Invoice operations so integrators can consult the complete endpoint set.
 
-**ERP create:** TS-Flow creates the invoice record internally. The NRS invoice submission operation documented in this workflow is `POST /api/v1/invoice/sign`; this reference does not invent a separate NRS `POST /invoice/create` endpoint.
+**ERP create:** TS360 creates the invoice record internally. The NRS invoice submission operation documented in this workflow is `POST /api/v1/invoice/sign`; this reference does not invent a separate NRS `POST /invoice/create` endpoint.
 
-**Implementation boundary:** the routes and examples below describe direct NRS upstream endpoints. Their inclusion in this documentation does not imply that TS-Flow currently exposes a local proxy endpoint for each NRS operation.
+**Implementation boundary:** the routes and examples below describe direct NRS upstream endpoints. Their inclusion in this documentation does not imply that TS360 currently exposes a local proxy endpoint for each NRS operation.
 
 ## 2. Environments and authentication
 
@@ -49,9 +49,9 @@ Credentials and taxpayer cryptographic material must remain server-side. Do not 
 
 ## 3. ERP invoice payload and NRS schema mapping
 
-TS-Flow builds the NRS invoice request in the `nrs-submit` Edge Function. The function constructs one mapped JSON object, sends it to the NRS Validate operation, and sends that same object to the Sign operation only after validation succeeds.
+TS360 builds the NRS invoice request in the `nrs-submit` Edge Function. The function constructs one mapped JSON object, sends it to the NRS Validate operation, and sends that same object to the Sign operation only after validation succeeds.
 
-The example at `examples/nrs-invoice-request-mapped-from-erp.json` is the actual TS-Flow ERP invoice `INV-2026-000105`, issued 17 December 2026, with IRN `INV2026000105-A66F5328-20261217` and NRS Business ID `57d0935f-5328-4476-9fbf-100c616e4358`. It reflects the mapped request for the invoice recorded as successfully signed in the NRS Sandbox.
+The example at `examples/nrs-invoice-request-mapped-from-erp.json` is the actual TS360 ERP invoice `INV-2026-000105`, issued 17 December 2026, with IRN `INV2026000105-A66F5328-20261217` and NRS Business ID `57d0935f-5328-4476-9fbf-100c616e4358`. It reflects the mapped request for the invoice recorded as successfully signed in the NRS Sandbox.
 
 ### NRS mandatory fields
 
@@ -71,11 +71,11 @@ The following fields are marked mandatory in the NRS System Integrator invoice s
 | `legal_monetary_total` | Invoice monetary totals |
 | `invoice_line` | Invoice line items |
 
-The published NRS schema marks `accounting_customer_party` as optional at the top level. TS-Flow currently includes the customer party in its outbound payload. When supplied, its party and address data must be complete and valid for the NRS schema.
+The published NRS schema marks `accounting_customer_party` as optional at the top level. TS360 currently includes the customer party in its outbound payload. When supplied, its party and address data must be complete and valid for the NRS schema.
 
 ### Outbound field sequence
 
-The OpenAPI request schema and actual invoice JSON example follow the NRS System Integrator invoice field sequence for the fields emitted by the current TS-Flow builder:
+The OpenAPI request schema and actual invoice JSON example follow the NRS System Integrator invoice field sequence for the fields emitted by the current TS360 builder:
 
 1. `business_id`
 2. `irn`
@@ -100,7 +100,7 @@ The OpenAPI request schema and actual invoice JSON example follow the NRS System
 21. `invoice_line`
 22. `accounting_customer_party`
 
-The customer party is placed after `invoice_line`, as specified in the NRS schema. Optional NRS fields not currently emitted by the live TS-Flow builder are not represented as supported outbound fields in this TS-Flow request contract.
+The customer party is placed after `invoice_line`, as specified in the NRS schema. Optional NRS fields not currently emitted by the live TS360 builder are not represented as supported outbound fields in this TS360 request contract.
 
 JSON object property order is not normally significant to JSON parsing. The sequence is nevertheless kept aligned with the published NRS schema to make the request auditable and to avoid confusion when comparing payloads with NRS documentation.
 
@@ -127,7 +127,7 @@ NRS v1.1 requires the applicable classification pair for each invoice line:
 
 A goods line must contain the goods pair. A service line must contain the service pair. The unused pair is omitted; empty strings are not used as substitutes for missing classifications.
 
-Every line also contains its quantity, line extension amount, item details, and price. The live TS-Flow builder emits the line-level discount and fee fields as part of its mapped line structure.
+Every line also contains its quantity, line extension amount, item details, and price. The live TS360 builder emits the line-level discount and fee fields as part of its mapped line structure.
 
 ### Tax totals
 
@@ -141,7 +141,7 @@ Each tax subtotal contains `taxable_amount`, `tax_amount`, and `tax_category`. T
 
 ### Request example
 
-The file `examples/nrs-invoice-request-mapped-from-erp.json` contains the actual mapped invoice data for ERP invoice `INV-2026-000105` (IRN `INV2026000105-A66F5328-20261217`). The field order follows NRS v1.1 for the fields emitted by the TS-Flow `nrs-submit` builder.
+The file `examples/nrs-invoice-request-mapped-from-erp.json` contains the actual mapped invoice data for ERP invoice `INV-2026-000105` (IRN `INV2026000105-A66F5328-20261217`). The field order follows NRS v1.1 for the fields emitted by the TS360 `nrs-submit` builder.
 
 The successful submission record stores the NRS response summary; it is not a raw archived HTTP request body. The same mapped payload object is used for Validate and Sign.
 ## 4. Invoice lifecycle API reference
@@ -192,7 +192,7 @@ Successful response example (existing NRS documentation; unchanged):
 }
 ```
 
-TS-Flow stops the signing step when validation fails or returns a non-success HTTP response. Validation issues must be corrected before proceeding.
+TS360 stops the signing step when validation fails or returns a non-success HTTP response. Validation issues must be corrected before proceeding.
 
 ### 4.3 Sign invoice
 
@@ -211,7 +211,7 @@ Successful response recorded for the documented Sandbox invoice `INV2026000105-A
 }
 ```
 
-TS-Flow treats an ambiguous failure after signing has started as an unknown outcome and requires reconciliation against the IRN before any retry. Do not blindly repeat a sign request after a timeout or uncertain upstream response.
+TS360 treats an ambiguous failure after signing has started as an unknown outcome and requires reconciliation against the IRN before any retry. Do not blindly repeat a sign request after a timeout or uncertain upstream response.
 
 ### 4.4 Update invoice payment status
 
@@ -305,26 +305,26 @@ This response is encrypted invoice data, not a PDF. NRS documents AES-256-CFB de
 
 ## 5. NRS reference data API
 
-TS-Flow's current synchronizer reads the following six NRS resources:
+TS360's current synchronizer reads the following six NRS resources:
 
 | Resource | NRS path | Use |
 |---|---|---|
 | Currencies | `GET /api/v1/invoice/resources/currencies` | Currency codes and display metadata |
 | Invoice types | `GET /api/v1/invoice/resources/invoice-types` | `invoice_type_code` |
-| Payment means | `GET /api/v1/invoice/resources/payment-means` in current TS-Flow source | `payment_means_code` |
+| Payment means | `GET /api/v1/invoice/resources/payment-means` in current TS360 source | `payment_means_code` |
 | Tax categories | `GET /api/v1/invoice/resources/tax-categories` | Tax category codes |
 | HS codes | `GET /api/v1/invoice/resources/hs-codes` | Product classification |
 | Service codes | `GET /api/v1/invoice/resources/services-codes` | Service classification |
 
-**Payment-means path discrepancy:** the current TS-Flow `nrs-sync` implementation uses the hyphenated `/payment-means` path. The current NRS public resource page displays `/payment_means` with an underscore. This is explicitly recorded here for reconciliation with NRS; the two paths must not be assumed interchangeable without confirmation.
+**Payment-means path discrepancy:** the current TS360 `nrs-sync` implementation uses the hyphenated `/payment-means` path. The current NRS public resource page displays `/payment_means` with an underscore. This is explicitly recorded here for reconciliation with NRS; the two paths must not be assumed interchangeable without confirmation.
 
-NRS added `GET /api/v1/invoice/resources/invoice-quantity-codes` in its April 2026 changelog to standardize `price_unit` values. It is documented in this reference as an official NRS resource, but it is not included in the current TS-Flow six-resource sync list.
+NRS added `GET /api/v1/invoice/resources/invoice-quantity-codes` in its April 2026 changelog to standardize `price_unit` values. It is documented in this reference as an official NRS resource, but it is not included in the current TS360 six-resource sync list.
 
 The response examples in ReDoc are excerpts from the official NRS resource pages. Reference catalogues change; integrators should retrieve the full current list from the relevant resource endpoint instead of treating example entries as exhaustive.
 
 ## 6. Signed invoice and PDF verification
 
-The documented Sandbox invoice is `INV2026000105-A66F5328-20261217` (ERP invoice `INV-2026-000105`). The TS-Flow development record confirms:
+The documented Sandbox invoice is `INV2026000105-A66F5328-20261217` (ERP invoice `INV-2026-000105`). The TS360 development record confirms:
 
 - Invoice status: `Signed`
 - Submission status: `signed`
@@ -333,10 +333,10 @@ The documented Sandbox invoice is `INV2026000105-A66F5328-20261217` (ERP invoice
 - Invoice total: NGN 215,000.00
 - Payment status: `Pending`; amount paid NGN 0.00; balance due NGN 215,000.00
 
-The QR image in the documentation is the PNG stored in TS-Flow for this exact signed invoice IRN. The NRS Download operation returns encrypted invoice data, not a PDF; TS-Flow generates its PDF separately.
+The QR image in the documentation is the PNG stored in TS360 for this exact signed invoice IRN. The NRS Download operation returns encrypted invoice data, not a PDF; TS360 generates its PDF separately.
 ## 7. Integration workflow and error handling
 
-1. Create the invoice in TS-Flow and validate company/customer data.
+1. Create the invoice in TS360 and validate company/customer data.
 2. Generate the invoice reference and IRN using the correct NRS Business ID, Service ID, and invoice issue date.
 3. Call Validate IRN to check the invoice reference, business ID, and IRN combination.
 4. Build the complete NRS invoice payload, including the applicable goods or service classification pair and the required party/address fields for the invoice schema.
@@ -344,7 +344,7 @@ The QR image in the documentation is the PNG stored in TS-Flow for this exact si
 6. Submit the mapped invoice body to Validate.
 7. Only after validation succeeds, submit the same mapped body to Sign.
 8. Use Confirm to read NRS payment/transmission/delivery status, Download when an encrypted NRS invoice copy is needed, and Update when the payment status reported to NRS changes.
-9. Keep TS-Flow's own QR/PDF generation separate from the encrypted NRS Download response.
+9. Keep TS360's own QR/PDF generation separate from the encrypted NRS Download response.
 
 For validation failures, stop before signing and correct the returned validation issues. For authentication failures, verify the environment and matching API key/secret pair. For timeouts or ambiguous errors after signing starts, reconcile by IRN before retrying. Never log API secrets, private cryptographic material, or full taxpayer response bodies unnecessarily.
 
@@ -355,7 +355,7 @@ For validation failures, stop before signing and correct the returned validation
 | 1.0.0 | 11 Dec 2026 | Initial consolidated reference for invoice validation, signing, reference data, and QR/PDF evidence. |
 | 1.1.0 | 16 Dec 2026 | Added Validate IRN, Update, Confirm, and Download endpoint documentation; corrected goods/service classification requirements and NRS response examples. |
 | 1.2.0 | 17 Dec 2026 | Replaced the invoice specimen with the signed Sandbox service invoice; aligned service-line schema with ERP empty unused classification fields; corrected payment and QR evidence. |
-| 1.3.0 | 23 Dec 2026 | Aligned the outbound request contract and actual signed Sandbox invoice example with the TS-Flow builder and NRS v1.1 field sequence; excluded ERP-only fields not sent by the mapper.
+| 1.3.0 | 23 Dec 2026 | Aligned the outbound request contract and actual signed Sandbox invoice example with the TS360 builder and NRS v1.1 field sequence; excluded ERP-only fields not sent by the mapper.
 
 ## Official references
 

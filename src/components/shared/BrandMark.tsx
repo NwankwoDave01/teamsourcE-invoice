@@ -1,63 +1,26 @@
-import { BRAND } from "@/lib/brand";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 
 type Variant = "tenant" | "admin" | "auth";
 type Size = "sm" | "md";
 
 interface BrandMarkProps {
+  /** "tenant" and "admin" sit on the dark sidebar; "auth" sits on a light page. */
   variant?: Variant;
   size?: Size;
+  /** Set to false in narrow spaces to show only the TS letters. */
   showText?: boolean;
   subtitle?: string;
 }
 
-const sizeMap = {
-  sm: { box: "h-8 w-8", text: "text-[11px]", title: "text-sm" },
-  md: { box: "h-9 w-9", text: "text-xs", title: "text-lg" },
-};
-
-export function BrandMark({
-  variant = "tenant",
-  size = "sm",
-  showText = true,
-  subtitle,
-}: BrandMarkProps) {
-  const s = sizeMap[size];
-  const isAdmin = variant === "admin";
-  const label = isAdmin ? BRAND.adminName : BRAND.name;
-  const sub =
-    subtitle ??
-    (isAdmin ? "Platform Console" : variant === "tenant" ? BRAND.shortTagline : undefined);
-
-  const tileClass = "bg-primary shadow-elegant-sm";
-  const monogramClass = "text-primary-foreground";
-
+export function BrandMark({ variant = "tenant", size = "sm", showText = true, subtitle }: BrandMarkProps) {
+  const light = variant === "auth";
+  const tone = light ? "color" : "white";
+  if (!showText) return <BrandLogo shape="mark" tone={tone} className="h-5 w-auto" />;
+  const sub = subtitle ?? (variant === "admin" ? "Platform Console" : undefined);
   return (
-    <div className="flex items-center gap-2.5">
-      <div className={`flex ${s.box} items-center justify-center rounded-md ${tileClass}`}>
-        <span className={`font-bold ${monogramClass} ${s.text}`}>
-          {BRAND.monogram}
-        </span>
-      </div>
-      {showText && (
-        <div className="flex flex-col leading-tight">
-          <span
-            className={`font-semibold ${s.title} ${
-              variant === "auth" ? "text-foreground" : "text-sidebar-primary-foreground"
-            }`}
-          >
-            {label}
-          </span>
-          {sub && (
-            <span
-              className={`text-[10px] ${
-                variant === "auth" ? "text-muted-foreground" : "text-sidebar-foreground/60"
-              }`}
-            >
-              {sub}
-            </span>
-          )}
-        </div>
-      )}
-    </div>
+    <span className="flex flex-col items-start gap-1.5">
+      <BrandLogo tone={tone} className={size === "md" ? "h-8 w-auto" : "h-7 w-auto"} />
+      {sub && <span className={`text-xs leading-none ${light ? "text-muted-foreground" : "text-sidebar-foreground/70"}`}>{sub}</span>}
+    </span>
   );
 }
