@@ -1,7 +1,8 @@
-import { Download, Filter, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { useInvoices } from "@/hooks/useCompanyData";
 import { formatNGN } from "@/lib/format";
 import { Link } from "react-router-dom";
@@ -10,7 +11,9 @@ import { canAccessAccounting } from "@/hooks/useAccountingReports";
 import { downloadCsv, generateCsv } from "@/lib/csvExport";
 
 export default function Reports() {
-  const { data: invoices = [], isLoading } = useInvoices();
+  const { data: loadedInvoices, isLoading, isError, isFetching, refetch } = useInvoices();
+  const invoices = loadedInvoices ?? [];
+  const loadFailed = isError && !loadedInvoices;
   const { roles } = useAuth();
 
   // Last 6 months revenue trend (Confirmed/Signed only)
@@ -98,13 +101,13 @@ export default function Reports() {
         description="Invoice and compliance analytics based on invoice records, not posted accounting entries."
         actions={
           <>
-            <Button variant="outline" size="sm" className="gap-1.5"><Filter className="h-4 w-4" />Last 6 months</Button>
+            <span className="mr-1 text-sm text-muted-foreground">Trend covers the last 6 months</span>
             <Button
               variant="outline"
               size="sm"
               className="gap-1.5"
               onClick={handleExport}
-              disabled={isLoading}
+              disabled={isLoading || loadFailed}
             >
               <Download className="h-4 w-4" />Export
             </Button>
@@ -116,8 +119,11 @@ export default function Reports() {
         <div className="flex items-center justify-center py-24 text-muted-foreground">
           <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading reports…
         </div>
+      ) : loadFailed ? (
+        <LoadError subject="invoice reports" onRetry={() => void refetch()} retrying={isFetching} />
       ) : (
       <>
+      {isError && <RefreshFailedNotice subject="invoice reports" onRetry={() => void refetch()} retrying={isFetching} className="mx-4 mt-4 md:mx-8" />}
       {canAccessAccounting(roles) && (
         <p className="mx-6 mt-6 rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
           Signed or confirmed invoices are not the same as posted accounting entries. For statements and ledgers, open{" "}
