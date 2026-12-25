@@ -1,0 +1,86 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SidebarProvider } from "@/components/ui/sidebar";
+import { TenantSidebar } from "@/components/shell/TenantSidebar";
+import { CrmNavigation } from "@/components/crm/CrmNavigation";
+import { CrmGlobalSearchDialog } from "@/components/crm/CrmGlobalSearchDialog";
+
+const mocks = vi.hoisted(() => ({
+  roles: ["company_admin"] as string[],
+  access: {} as Record<string, boolean>,
+  useInvoices: vi.fn(),
+  useProducts: vi.fn(),
+}));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ roles: mocks.roles, crmProfiles: [], user: { id: "me" }, companyId: "co" }) }));
+vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: mocks.access }) }));
+vi.mock("@/hooks/useCrmEnterprise", () => ({
+  useCrmGlobalSearch: (_query: string, enabled: boolean) => ({
+    data: enabled ? { results: [{ entity_type: "contact", entity_id: "c1", title: "Bola Ade", subtitle: "Buyer", badge: null, path: "/app/crm/contacts/c1" }] } : undefined,
+  }),
+}));
+vi.mock("@/hooks/useCompanyData", () => ({ useInvoices: mocks.useInvoices, useProducts: mocks.useProducts }));
+
+function Path() { return <output data-testid="path">{useLocation().pathname}</output>; }
+const manageItems = async () => {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Manage" }), { key: "Enter" });
+  return within(await screen.findByRole("menu")).getAllByRole("menuitem").map((item) => item.textContent);
+};
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = vi.fn();
+  mocks.roles = ["company_admin"];
+  mocks.access = {};
+  mocks.useInvoices.mockReturnValue({ data: [{ id: "i1", number: "INV-204", customer_name: "Lagos Foods" }] });
+  mocks.useProducts.mockReturnValue({ data: [{ id: "p1", name: "Lagos Rice", sku: "RICE" }] });
+});
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+
+describe("CRM navigation", () => {
+  it("links to CRM once from the sidebar", () => {
+    render(<MemoryRouter initialEntries={["/app/crm/leads"]}><SidebarProvider><TenantSidebar /></SidebarProvider></MemoryRouter>);
+    const crmLinks = screen.getAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/app/crm"));
+    expect(crmLinks.map((link) => link.textContent)).toEqual(["CRM"]);
+    expect(crmLinks[0]).toHaveAttribute("aria-current", "page");
+  });
+
+  it("gives administrators every Manage item they are allowed to use", async () => {
+    mocks.access = { canReadCustomRecords: true };
+    render(<MemoryRouter><CrmNavigation /></MemoryRouter>);
+    expect(await manageItems()).toEqual(["Pipelines", "Automation", "Custom Modules", "Setup"]);
+  });
+
+  it("hides restricted Manage items from staff", async () => {
+    mocks.roles = ["staff_user"];
+    render(<MemoryRouter><CrmNavigation /></MemoryRouter>);
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Home", "Leads", "Contacts", "Accounts", "Deals", "Activities", "Reports"]);
+    expect(await manageItems()).toEqual(["Automation"]);
+  });
+});
+
+describe("global search", () => {
+  const search = (open = true) => render(<MemoryRouter><CrmGlobalSearchDialog open={open} onOpenChange={vi.fn()} /><Path /></MemoryRouter>);
+
+  it("loads no lists until it is opened", () => {
+    search(false);
+    expect(mocks.useInvoices).not.toHaveBeenCalled();
+    expect(mocks.useProducts).not.toHaveBeenCalled();
+  });
+
+  it("finds CRM records, invoices and products and opens the one chosen", () => {
+    search();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "lagos" } });
+    expect(screen.getByText("Bola Ade")).toBeInTheDocument();
+    expect(screen.getByText("Lagos Rice")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("INV-204"));
+    expect(screen.getByTestId("path")).toHaveTextContent("/app/invoices/i1");
+  });
+
+  it("offers staff only the pages their menus show", () => {
+    mocks.roles = ["staff_user"];
+    search();
+    expect(screen.getByText("Leads")).toBeInTheDocument();
+    for (const page of ["Team", "CRM Setup", "CRM Pipelines", "Chart of Accounts"]) expect(screen.queryByText(page)).not.toBeInTheDocument();
+  });
+});
