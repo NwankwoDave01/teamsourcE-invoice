@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Package, FileText, FilePlus2,
   BarChart3, UserCog, Settings, ScrollText, ChevronsLeft,
   ChevronDown, List, UserPlus, PackagePlus,
-  BookOpen, BriefcaseBusiness, Clock3, ContactRound, TrendingUp, GitBranch,
+  BookOpen, BriefcaseBusiness, Building2, Clock3, ContactRound, TrendingUp, GitBranch, Workflow,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { Link, useLocation } from "react-router-dom";
@@ -29,11 +29,14 @@ const groupedMain = [
     url: "/app/crm",
     icon: BriefcaseBusiness,
     children: [
-      { title: "Overview", url: "/app/crm", icon: LayoutDashboard, end: true },
-      { title: "Leads", url: "/app/crm/leads", icon: Users, end: true },
+      { title: "Home", url: "/app/crm", icon: LayoutDashboard, end: true },
+      { title: "Leads", url: "/app/crm/leads", icon: Users, end: false },
       { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, end: false },
-      { title: "Activities", url: "/app/crm/activities", icon: Clock3, end: true },
+      { title: "Accounts", url: "/app/crm/accounts", icon: Building2, end: false },
       { title: "Deals", url: "/app/crm/deals", icon: TrendingUp, end: false },
+      { title: "Activities", url: "/app/crm/activities", icon: Clock3, end: true },
+      { title: "Reports", url: "/app/crm/reports", icon: BarChart3, end: true },
+      { title: "Automation", url: "/app/crm/automation", icon: Workflow, end: true },
       { title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch, end: false },
     ],
   },

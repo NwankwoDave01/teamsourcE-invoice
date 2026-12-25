@@ -130,6 +130,8 @@ export type CrmLead = {
   converted_customer_id: string | null;
   converted_contact_id: string | null;
   converted_at: string | null;
+  score?: number;
+  score_updated_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -157,6 +159,7 @@ export type CrmActivity = {
   details: string | null;
   due_at: string | null;
   completed_at: string | null;
+  priority?: "low" | "normal" | "high" | "urgent";
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -216,6 +219,7 @@ export type CrmDeal = {
   currency: string;
   owner_id: string;
   expected_close_date: string | null;
+  lost_reason?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -371,6 +375,325 @@ export type CrmSavedViewPreference = {
   saved_view_id: string;
   created_at: string;
 };
+export type CrmAccountProfile = {
+  customer_id: string;
+  company_id: string;
+  account_owner_id: string | null;
+  parent_customer_id: string | null;
+  classification: "Enterprise" | "Mid-Market" | "SMB" | "Partner" | "Government" | "Standard";
+  industry: string | null;
+  website: string | null;
+  employee_count: number | null;
+  annual_revenue: number | null;
+  crm_notes: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmNote = {
+  id: string;
+  company_id: string;
+  lead_id: string | null;
+  contact_id: string | null;
+  customer_id: string | null;
+  deal_id: string | null;
+  title: string | null;
+  body: string;
+  is_pinned: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmAttachment = {
+  id: string;
+  company_id: string;
+  lead_id: string | null;
+  contact_id: string | null;
+  customer_id: string | null;
+  deal_id: string | null;
+  file_name: string;
+  storage_path: string;
+  mime_type: string;
+  size_bytes: number;
+  uploaded_by: string;
+  created_at: string;
+};
+export type CrmUserPreference = {
+  company_id: string;
+  user_id: string;
+  default_module: "dashboard" | "leads" | "contacts" | "accounts" | "deals" | "activities";
+  default_page_size: number;
+  default_date_range: "this_week" | "this_month" | "last_30_days" | "this_quarter" | "this_year";
+  column_preferences: Json;
+  sort_preferences: Json;
+  dashboard_layout: Json;
+  updated_at: string;
+};
+export type CrmSavedReport = {
+  id: string;
+  company_id: string;
+  name: string;
+  description: string | null;
+  report_type: "sales" | "leads" | "activities" | "performance" | "custom";
+  visibility: CrmSavedViewVisibility;
+  config: Json;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmInAppNotification = {
+  id: string;
+  company_id: string;
+  recipient_user_id: string;
+  title: string;
+  body: string | null;
+  route: string | null;
+  category: "crm" | "workflow" | "approval" | "reminder" | "system";
+  is_read: boolean;
+  created_at: string;
+};
+export type CrmWorkflow = {
+  id: string;
+  company_id: string;
+  name: string;
+  description: string | null;
+  trigger_event: "lead_created" | "lead_status_changed" | "lead_updated" | "contact_created" | "deal_created" | "deal_stage_changed";
+  conditions: Json;
+  actions: Json;
+  branch_actions: Json;
+  is_active: boolean;
+  allow_reentry: boolean;
+  notify_owner: boolean;
+  create_followup_if_no_response: boolean;
+  followup_delay_days: number;
+  created_by: string;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmWorkflowRun = {
+  id: string;
+  company_id: string;
+  workflow_id: string | null;
+  assignment_rule_id: string | null;
+  entity_type: string;
+  entity_id: string;
+  trigger_event: string;
+  branch_taken: "yes" | "no" | "default" | null;
+  status: "succeeded" | "failed" | "skipped";
+  actions_executed: Json;
+  error_message: string | null;
+  executed_at: string;
+};
+export type CrmAssignmentRule = {
+  id: string;
+  company_id: string;
+  module_key: "leads" | "deals" | "contacts";
+  name: string;
+  conditions: Json;
+  assign_to_user_id: string | null;
+  priority: number;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+export type CrmScoringRule = {
+  id: string;
+  company_id: string;
+  name: string;
+  field_key: string;
+  operator: "is_not_empty" | "equals" | "contains";
+  match_value: string | null;
+  score_delta: number;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+};
+export type CrmApprovalProcess = {
+  id: string;
+  company_id: string;
+  module_key: "deals" | "leads";
+  name: string;
+  description: string | null;
+  threshold_amount: number | null;
+  approver_user_id: string | null;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+};
+export type CrmApprovalRequest = {
+  id: string;
+  company_id: string;
+  process_id: string | null;
+  entity_type: "deal" | "lead";
+  entity_id: string;
+  requested_by: string;
+  approver_user_id: string | null;
+  requested_amount: number | null;
+  requested_currency: string | null;
+  reason: string | null;
+  status: "pending" | "approved" | "rejected";
+  decision_note: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+export type CrmImportJob = {
+  id: string;
+  company_id: string;
+  module_key: "leads" | "contacts" | "accounts";
+  file_name: string;
+  total_rows: number;
+  imported_rows: number;
+  failed_rows: number;
+  status: "pending" | "processing" | "completed" | "failed";
+  error_log: Json;
+  created_by: string;
+  created_at: string;
+};
+export type CrmRecycleBinRow = {
+  id: string;
+  company_id: string;
+  module_key: "leads" | "contacts" | "deals" | "activities" | "notes";
+  original_id: string;
+  label: string;
+  snapshot: Json;
+  deleted_by: string | null;
+  deleted_at: string;
+  restored_at: string | null;
+};
+export type CrmRetentionPolicy = {
+  company_id: string;
+  module_key: "contacts" | "recycle_bin" | "workflow_runs" | "webhook_deliveries";
+  retain_days: number;
+  auto_archive: boolean;
+  last_run_at: string | null;
+  last_affected: number | null;
+  updated_by: string | null;
+  updated_at: string;
+};
+export type CrmWebhook = {
+  id: string;
+  company_id: string;
+  name: string;
+  target_url: string;
+  event_types: string[];
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+};
+export type CrmWebhookDelivery = {
+  id: string;
+  company_id: string;
+  webhook_id: string;
+  event_type: string;
+  response_status: number | null;
+  success: boolean;
+  status: "pending" | "delivering" | "succeeded" | "failed";
+  attempts: number;
+  next_attempt_at: string;
+  error_message: string | null;
+  delivered_at: string | null;
+  created_at: string;
+};
+export type CrmApiToken = {
+  id: string;
+  company_id: string;
+  name: string;
+  token_prefix: string;
+  scopes: string[];
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_by: string;
+  created_at: string;
+};
+export type CrmOrgVariable = {
+  id: string;
+  company_id: string;
+  var_key: string;
+  var_value: string;
+  description: string | null;
+  updated_by: string | null;
+  updated_at: string;
+};
+export type CrmWebform = {
+  id: string;
+  company_id: string;
+  name: string;
+  fields: Json;
+  default_source: string;
+  assign_to_user_id: string | null;
+  require_captcha: boolean;
+  is_active: boolean;
+  submissions_count: number;
+  created_by: string;
+  created_at: string;
+};
+export type CrmChannelConnection = {
+  company_id: string;
+  channel_key: "email" | "telephony" | "sms" | "messaging" | "social" | "chat" | "portals";
+  provider_name: string | null;
+  status: "not_configured" | "pending_setup" | "connected";
+  updated_by: string | null;
+  updated_at: string;
+};
+export type CrmFacetCountsResult = {
+  system_views: Record<string, number>;
+  facets: Record<string, Record<string, number>>;
+};
+export type CrmGlobalSearchResult = {
+  entity_type: "lead" | "contact" | "deal" | "account" | "activity";
+  entity_id: string;
+  title: string;
+  subtitle: string | null;
+  badge: string | null;
+  path: string;
+};
+export type CrmDashboardSummaryResult = {
+  period: { from: string; to: string; prev_from: string; prev_to: string };
+  kpis: {
+    new_leads: number;
+    prev_new_leads: number;
+    open_deals_count: number;
+    open_deals_value: number;
+    prev_open_deals_value: number | null;
+    won_deals_count: number;
+    won_deals_value: number;
+    prev_won_deals_value: number;
+    activities_due: number;
+    prev_activities_due: number | null;
+    overdue_activities: number;
+    total_contacts: number;
+    total_accounts: number;
+  };
+  pipeline_stages: Array<{ stage_id: string; stage_name: string; position: number; is_won: boolean; is_lost: boolean; deal_count: number; total_amount: number }>;
+  deal_trend: Array<{ bucket: string; current_value: number; previous_value: number }>;
+  my_activities: Array<{ id: string; subject: string; activity_type: string; due_at: string | null; completed_at: string | null; related_label: string | null; lead_id: string | null; contact_id: string | null; deal_id: string | null; customer_id: string | null }>;
+  recent_records: Array<{ entity_type: string; entity_id: string; title: string; subtitle: string | null; value: number | null; occurred_at: string; path: string }>;
+};
+export type CrmAnalyticsReportResult = {
+  summary: {
+    total_revenue: number;
+    won_deals: number;
+    lost_deals: number;
+    open_deals: number;
+    win_rate: number;
+    avg_deal_size: number;
+    total_leads: number;
+    converted_leads: number;
+    conversion_rate: number;
+    completed_activities: number;
+    overdue_activities: number;
+  };
+  deals_by_stage: Array<{ stage_name: string; deal_count: number; total_amount: number; is_won: boolean; is_lost: boolean }>;
+  sales_by_owner: Array<{ owner_id: string; display_name: string; won_count: number; won_amount: number; open_amount: number }>;
+  leads_by_source: Array<{ source: string; count: number; converted: number }>;
+  leads_by_status: Array<{ status: string; count: number }>;
+  activities_by_type: Array<{ activity_type: string; total: number; completed: number; overdue: number }>;
+  monthly_trend: Array<{ month: string; won_amount: number; deal_count: number; leads_created: number }>;
+};
 // Reporting views verified on the connected accounting backend (read-only).
 
 type Num = number | string;
@@ -387,7 +710,7 @@ type ViewDef<R> = { Row: R; Relationships: [] };
 // generated schema types, and the existing authenticated client remains unchanged.
 export type AppDatabase = Omit<Database, "public"> & {
   public: Omit<Database["public"], "Functions" | "Tables" | "Views"> & {
-    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "crm_saved_view_preferences" | "crm_pipeline_board_preferences" | "crm_pipeline_stage_requirements" | "crm_profile_permissions" | "crm_profile_assignments" | "crm_teams" | "crm_team_members" | "crm_custom_modules" | "crm_custom_fields" | "crm_layouts" | "crm_custom_records" | "crm_custom_field_permissions" | "crm_settings_audit"> & {
+    Tables: Omit<Database["public"]["Tables"], "customers" | "products" | "invoices" | "invoice_lines" | "accounting_chart_of_accounts" | "accounting_settings" | "accounting_fiscal_years" | "accounting_periods" | "accounting_journal_entries" | "accounting_journal_lines" | "accounting_audit_log" | "crm_leads" | "crm_activities" | "crm_contacts" | "crm_pipelines" | "crm_pipeline_stages" | "crm_deals" | "crm_deal_stage_history" | "crm_saved_views" | "crm_saved_view_preferences" | "crm_pipeline_board_preferences" | "crm_pipeline_stage_requirements" | "crm_profile_permissions" | "crm_profile_assignments" | "crm_teams" | "crm_team_members" | "crm_custom_modules" | "crm_custom_fields" | "crm_layouts" | "crm_custom_records" | "crm_custom_field_permissions" | "crm_settings_audit" | "crm_account_profiles" | "crm_notes" | "crm_attachments" | "crm_user_preferences" | "crm_saved_reports" | "crm_in_app_notifications" | "crm_workflows" | "crm_workflow_runs" | "crm_assignment_rules" | "crm_scoring_rules" | "crm_approval_processes" | "crm_approval_requests" | "crm_import_jobs" | "crm_recycle_bin" | "crm_retention_policies" | "crm_webhooks" | "crm_webhook_deliveries" | "crm_api_tokens" | "crm_org_variables" | "crm_webforms" | "crm_channel_connections"> & {
       crm_profile_permissions: { Row: { profile: string; module_key: string; permission_key: string; scope: string }; Insert: never; Update: never; Relationships: [] };
       crm_profile_assignments: { Row: { id: string; company_id: string; user_id: string; profile: string; module_key: string; scope: string; assigned_by: string; created_at: string }; Insert: never; Update: never; Relationships: [] };
       crm_teams: { Row: { id: string; company_id: string; name: string; created_at: string }; Insert: { company_id: string; name: string }; Update: { name?: string }; Relationships: [] };
@@ -551,6 +874,132 @@ export type AppDatabase = Omit<Database, "public"> & {
         Update: never;
         Relationships: [];
       };
+      crm_account_profiles: {
+        Row: CrmAccountProfile;
+        Insert: Partial<Omit<CrmAccountProfile, "created_at" | "updated_at">> & { customer_id: string; company_id: string };
+        Update: Partial<Omit<CrmAccountProfile, "customer_id" | "company_id" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_notes: {
+        Row: CrmNote;
+        Insert: Omit<CrmNote, "id" | "created_by" | "created_at" | "updated_at" | "is_pinned"> & { id?: string; created_by?: string; is_pinned?: boolean };
+        Update: Partial<Pick<CrmNote, "title" | "body" | "is_pinned">>;
+        Relationships: [];
+      };
+      crm_attachments: {
+        Row: CrmAttachment;
+        Insert: Omit<CrmAttachment, "id" | "uploaded_by" | "created_at"> & { id?: string; uploaded_by?: string };
+        Update: Partial<Pick<CrmAttachment, "file_name">>;
+        Relationships: [];
+      };
+      crm_user_preferences: {
+        Row: CrmUserPreference;
+        Insert: Partial<Omit<CrmUserPreference, "updated_at">> & { company_id: string; user_id: string };
+        Update: Partial<Omit<CrmUserPreference, "company_id" | "user_id" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_saved_reports: {
+        Row: CrmSavedReport;
+        Insert: Omit<CrmSavedReport, "id" | "created_by" | "created_at" | "updated_at"> & { id?: string; created_by?: string };
+        Update: Partial<Omit<CrmSavedReport, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_in_app_notifications: {
+        Row: CrmInAppNotification;
+        Insert: never;
+        Update: { is_read?: boolean };
+        Relationships: [];
+      };
+      crm_workflows: {
+        Row: CrmWorkflow;
+        Insert: Partial<Omit<CrmWorkflow, "id" | "created_at" | "updated_at">> & { company_id: string; name: string; trigger_event: CrmWorkflow["trigger_event"]; created_by: string };
+        Update: Partial<Omit<CrmWorkflow, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_workflow_runs: {
+        Row: CrmWorkflowRun;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      crm_assignment_rules: {
+        Row: CrmAssignmentRule;
+        Insert: Partial<Omit<CrmAssignmentRule, "id" | "created_at" | "updated_at">> & { company_id: string; name: string; module_key: CrmAssignmentRule["module_key"]; created_by: string };
+        Update: Partial<Omit<CrmAssignmentRule, "id" | "company_id" | "created_by" | "created_at" | "updated_at">>;
+        Relationships: [];
+      };
+      crm_scoring_rules: {
+        Row: CrmScoringRule;
+        Insert: Partial<Omit<CrmScoringRule, "id" | "created_at">> & { company_id: string; name: string; field_key: string; operator: CrmScoringRule["operator"]; score_delta: number; created_by: string };
+        Update: Partial<Omit<CrmScoringRule, "id" | "company_id" | "created_by" | "created_at">>;
+        Relationships: [];
+      };
+      crm_approval_processes: {
+        Row: CrmApprovalProcess;
+        Insert: Partial<Omit<CrmApprovalProcess, "id" | "created_at">> & { company_id: string; name: string; module_key: CrmApprovalProcess["module_key"]; created_by: string };
+        Update: Partial<Omit<CrmApprovalProcess, "id" | "company_id" | "created_by" | "created_at">>;
+        Relationships: [];
+      };
+      crm_approval_requests: {
+        Row: CrmApprovalRequest;
+        Insert: Partial<Pick<CrmApprovalRequest, "process_id" | "reason">> & { company_id: string; entity_type: CrmApprovalRequest["entity_type"]; entity_id: string; requested_by: string };
+        Update: never;
+        Relationships: [];
+      };
+      crm_import_jobs: {
+        Row: CrmImportJob;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      crm_recycle_bin: {
+        Row: CrmRecycleBinRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      crm_retention_policies: {
+        Row: CrmRetentionPolicy;
+        Insert: Pick<CrmRetentionPolicy, "company_id" | "module_key" | "retain_days" | "auto_archive">;
+        Update: Partial<Pick<CrmRetentionPolicy, "retain_days" | "auto_archive">>;
+        Relationships: [];
+      };
+      crm_webhooks: {
+        Row: CrmWebhook;
+        Insert: { company_id: string; name: string; target_url: string; event_types?: string[]; is_active?: boolean; created_by: string };
+        Update: { name?: string; target_url?: string; event_types?: string[]; is_active?: boolean };
+        Relationships: [];
+      };
+      crm_webhook_deliveries: {
+        Row: CrmWebhookDelivery;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      crm_api_tokens: {
+        Row: CrmApiToken;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      crm_org_variables: {
+        Row: CrmOrgVariable;
+        Insert: Omit<CrmOrgVariable, "id" | "updated_at" | "updated_by"> & { id?: string; updated_by?: string | null };
+        Update: Partial<Pick<CrmOrgVariable, "var_value" | "description" | "updated_by">>;
+        Relationships: [];
+      };
+      crm_webforms: {
+        Row: CrmWebform;
+        Insert: Partial<Omit<CrmWebform, "id" | "submissions_count" | "created_at">> & { company_id: string; name: string; created_by: string };
+        Update: Partial<Omit<CrmWebform, "id" | "company_id" | "created_by" | "created_at">>;
+        Relationships: [];
+      };
+      crm_channel_connections: {
+        Row: CrmChannelConnection;
+        Insert: Partial<Omit<CrmChannelConnection, "updated_at">> & { company_id: string; channel_key: CrmChannelConnection["channel_key"] };
+        Update: Partial<Omit<CrmChannelConnection, "company_id" | "channel_key" | "updated_at">>;
+        Relationships: [];
+      };
     };
     Views: Database["public"]["Views"] & {
       accounting_trial_balance: ViewDef<AccountingTrialBalanceRow>;
@@ -614,6 +1063,58 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_bulk_move_deals_stage: {
         Args: { p_deal_ids: string[]; p_stage_id: string };
         Returns: number;
+      };
+      crm_can_manage_shared_views: {
+        Args: { _company_id: string };
+        Returns: boolean;
+      };
+      crm_bulk_update_contacts: {
+        Args: { p_contact_ids: string[]; p_is_active: boolean | null; p_update_assignee: boolean; p_assigned_user_id: string | null };
+        Returns: number;
+      };
+      crm_bulk_update_activities: {
+        Args: { p_activity_ids: string[]; p_mark_complete: boolean | null; p_update_assignee: boolean; p_assigned_user_id: string | null; p_due_at?: string | null };
+        Returns: number;
+      };
+      crm_global_search: {
+        Args: { _company_id: string; _query: string; _limit?: number };
+        Returns: CrmGlobalSearchResult[];
+      };
+      crm_get_module_facet_counts: {
+        Args: { _company_id: string; _module_key: string };
+        Returns: CrmFacetCountsResult;
+      };
+      crm_dashboard_summary: {
+        Args: { _company_id: string; _from?: string | null; _to?: string | null; _owner_id?: string | null };
+        Returns: CrmDashboardSummaryResult;
+      };
+      crm_analytics_report: {
+        Args: { _company_id: string; _report_type?: string; _from?: string | null; _to?: string | null; _pipeline_id?: string | null; _owner_id?: string | null };
+        Returns: CrmAnalyticsReportResult;
+      };
+      crm_decide_approval_request: {
+        Args: { _request_id: string; _decision: "approved" | "rejected"; _note?: string | null };
+        Returns: undefined;
+      };
+      crm_create_api_token: {
+        Args: { _company_id: string; _name: string; _scopes?: string[]; _expires_at?: string | null };
+        Returns: Array<{ id: string; token_prefix: string; raw_token: string }>;
+      };
+      crm_rotate_webhook_secret: {
+        Args: { _webhook_id: string };
+        Returns: string;
+      };
+      crm_restore_recycle_bin_item: {
+        Args: { _item_id: string };
+        Returns: string;
+      };
+      crm_import_records: {
+        Args: { _company_id: string; _module_key: string; _file_name: string; _rows: Json };
+        Returns: Json;
+      };
+      crm_revoke_api_token: {
+        Args: { _company_id: string; _token_id: string };
+        Returns: undefined;
       };
       update_invoice_atomic: {
         Args: { p_invoice_id: string; p_company_id: string; p_header: Json; p_lines: Json };

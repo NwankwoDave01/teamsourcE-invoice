@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { Activity, ArrowDownUp, CalendarDays, CheckCircle2, Clock3, DollarSign, GitBranch, History, LayoutGrid, List, Loader2, Pencil, Plus, Target, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
@@ -70,7 +70,10 @@ export default function CrmDeals() {
   const { companyId, user, roles } = useAuth();
   const crmAccess = useCrmAccess();
   const crmProfiles = crmAccess.data?.profiles ?? [];
-  const assignmentTargets = useCrmAssignmentTargets("crm.deals.assign");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingDeal, setEditingDeal] = useState<CrmDealSearchRow | null>(null);
+  const assignmentTargets = useCrmAssignmentTargets("crm.deals.assign", editingDeal?.owner_id ?? null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = roles.includes("company_admin");
   const isStaff = roles.includes("staff_user");
   const crmAdmin = crmProfiles.includes("crm_admin");
@@ -101,7 +104,8 @@ export default function CrmDeals() {
 
   const pipelines = pipelinesQuery.data ?? emptyPipelines;
   const stages = stagesQuery.data ?? emptyStages;
-  const members = (teamQuery.data?.members ?? emptyMembers).filter((member) => member.status === "Active");
+  const allMembers = teamQuery.data?.members ?? emptyMembers;
+  const members = allMembers.filter((member) => member.status === "Active");
   const defaultPipelineId = pipelines.find((pipeline) => pipeline.is_default)?.id ?? pipelines[0]?.id ?? "";
   const [selectedPipelineId, setSelectedPipelineId] = useState("");
   const activePipelineId = selectedPipelineId || defaultPipelineId;
@@ -135,15 +139,15 @@ export default function CrmDeals() {
     && !(requirementsByStage.get(stage.id)?.checklist_items.length));
   const metricRows = pipelineMetricsQuery.data ?? [];
   const stageById = useMemo(() => new Map(stages.map((stage) => [stage.id, stage])), [stages]);
-  const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
+  const memberNames = useMemo(() => new Map(allMembers.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [allMembers]);
   const dynamicOptions = useMemo(() => ({
     pipelines: pipelines.map((pipeline) => ({ value: pipeline.id, label: pipeline.name })),
     stages: activeStages.map((stage) => ({ value: stage.id, label: stage.name })),
     users: [
       ...members.map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),
-      ...(!isAdmin && user ? [{ value: user.id, label: "Me" }] : []),
+      ...(!canAssignDeals && user ? [{ value: user.id, label: "Me" }] : []),
     ],
-  }), [pipelines, activeStages, members, isAdmin, user]);
+  }), [pipelines, activeStages, members, canAssignDeals, user]);
 
   useEffect(() => {
     if (!selectedPipelineId && defaultPipelineId) setSelectedPipelineId(defaultPipelineId);
@@ -205,10 +209,19 @@ export default function CrmDeals() {
     return [...grouped.entries()].sort((a, b) => b[1].count - a[1].count);
   }, [metricRows]);
 
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingDeal, setEditingDeal] = useState<CrmDealSearchRow | null>(null);
   const [pendingTransition, setPendingTransition] = useState<{ deal: CrmDealSearchRow; stage: CrmPipelineStage; requirements: CrmPipelineStageRequirement | null } | null>(null);
   const [draft, setDraft] = useState<DealDraft>(() => blankDraft(user?.id));
+  useEffect(() => {
+    if (searchParams.get("create") === "1" && canCreate && activePipelineId) {
+      const initialStage = activeStages.find((stage) => !stage.is_won && !stage.is_lost) ?? activeStages[0];
+      setEditingDeal(null);
+      setDraft({ ...blankDraft(user?.id), pipeline_id: activePipelineId, stage_id: initialStage?.id ?? "" });
+      setDialogOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete("create");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, canCreate, activePipelineId, activeStages, user?.id]);
 
   const openCreate = () => {
     const initialStage = activeStages.find((stage) => !stage.is_won && !stage.is_lost) ?? activeStages[0];
@@ -361,7 +374,7 @@ export default function CrmDeals() {
 
 
   const loading = pipelinesQuery.isLoading || stagesQuery.isLoading || pipelineMetricsQuery.isLoading || dateMetricsQuery.isLoading || boardPreferencesQuery.isLoading || stageRequirementsQuery.isLoading || stageAgeingQuery.isLoading || (view === "list" && dealsQuery.isLoading);
-  const failed = pipelinesQuery.isError || stagesQuery.isError || pipelineMetricsQuery.isError || dateMetricsQuery.isError || stageRequirementsQuery.isError || stageAgeingQuery.isError || (view === "list" && dealsQuery.isError);
+  const failed = pipelinesQuery.isError || stagesQuery.isError || pipelineMetricsQuery.isError || dateMetricsQuery.isError || boardPreferencesQuery.isError || stageRequirementsQuery.isError || stageAgeingQuery.isError || (view === "list" && dealsQuery.isError);
   const saving = createDeal.isPending || updateDeal.isPending;
 
   return <div>
@@ -407,7 +420,7 @@ export default function CrmDeals() {
         {activeStages.map((stage) => { const count = stageCounts.get(stage.id) ?? 0; const share = pipelineDealCount ? Math.round(count / pipelineDealCount * 100) : 0; return <div key={stage.id} className="flex flex-col gap-2"><div className="flex items-center justify-between gap-2 text-sm"><span className="font-medium">{stage.name}</span><span className="text-muted-foreground tabular-nums">{count} · {share}%</span></div><div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={`${stage.name} deal distribution`} aria-valuenow={count} aria-valuemin={0} aria-valuemax={Math.max(pipelineDealCount, 1)}><div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} /></div></div>; })}
       </CardContent></Card>
 
-      <div className="grid min-w-0 gap-4 xl:grid-cols-[292px_minmax(0,1fr)] xl:items-start">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[292px_minmax(0,1fr)] lg:items-start">
         <CrmFilterSidebar
           moduleKey="deals"
           value={filters}

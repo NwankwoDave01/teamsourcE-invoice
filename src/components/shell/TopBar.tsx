@@ -1,23 +1,28 @@
-import { Bell, ChevronDown, HelpCircle, Search, ShieldCheck, Building2, LogOut } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, HelpCircle, Search, ShieldCheck, Building2, LogOut, BookOpen, Keyboard } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCurrentCompany } from "@/hooks/useCompanyData";
 import { teamRoleLabels } from "@/lib/tenantAdmin";
+import { CrmGlobalSearchDialog } from "@/components/crm/CrmGlobalSearchDialog";
+import { CrmQuickCreateMenu } from "@/components/crm/CrmQuickCreateMenu";
+import { CrmNotificationsPopover } from "@/components/crm/CrmNotificationsPopover";
 
 export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" }) {
   const navigate = useNavigate();
   const isAdmin = variant === "admin";
   const { user, roles, isSuperAdmin, signOut } = useAuth();
   const { data: company } = useCurrentCompany();
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const displayName = user?.display_name || user?.email?.split("@")[0] || "User";
   const initials = displayName.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase();
@@ -80,27 +85,56 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {/* Search */}
-      <div className="relative ml-2 hidden min-w-0 flex-1 max-w-md lg:block">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          placeholder={isAdmin ? "Search companies, users, logs…" : "Search invoices, customers, products…"}
-          aria-label={isAdmin ? "Search platform" : "Search workspace"}
-          className="h-9 bg-background pl-9 pr-12"
-        />
-        <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block">
+      {/* Global Search Trigger */}
+      <button
+        type="button"
+        onClick={() => setSearchOpen(true)}
+        aria-label={isAdmin ? "Search platform" : "Search leads, contacts, accounts, deals"}
+        className="relative ml-2 hidden h-9 min-w-0 flex-1 max-w-md items-center rounded-md border border-input bg-background px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 lg:flex"
+      >
+        <Search className="mr-2 h-4 w-4 shrink-0" />
+        <span className="truncate">
+          {isAdmin ? "Search companies, users, logs…" : "Search leads, contacts, accounts, deals…"}
+        </span>
+        <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block">
           ⌘K
         </kbd>
-      </div>
+      </button>
 
-      <div className="ml-auto flex items-center gap-1">
-        <Button variant="ghost" size="icon" aria-label="Help" title="Help" className="h-9 w-9 text-muted-foreground hover:text-foreground">
-          <HelpCircle className="h-4 w-4" />
+      <div className="ml-auto flex items-center gap-1.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Open global search"
+          className="h-9 w-9 text-muted-foreground hover:text-foreground lg:hidden"
+          onClick={() => setSearchOpen(true)}
+        >
+          <Search className="h-4 w-4" />
         </Button>
-        <Button variant="ghost" size="icon" aria-label="Notifications" title="Notifications" className="relative h-9 w-9 text-muted-foreground hover:text-foreground">
-          <Bell className="h-4 w-4" />
-          <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-destructive" />
-        </Button>
+
+        {!isAdmin && <CrmQuickCreateMenu />}
+
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Help" title="Help" className="h-9 w-9 text-muted-foreground hover:text-foreground">
+              <HelpCircle className="h-4 w-4" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-64 space-y-2 p-3 text-xs">
+            <p className="text-sm font-semibold">Help &amp; shortcuts</p>
+            <div className="flex items-center justify-between rounded bg-muted/50 px-2 py-1.5">
+              <span className="inline-flex items-center gap-1.5"><Keyboard className="h-3.5 w-3.5" /> Global search</span>
+              <kbd className="rounded border bg-background px-1.5 py-0.5 text-[10px]">⌘K / Ctrl+K</kbd>
+            </div>
+            <Link to="/api-docs" className="flex items-center gap-1.5 rounded px-2 py-1.5 text-primary hover:bg-muted/50">
+              <BookOpen className="h-3.5 w-3.5" /> API Reference Documentation
+            </Link>
+          </PopoverContent>
+        </Popover>
+
+        <CrmNotificationsPopover />
+
         <Separator orientation="vertical" className="mx-1 h-6" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -133,6 +167,8 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {!isAdmin && <CrmGlobalSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />}
     </header>
   );
 }

@@ -114,3 +114,80 @@ export function useBulkMoveCrmDealsStage() {
     },
   });
 }
+
+export interface BulkUpdateCrmContactsInput {
+  contactIds: string[];
+  isActive: boolean | null;
+  updateAssignee: boolean;
+  assignedUserId: string | null;
+}
+
+export function useBulkUpdateCrmContacts() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (input: BulkUpdateCrmContactsInput) => {
+      validateBatch(input.contactIds);
+      if (input.isActive === null && !input.updateAssignee) {
+        throw new Error("Choose an active status or an owner change.");
+      }
+
+      const { data, error } = await supabase.rpc("crm_bulk_update_contacts", {
+        p_contact_ids: input.contactIds,
+        p_is_active: input.isActive,
+        p_update_assignee: input.updateAssignee,
+        p_assigned_user_id: input.assignedUserId,
+      });
+
+      if (error) throw error;
+      return Number(data ?? 0);
+    },
+    onSuccess: (_updated, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["crm-contacts", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-facet-counts", companyId, "contacts"] });
+      for (const contactId of variables.contactIds) {
+        queryClient.invalidateQueries({ queryKey: ["crm-contact-detail", companyId, contactId] });
+      }
+    },
+  });
+}
+
+export interface BulkUpdateCrmActivitiesInput {
+  activityIds: string[];
+  markComplete: boolean | null;
+  updateAssignee: boolean;
+  assignedUserId: string | null;
+  dueAt?: string | null;
+}
+
+export function useBulkUpdateCrmActivities() {
+  const { companyId } = useAuth();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (input: BulkUpdateCrmActivitiesInput) => {
+      validateBatch(input.activityIds);
+      if (input.markComplete === null && !input.updateAssignee && input.dueAt === undefined) {
+        throw new Error("Choose a completion status, owner, or due date change.");
+      }
+
+      const { data, error } = await supabase.rpc("crm_bulk_update_activities", {
+        p_activity_ids: input.activityIds,
+        p_mark_complete: input.markComplete,
+        p_update_assignee: input.updateAssignee,
+        p_assigned_user_id: input.assignedUserId,
+        p_due_at: input.dueAt ?? null,
+      });
+
+      if (error) throw error;
+      return Number(data ?? 0);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["crm-activities", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-dashboard-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-dashboard-summary", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-facet-counts", companyId, "activities"] });
+    },
+  });
+}

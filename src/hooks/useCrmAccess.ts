@@ -9,7 +9,19 @@ export function useCrmAccess(enabled = true) {
     enabled: enabled && !!companyId && !!user,
     staleTime: 30_000,
     queryFn: async () => {
-      if (!companyId || !user) return { canAccess: false, canManageProfiles: false, canCustomize: false, canManagePipelines: false, canReadCustomRecords: false, profiles: [] as string[] };
+      if (!companyId || !user) {
+        return {
+          canAccess: false,
+          canManageProfiles: false,
+          canCustomize: false,
+          canManagePipelines: false,
+          canReadCustomRecords: false,
+          canManageSharedViews: false,
+          canManageSettings: false,
+          isCrmAdmin: false,
+          profiles: [] as string[],
+        };
+      }
       const [access, profiles, customize, pipelines, customRecords] = await Promise.all([
         supabase.rpc("crm_has_permission", { _company_id: companyId, _permission: "crm.access", _record_user_id: user.id }),
         supabase.rpc("crm_has_permission", { _company_id: companyId, _permission: "crm.profiles.manage", _record_user_id: null }),
@@ -22,12 +34,22 @@ export function useCrmAccess(enabled = true) {
       if (customize.error) throw customize.error;
       if (pipelines.error) throw pipelines.error;
       if (customRecords.error) throw customRecords.error;
+      const isCompanyAdmin = roles.includes("company_admin");
+      const canManageProfiles = Boolean(profiles.data) || isCompanyAdmin;
+      const canCustomize = Boolean(customize.data) || isCompanyAdmin;
+      const canManagePipelines = Boolean(pipelines.data) || isCompanyAdmin;
+      const isCrmAdmin = isCompanyAdmin || crmProfiles.includes("crm_admin") || canManageProfiles || canCustomize;
+      const canManageSharedViews = isCompanyAdmin || canManageProfiles || canCustomize;
+      const canManageSettings = isCompanyAdmin || canManageProfiles || canCustomize || canManagePipelines;
       return {
         canAccess: Boolean(access.data) || roles.some((role) => ["company_admin", "finance_officer", "staff_user"].includes(role)),
-        canManageProfiles: Boolean(profiles.data) || roles.includes("company_admin"),
-        canCustomize: Boolean(customize.data) || roles.includes("company_admin"),
-        canManagePipelines: Boolean(pipelines.data) || roles.includes("company_admin"),
+        canManageProfiles,
+        canCustomize,
+        canManagePipelines,
         canReadCustomRecords: Boolean(customRecords.data),
+        canManageSharedViews,
+        canManageSettings,
+        isCrmAdmin,
         profiles: crmProfiles,
       };
     },

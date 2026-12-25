@@ -6,7 +6,6 @@ on:
     paths:
       - "supabase/**"
       - "scripts/test-crm-rls.mjs"
-      - "src/test/crmPhase4AccessControlMigration.test.ts"
       - "src/pages/tenant/crm/**"
       - "src/components/crm/**"
       - "src/hooks/useCrm*.ts"
@@ -14,14 +13,16 @@ on:
       - "src/contexts/AuthContext.tsx"
       - "src/App.tsx"
       - "src/integrations/supabase/appSchema.ts"
-      - "src/test/crmMigration.test.ts"
+      - "src/test/**"
+      - "src/lib/crm/**"
+      - "api/**"
+      - "package-lock.json"
       - ".github/workflows/crm-database-tests.yml"
   push:
-    branches: [feat/crm-finance-officer-access, feat/crm-server-pagination-related-search, feat/crm-phase4-access-control-setup]
+    branches: [feat/crm-finance-officer-access, feat/crm-server-pagination-related-search, feat/crm-phase4-access-control-setup, feat/crm-enterprise-completion]
     paths:
       - "supabase/**"
       - "scripts/test-crm-rls.mjs"
-      - "src/test/crmPhase4AccessControlMigration.test.ts"
       - "src/pages/tenant/crm/**"
       - "src/components/crm/**"
       - "src/hooks/useCrm*.ts"
@@ -29,7 +30,10 @@ on:
       - "src/contexts/AuthContext.tsx"
       - "src/App.tsx"
       - "src/integrations/supabase/appSchema.ts"
-      - "src/test/crmMigration.test.ts"
+      - "src/test/**"
+      - "src/lib/crm/**"
+      - "api/**"
+      - "package-lock.json"
       - ".github/workflows/crm-database-tests.yml"
   workflow_dispatch:
 
@@ -37,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: crm-db-tests-${{ github.event.pull_request.head.ref || github.ref_name }}
+  group: crm-db-tests-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -81,11 +85,18 @@ jobs:
           export CRM_TEST_URL="$API_URL"
           export CRM_TEST_PUBLIC_KEY="$ANON_KEY"
           export CRM_TEST_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+          export CRM_TEST_STORAGE=yes
+          export CRM_TEST_DB_URL="$DB_URL"
 
           npm run test:crm-rls
 
-      - name: Run CRM filter and privilege regression tests
-        run: npx vitest run src/test/crmMigration.test.ts src/test/crmFilterEngine.test.ts src/test/crmPhase3RelatedFilterFieldsMigration.test.ts src/test/crmPhase3BPipelineExperienceMigration.test.ts src/test/crmPhase3PipelineHardeningMigration.test.ts src/test/crmPhase3PrivilegeBoundaryMigration.test.ts src/test/crmPipelineExperience.test.ts src/test/crmPhase3ASavedViewPreferencesMigration.test.ts src/test/crmPhase3CompletionMigration.test.ts src/test/crmPhase3FilterRegistry.test.ts src/test/crmPhase4AccessControlMigration.test.ts
+      # Covers the AAL1/AAL2 rules that src/test/mfaRpcSecurity.integration.test.ts can only
+      # check against a hosted staging project.
+      - name: Run database MFA enforcement tests
+        run: supabase test db
+
+      - name: Run application and CRM regression tests
+        run: npm test
 
       - name: TypeScript typecheck
         run: npm run typecheck

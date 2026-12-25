@@ -14,8 +14,19 @@ export interface CrmLookupOption {
   customerId?: string;
 }
 
+export function escapePostgrestOrValue(value: string, wrapWildcards = false): string {
+  const escaped = value
+    .trim()
+    .replace(/\\/g, "\\\\")
+    .replace(/%/g, "\\%")
+    .replace(/_/g, "\\_")
+    .replace(/"/g, '\\"');
+  const inner = wrapWildcards ? `%${escaped}%` : escaped;
+  return `"${inner}"`;
+}
+
 function safeOrSearch(value: string): string {
-  return value.trim().replace(/[\\%_,()]/g, "\\$&");
+  return value.trim() ? escapePostgrestOrValue(value, true) : "";
 }
 
 export function useCrmLookupOptions(recordType: CrmLookupRecordType, search: string, customerId?: string, enabled = true) {
@@ -32,7 +43,7 @@ export function useCrmLookupOptions(recordType: CrmLookupRecordType, search: str
       if (recordType === "customer") {
         let query = supabase.from("customers").select("id,name,email,phone,tin")
           .eq("company_id", companyId).order("name").limit(25);
-        if (term) query = query.or(`name.ilike.%${term}%,email.ilike.%${term}%,phone.ilike.%${term}%,tin.ilike.%${term}%`);
+        if (term) query = query.or(`name.ilike.${term},email.ilike.${term},phone.ilike.${term},tin.ilike.${term}`);
         const { data, error } = await query;
         if (error) throw error;
         return (data ?? []).map((row) => ({
@@ -46,7 +57,7 @@ export function useCrmLookupOptions(recordType: CrmLookupRecordType, search: str
         let query = supabase.from("crm_contacts").select("id,full_name,job_title,department,email,phone,customer_id")
           .eq("company_id", companyId).eq("is_active", true).order("full_name").limit(25);
         if (customerId) query = query.eq("customer_id", customerId);
-        if (term) query = query.or(`full_name.ilike.%${term}%,job_title.ilike.%${term}%,department.ilike.%${term}%,email.ilike.%${term}%,phone.ilike.%${term}%`);
+        if (term) query = query.or(`full_name.ilike.${term},job_title.ilike.${term},department.ilike.${term},email.ilike.${term},phone.ilike.${term}`);
         const { data, error } = await query;
         if (error) throw error;
         return (data ?? []).map((row) => ({
@@ -59,7 +70,7 @@ export function useCrmLookupOptions(recordType: CrmLookupRecordType, search: str
 
       let query = supabase.from("crm_leads").select("id,full_name,business_name,email,phone,tin,status")
         .eq("company_id", companyId).neq("status", "Converted").order("created_at", { ascending: false }).limit(25);
-      if (term) query = query.or(`full_name.ilike.%${term}%,business_name.ilike.%${term}%,email.ilike.%${term}%,phone.ilike.%${term}%,tin.ilike.%${term}%`);
+      if (term) query = query.or(`full_name.ilike.${term},business_name.ilike.${term},email.ilike.${term},phone.ilike.${term},tin.ilike.${term}`);
       const { data, error } = await query;
       if (error) throw error;
       return (data ?? []).map((row) => ({
@@ -121,10 +132,9 @@ export function useCrmPotentialCustomerMatches(lead: CrmLead | null, enabled = t
       const email = lead.email?.trim();
       const tin = lead.tin?.trim();
       const businessName = lead.business_name?.trim();
-      const escapeFilterValue = (value: string) => value.replace(/[\\%_,()]/g, "\\$&");
-      if (email) clauses.push(`email.ilike.${escapeFilterValue(email)}`);
-      if (tin) clauses.push(`tin.ilike.${escapeFilterValue(tin)}`);
-      if (businessName) clauses.push(`name.ilike.%${escapeFilterValue(businessName)}%`);
+      if (email) clauses.push(`email.ilike.${escapePostgrestOrValue(email, false)}`);
+      if (tin) clauses.push(`tin.ilike.${escapePostgrestOrValue(tin, false)}`);
+      if (businessName) clauses.push(`name.ilike.${escapePostgrestOrValue(businessName, true)}`);
       if (clauses.length === 0) return [];
 
       const { data, error } = await supabase.from("customers").select("*")

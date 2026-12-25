@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { supabase } from "@/integrations/supabase/client";
 import type { AppDatabase, CrmModuleKey, CrmSavedView, CrmSavedViewVisibility } from "@/integrations/supabase/appSchema";
 import type { Json } from "@/integrations/supabase/types";
@@ -76,7 +77,9 @@ export interface CreateCrmSavedViewInput {
 
 export function useCreateCrmSavedView() {
   const { companyId, user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const queryClient = useQueryClient();
+  const canManageSharedViews = Boolean(crmAccess.data?.canManageSharedViews) || roles.includes("company_admin");
 
   return useMutation({
     mutationFn: async (input: CreateCrmSavedViewInput) => {
@@ -85,8 +88,8 @@ export function useCreateCrmSavedView() {
       if (!trimmed || trimmed.length > 80) {
         throw new Error("View name must be between 1 and 80 characters.");
       }
-      if (input.visibility === "shared" && !roles.includes("company_admin")) {
-        throw new Error("Only company administrators can create shared views.");
+      if (input.visibility === "shared" && !canManageSharedViews) {
+        throw new Error("Only company or CRM administrators can create shared views.");
       }
       const def = CRM_MODULE_REGISTRY[input.moduleKey];
       const check = validateFilterConfig(input.filters, def.fields);
@@ -134,7 +137,9 @@ export interface UpdateCrmSavedViewInput {
 
 export function useUpdateCrmSavedView() {
   const { companyId, user, roles } = useAuth();
+  const crmAccess = useCrmAccess();
   const queryClient = useQueryClient();
+  const canManageSharedViews = Boolean(crmAccess.data?.canManageSharedViews) || roles.includes("company_admin");
 
   return useMutation({
     mutationFn: async (input: UpdateCrmSavedViewInput) => {
@@ -150,8 +155,8 @@ export function useUpdateCrmSavedView() {
         patch.name = trimmed;
       }
       if (input.visibility !== undefined) {
-        if (input.visibility === "shared" && !roles.includes("company_admin")) {
-          throw new Error("Only company administrators can manage shared views.");
+        if (input.visibility === "shared" && !canManageSharedViews) {
+          throw new Error("Only company or CRM administrators can manage shared views.");
         }
         patch.visibility = input.visibility;
       }
