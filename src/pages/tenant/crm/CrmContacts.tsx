@@ -19,13 +19,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCanCompleteCrmActivity } from "@/hooks/useCanCompleteCrmActivity";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useBulkUpdateCrmContacts } from "@/hooks/useCrmBulkActions";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
-import type { CrmActivity, CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
+import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmFilterGroup, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
@@ -83,11 +84,7 @@ export default function CrmContacts() {
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const ownerName = (id: string | null) => id === user?.id ? "Me" : id ? memberNames.get(id) ?? "Team member" : "Unassigned";
   const canEditContact = (contact: CrmContact) => canManage && (canAssign || contact.assigned_user_id === user?.id);
-  // Same rule as the contact page.
-  const canCompleteActivity = (activity: CrmActivity) => roles.includes("company_admin")
-    || crmProfiles.some((profile) => ["crm_admin", "sales_manager"].includes(profile))
-    || activity.assigned_user_id === user?.id
-    || (roles.includes("finance_officer") && activity.created_by === user?.id);
+  const canCompleteActivity = useCanCompleteCrmActivity();
   const previewContact = contacts.find((contact) => contact.id === previewId);
   const dynamicOptions = useMemo(() => ({
     users: [

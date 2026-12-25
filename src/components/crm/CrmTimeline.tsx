@@ -1,6 +1,7 @@
-import { CalendarClock, CheckCircle2, History, MessageSquareText } from "lucide-react";
+import { CalendarClock, Check, CheckCircle2, History, MessageSquareText } from "lucide-react";
 import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 export type CrmTimelineItem = {
@@ -12,6 +13,8 @@ export type CrmTimelineItem = {
   dueAt?: string | null;
   badge?: string | null;
   completed?: boolean;
+  /** Offer "Mark done" on this open activity. */
+  canComplete?: boolean;
 };
 
 function safeDate(value: string) {
@@ -19,7 +22,12 @@ function safeDate(value: string) {
   return Number.isNaN(parsed.getTime()) ? "Date unavailable" : format(parsed, "MMM d, yyyy · h:mm a");
 }
 
-export function CrmTimeline({ items, emptyMessage }: { items: CrmTimelineItem[]; emptyMessage: string }) {
+export function CrmTimeline({ items, emptyMessage, onComplete, isSaving = false }: {
+  items: CrmTimelineItem[];
+  emptyMessage: string;
+  onComplete?: (id: string) => void;
+  isSaving?: boolean;
+}) {
   if (items.length === 0) {
     return <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">{emptyMessage}</CardContent></Card>;
   }
@@ -49,6 +57,9 @@ export function CrmTimeline({ items, emptyMessage }: { items: CrmTimelineItem[];
                   {item.completed ? <CheckCircle2 className="h-3.5 w-3.5" /> : <CalendarClock className="h-3.5 w-3.5" />}
                   Due {safeDate(item.dueAt)}
                 </p>
+              )}
+              {onComplete && item.canComplete && !item.completed && (
+                <Button type="button" size="sm" variant="outline" className="mt-3 flex h-8" disabled={isSaving} onClick={() => onComplete(item.id)}><Check className="mr-1 h-3.5 w-3.5" />Mark done</Button>
               )}
             </div>
           </li>

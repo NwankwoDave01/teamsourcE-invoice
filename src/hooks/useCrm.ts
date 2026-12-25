@@ -165,6 +165,7 @@ export function useCreateCrmActivity() {
       queryClient.invalidateQueries({ queryKey: ["crm-leads", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-contacts", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-dashboard-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-dashboard-summary", companyId] });
     },
   });
 }
@@ -191,6 +192,7 @@ export function useUpdateCrmActivity() {
       queryClient.invalidateQueries({ queryKey: ["crm-leads", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-contacts", companyId] });
       queryClient.invalidateQueries({ queryKey: ["crm-dashboard-metrics", companyId] });
+      queryClient.invalidateQueries({ queryKey: ["crm-dashboard-summary", companyId] });
     },
   });
 }
