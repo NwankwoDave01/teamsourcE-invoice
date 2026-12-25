@@ -4,10 +4,12 @@ SELECT extensions.plan(14);
 
 -- A transaction-local identity/session pair lets the AAL2 path prove that a
 -- valid session remains usable. The whole test rolls back these fixtures.
-INSERT INTO auth.users (id, email, created_at, updated_at)
+INSERT INTO auth.users (id, email, raw_user_meta_data, created_at, updated_at)
 VALUES (
   '00000000-0000-0000-0000-000000000101',
   'mfa-pre-request-test@example.invalid',
+  -- Sign-up is limited to invitations and business registrations; use the latter.
+  '{"tsflow_signup_intent":"business_registration","business_name":"MFA Test Business","admin_full_name":"MFA Test"}'::jsonb,
   now(),
   now()
 )
@@ -102,13 +104,15 @@ SELECT extensions.is(
        OR has_table_privilege('authenticated', c.oid, 'UPDATE')
        OR has_table_privilege('authenticated', c.oid, 'DELETE'))
      AND NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public'
-       AND p.tablename = c.relname AND p.policyname = 'tsflow_mfa_aal2_gate')),
+       AND p.tablename = c.relname AND p.permissive = 'RESTRICTIVE' AND p.cmd IN ('ALL', 'SELECT')
+       AND p.qual LIKE '%current_authenticated_session_is_active%'
+       AND p.qual LIKE '%user_mfa_needs_aal2%' AND p.qual LIKE '%aal2%')),
   0,
   'every authenticated public table with RLS is covered by the MFA policy'
 );
 
 SELECT extensions.is(
-  (SELECT count(*)::integer FROM pg_policies WHERE schemaname = 'public' AND policyname = 'tsflow_mfa_aal2_gate'
+  (SELECT count(*)::integer FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '%mfa%gate'
    AND (qual NOT LIKE '%current_authenticated_session_is_active%' OR with_check NOT LIKE '%current_authenticated_session_is_active%')),
   0,
   'every MFA RLS gate denies revoked Auth sessions'
@@ -131,8 +135,16 @@ SELECT extensions.is(
 );
 
 SELECT extensions.ok(
-  (SELECT count(*) = 0 FROM storage.buckets),
-  'Storage currently has no buckets requiring an MFA policy'
+  NOT EXISTS (SELECT 1 FROM storage.buckets WHERE public)
+  AND EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects')
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_policies p
+    WHERE p.schemaname = 'storage' AND p.tablename = 'objects'
+      AND (coalesce(p.qual, p.with_check) NOT LIKE '%current_authenticated_session_is_active%'
+        OR coalesce(p.qual, p.with_check) NOT LIKE '%user_mfa_needs_aal2%'
+        OR NOT p.roles = ARRAY['authenticated']::name[])
+  ),
+  'every storage bucket is private and every file policy enforces an active MFA session'
 );
 
 SELECT extensions.ok(
