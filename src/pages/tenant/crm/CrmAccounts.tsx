@@ -1,14 +1,20 @@
 import { useMemo, useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Building2, Loader2, Mail, MapPin, Phone, Plus, Search } from "lucide-react";
+import { Building2, ListFilter, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
+import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
+import { isRowClick } from "@/lib/crm/rowClick";
 import { CrmPagination } from "@/components/crm/CrmPagination";
+import { AccountPreview } from "@/components/crm/CrmRecordPreviews";
+import { CrmViewTabs } from "@/components/crm/CrmViewTabs";
+import { LoadError } from "@/components/shared/LoadError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -39,6 +45,7 @@ export default function CrmAccounts() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [createOpen, setCreateOpen] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
   const [draft, setDraft] = useState({
     name: "",
@@ -91,6 +98,11 @@ export default function CrmAccounts() {
 
   const pagedRows = filtered.slice((page - 1) * pageSize, page * pageSize);
 
+  const clearFilters = () => { setSearch(""); setClassificationFilter("all"); setStatusFilter("all"); setPage(1); };
+  const ownerName = (id: string | null | undefined) => id ? memberNames.get(id) ?? "Assigned" : "Unassigned";
+  const previewAccount = customers.find((account) => account.id === previewId);
+  const previewProfile = previewId ? profileByCustomer.get(previewId) : undefined;
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.name.trim()) return;
@@ -125,7 +137,7 @@ export default function CrmAccounts() {
     <div>
       <PageHeader
         title="Accounts"
-        description="Manage company accounts, CRM classifications, and relationships — synced directly with your canonical Customers directory."
+        description="The companies you sell to, shared with your Customers list."
         actions={
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="mr-1.5 h-4 w-4" /> New Account
@@ -136,68 +148,70 @@ export default function CrmAccounts() {
       <main className="flex flex-col gap-4 p-6">
         {profilesQuery.data?.migrationPending && (
           <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-4 py-2.5 text-xs text-muted-foreground">
-            Showing canonical customer accounts. Apply the Phase 6 migration (`crm_account_profiles`) to store CRM industry, segment, tier, parent hierarchy, and owner sidecar metadata without modifying the invoicing `customers` schema.
+            Industry, classification and owner aren’t available yet. Ask your administrator.
           </div>
         )}
 
-        <Card className="flex flex-wrap items-center gap-2 p-3">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <CrmViewTabs
+          label="Account views"
+          activeId={statusFilter}
+          onSelect={(status) => { setStatusFilter(status); setPage(1); }}
+          views={["all", "Active", "Invited", "Disabled"].map((status) => ({
+            id: status,
+            name: status === "all" ? "All Records" : status,
+            count: customersQuery.data ? customers.filter((account) => status === "all" || account.status === status).length : undefined,
+          }))}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1 md:max-w-xs">
+            <ListFilter aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Search account name, email, city, TIN, or industry…"
+              placeholder="Filter accounts…"
+              aria-label="Filter accounts"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               className="h-9 pl-9"
             />
           </div>
-          <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(1); }}>
-            <SelectTrigger className="h-9 w-[140px]" aria-label="Account status"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All statuses</SelectItem>
-              <SelectItem value="Active">Active</SelectItem>
-              <SelectItem value="Invited">Invited</SelectItem>
-              <SelectItem value="Disabled">Disabled</SelectItem>
-            </SelectContent>
-          </Select>
           <Select value={classificationFilter} onValueChange={(v) => { setClassificationFilter(v); setPage(1); }}>
-            <SelectTrigger className="h-9 w-[150px]" aria-label="Account classification"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-9 w-[170px]" aria-label="Account classification"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All classifications</SelectItem>
-              <SelectItem value="Enterprise">Enterprise</SelectItem>
-              <SelectItem value="Mid-Market">Mid-Market</SelectItem>
-              <SelectItem value="SMB">SMB</SelectItem>
-              <SelectItem value="Partner">Partner</SelectItem>
-              <SelectItem value="Government">Government</SelectItem>
-              <SelectItem value="Standard">Standard</SelectItem>
+              {["Enterprise", "Mid-Market", "SMB", "Partner", "Government", "Standard"].map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
             </SelectContent>
           </Select>
-        </Card>
+          {(search.trim() || classificationFilter !== "all") && <Button type="button" variant="ghost" size="sm" className="h-9 px-2" onClick={clearFilters}>Clear</Button>}
+        </div>
 
         <Card className="overflow-hidden">
           {customersQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading accounts…
             </div>
+          ) : customersQuery.isError && !customersQuery.data ? (
+            <LoadError subject="accounts" onRetry={() => void customersQuery.refetch()} retrying={customersQuery.isFetching} />
           ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 p-12 text-center">
-              <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                <Building2 className="h-5 w-5" />
-              </span>
-              <p className="font-medium">No accounts match your search</p>
-              <Button size="sm" onClick={() => setCreateOpen(true)}><Plus className="mr-1.5 h-4 w-4" /> Add Account</Button>
-            </div>
+            <CrmListEmpty
+              icon={Building2}
+              noun="accounts"
+              filtered={customers.length > 0}
+              description="Add a company, or convert a qualified lead to create its account."
+              onClear={clearFilters}
+              action={<Button size="sm" onClick={() => setCreateOpen(true)}><Plus className="mr-1.5 h-4 w-4" />Add your first account</Button>}
+            />
           ) : (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[820px] text-sm">
                   <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <tr>
-                      <th className="px-5 py-3 font-medium">Account</th>
-                      <th className="px-5 py-3 font-medium">Contact Info</th>
-                      <th className="px-5 py-3 font-medium">Location</th>
-                      <th className="px-5 py-3 font-medium">Industry / Tier</th>
-                      <th className="px-5 py-3 font-medium">CRM Owner</th>
-                      <th className="px-5 py-3 font-medium">Status</th>
+                      <th className="px-4 py-2 font-medium">Account</th>
+                      <th className="px-4 py-2 font-medium">Contact</th>
+                      <th className="px-4 py-2 font-medium">Location</th>
+                      <th className="px-4 py-2 font-medium">Classification</th>
+                      <th className="px-4 py-2 font-medium">Owner</th>
+                      <th className="px-4 py-2 font-medium">Status</th>
+                      <th className="px-4 py-2 font-medium"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -205,36 +219,39 @@ export default function CrmAccounts() {
                       const prof = profileByCustomer.get(acc.id);
                       const classification = prof?.classification ?? "Standard";
                       return (
-                        <tr key={acc.id} className="border-b border-border last:border-0 hover:bg-muted/20">
-                          <td className="px-5 py-3">
-                            <Link to={`/app/crm/accounts/${acc.id}`} className="font-medium text-primary hover:underline">
+                        <tr key={acc.id} onClick={(event) => { if (isRowClick(event)) setPreviewId(acc.id); }} data-state={previewId === acc.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
+                          <td className="max-w-72 px-4 py-2">
+                            <Link to={`/app/crm/accounts/${acc.id}`} className="block truncate font-medium text-primary hover:underline">
                               {acc.name}
                             </Link>
                             {acc.tin && <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">TIN: {acc.tin}</p>}
                           </td>
-                          <td className="px-5 py-3 text-xs text-muted-foreground">
-                            <div className="flex flex-col gap-0.5">
-                              {acc.email && <span className="inline-flex items-center gap-1"><Mail className="h-3 w-3" />{acc.email}</span>}
-                              {acc.phone && <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3" />{acc.phone}</span>}
-                              {!acc.email && !acc.phone && "—"}
-                            </div>
+                          <td className="max-w-60 px-4 py-2 text-xs text-muted-foreground">
+                            <p className="truncate" title={acc.email ?? undefined}>{acc.email || acc.phone || "—"}</p>
+                            {acc.email && acc.phone && <p className="mt-0.5 truncate">{acc.phone}</p>}
                           </td>
-                          <td className="px-5 py-3 text-xs text-muted-foreground">
-                            {acc.city || acc.state ? (
-                              <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{[acc.city, acc.state].filter(Boolean).join(", ")}</span>
-                            ) : "—"}
+                          <td className="px-4 py-2 text-xs text-muted-foreground">
+                            {[acc.city, acc.state].filter(Boolean).join(", ") || "—"}
                           </td>
-                          <td className="px-5 py-3">
+                          <td className="px-4 py-2">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge variant="secondary" className={CLASSIFICATION_COLORS[classification]}>{classification}</Badge>
                               {prof?.industry && <span className="text-xs text-muted-foreground">{prof.industry}</span>}
                             </div>
                           </td>
-                          <td className="px-5 py-3 text-xs text-muted-foreground">
-                            {prof?.account_owner_id ? memberNames.get(prof.account_owner_id) ?? "Assigned" : "Unassigned"}
+                          <td className="px-4 py-2 text-xs text-muted-foreground">
+                            {ownerName(prof?.account_owner_id)}
                           </td>
-                          <td className="px-5 py-3">
+                          <td className="px-4 py-2">
                             <Badge variant={acc.status === "Active" ? "secondary" : "outline"}>{acc.status}</Badge>
+                          </td>
+                          <td className="px-4 py-2">
+                            <div className="flex justify-end">
+                              <CrmRowMenu label={acc.name}>
+                                <DropdownMenuItem onClick={() => setPreviewId(acc.id)}>Preview</DropdownMenuItem>
+                                <DropdownMenuItem asChild><Link to={`/app/crm/accounts/${acc.id}`}>Open full record</Link></DropdownMenuItem>
+                              </CrmRowMenu>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -254,11 +271,22 @@ export default function CrmAccounts() {
         </Card>
       </main>
 
+      {previewAccount && (
+        <AccountPreview
+          key={previewAccount.id}
+          account={previewAccount}
+          classification={previewProfile?.classification ?? "Standard"}
+          industry={previewProfile?.industry}
+          ownerName={ownerName(previewProfile?.account_owner_id)}
+          onClose={() => setPreviewId(null)}
+        />
+      )}
+
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>New Account</DialogTitle>
-            <DialogDescription>Creates a company record in your canonical Customers directory with optional CRM metadata.</DialogDescription>
+            <DialogDescription>Adds a company to your Customers list. CRM details are optional.</DialogDescription>
           </DialogHeader>
           <form onSubmit={(e) => void handleCreate(e)} className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2">

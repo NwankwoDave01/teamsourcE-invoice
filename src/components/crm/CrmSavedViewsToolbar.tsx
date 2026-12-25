@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
-  ArrowDownUp,
+  ArrowDown,
+  ArrowUp,
   Bookmark,
+  Check,
+  ChevronDown,
   Copy,
-  Filter,
+  ListFilter,
   MoreHorizontal,
   Pencil,
   RotateCcw,
   Save,
-  Search,
   Star,
   Trash2,
 } from "lucide-react";
@@ -31,17 +33,15 @@ import {
   useUpdateCrmSavedView,
   type ParsedCrmSavedView,
 } from "@/hooks/useCrmSavedViews";
+import { useCrmFacetCounts } from "@/hooks/useCrmEnterprise";
 import { useCrmSavedViewFavorites, useSetCrmSavedViewFavorite } from "@/hooks/useCrmSavedViewPreferences";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -66,12 +66,46 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { CrmAdvancedFilterBuilder } from "./CrmAdvancedFilterBuilder";
+import { CrmFilterSidebar } from "./CrmFilterSidebar";
+import { CrmViewTabs } from "./CrmViewTabs";
+import { cn } from "@/lib/utils";
 import { CrmColumnSelector } from "./CrmColumnSelector";
+
+const VISIBLE_VIEW_TABS = 5;
+
+const SYSTEM_VIEW_COUNT_KEYS: Record<string, string> = {
+  "std:leads:all": "all",
+  "std:leads:mine": "mine",
+  "std:leads:new": "new",
+  "std:leads:recent": "recent",
+  "std:leads:overdue-follow-ups": "overdue_follow_ups",
+  "std:leads:no-activity": "no_activity",
+  "std:leads:overdue-activity": "overdue_activity",
+  "std:contacts:all": "all",
+  "std:contacts:mine": "mine",
+  "std:contacts:primary": "primary",
+  "std:contacts:recent": "recent",
+  "std:contacts:no-activity": "no_activity",
+  "std:contacts:overdue-activity": "overdue_activity",
+  "std:deals:all": "all",
+  "std:deals:mine": "mine",
+  "std:deals:recent": "recent",
+  "std:deals:no-activity": "no_activity",
+  "std:deals:overdue-activity": "overdue_activity",
+  "std:deals:open-activity": "open_activity",
+  "std:activities:all": "all",
+  "std:activities:mine": "mine",
+  "std:activities:open": "open",
+  "std:activities:overdue": "overdue",
+  "std:activities:my-open": "my_open",
+  "std:activities:recent": "recent",
+};
 
 interface CrmSavedViewsToolbarProps {
   moduleKey: CrmModuleKey;
@@ -85,8 +119,9 @@ interface CrmSavedViewsToolbarProps {
   visibleColumns: string[];
   onVisibleColumnsChange: (next: string[]) => void;
   showColumnSelector?: boolean;
-  showAdvancedFilterButton?: boolean;
   dynamicOptions?: Record<string, CrmSelectOption[]>;
+  /** Extra list controls, placed after Filters. */
+  children?: ReactNode;
 }
 
 export function CrmSavedViewsToolbar({
@@ -101,8 +136,8 @@ export function CrmSavedViewsToolbar({
   visibleColumns,
   onVisibleColumnsChange,
   showColumnSelector = true,
-  showAdvancedFilterButton = true,
   dynamicOptions,
+  children,
 }: CrmSavedViewsToolbarProps) {
   const { user, roles } = useAuth();
   const crmAccess = useCrmAccess();
@@ -116,8 +151,9 @@ export function CrmSavedViewsToolbar({
   const favoritesQuery = useCrmSavedViewFavorites();
   const setFavorite = useSetCrmSavedViewFavorite();
 
-  const [builderOpen, setBuilderOpen] = useState(false);
-  const [selectedViewId, setSelectedViewId] = useState<string>(definition.standardViews[0]?.id ?? "default");
+  // Only a saved view needs remembering; the built-in tab shown as active follows from the filters.
+  const [selectedViewId, setSelectedViewId] = useState<string | null>(null);
+  const facetCounts = useCrmFacetCounts(moduleKey).data?.data ?? null;
 
   const [saveDialogMode, setSaveDialogMode] = useState<"create" | "rename" | null>(null);
   const [viewName, setViewName] = useState("");
@@ -140,6 +176,14 @@ export function CrmSavedViewsToolbar({
   );
 
   const activeConditionCount = countFilterConditions(filters);
+  const activeStandardViewId = activeSavedView ? null : definition.standardViews.find(
+    (view) => JSON.stringify(view.buildFilters(user?.id ?? null)) === JSON.stringify(filters),
+  )?.id ?? null;
+  const savedViewChanged = Boolean(activeSavedView && JSON.stringify(activeSavedView.filters) !== JSON.stringify(filters));
+  const viewTabs = definition.standardViews
+    .filter((view, index) => index < VISIBLE_VIEW_TABS || view.id === activeStandardViewId)
+    .map((view) => ({ id: view.id, name: view.name, count: facetCounts?.system_views?.[SYSTEM_VIEW_COUNT_KEYS[view.id]] }));
+  const moreViews = definition.standardViews.filter((view) => !viewTabs.some((tab) => tab.id === view.id));
   const sortableFields = definition.fields.filter((f) => f.sortable !== false);
 
   const handleToggleFavorite = async () => {
@@ -158,7 +202,7 @@ export function CrmSavedViewsToolbar({
   const handleSelectView = (viewId: string) => {
     const std = definition.standardViews.find((v) => v.id === viewId);
     if (std) {
-      setSelectedViewId(viewId);
+      setSelectedViewId(null);
       onFiltersChange(std.buildFilters(user?.id ?? null));
       onSortChange(std.sort);
       onVisibleColumnsChange(getDefaultVisibleColumns(moduleKey));
@@ -179,12 +223,17 @@ export function CrmSavedViewsToolbar({
   };
 
   const handleResetToDefault = () => {
-    const defaultStd = definition.standardViews[0];
-    setSelectedViewId(defaultStd?.id ?? "default");
+    setSelectedViewId(null);
     onSearchChange("");
     onFiltersChange(createEmptyFilterConfig());
     onSortChange(definition.defaultSort);
     onVisibleColumnsChange(getDefaultVisibleColumns(moduleKey));
+  };
+
+  const clearFilters = () => {
+    setSelectedViewId(null);
+    onSearchChange("");
+    onFiltersChange(createEmptyFilterConfig());
   };
 
   const openSaveAsNew = () => {
@@ -274,135 +323,83 @@ export function CrmSavedViewsToolbar({
     }
   };
 
+  const viewMenuGroup = (label: string, views: Array<{ id: string; name: string }>) => views.length > 0 && (
+    <DropdownMenuGroup key={label}>
+      <DropdownMenuLabel className="text-xs text-muted-foreground">{label}</DropdownMenuLabel>
+      {views.map((view) => (
+        <DropdownMenuItem key={view.id} onClick={() => handleSelectView(view.id)}>
+          <span className="flex-1 truncate">{view.name}</span>
+          {view.id === activeSavedView?.id && <Check aria-label="Current view" className="ml-2 h-4 w-4" />}
+        </DropdownMenuItem>
+      ))}
+    </DropdownMenuGroup>
+  );
+
   return (
     <div className="space-y-3">
+      <CrmViewTabs label={`${definition.label} views`} views={viewTabs} activeId={activeStandardViewId} onSelect={handleSelectView}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className={cn("h-8 max-w-56 gap-1.5", activeSavedView ? "text-primary" : "text-muted-foreground")}>
+              <Bookmark aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{activeSavedView ? `${activeSavedView.name}${savedViewChanged ? " (changed)" : ""}` : "Views"}</span>
+              <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-h-96 w-60 overflow-y-auto">
+            {viewMenuGroup("More views", moreViews)}
+            {viewMenuGroup("Favourites", favoriteViews)}
+            {viewMenuGroup("My views", personalViews.filter((view) => !favoriteIds.has(view.id)))}
+            {viewMenuGroup("Shared with the company", sharedViews.filter((view) => !favoriteIds.has(view.id)))}
+            {(viewsQuery.isError || favoritesQuery.isError) && <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{viewsQuery.isError ? "Saved views" : "Favourites"} couldn’t be loaded.</p>}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={openSaveAsNew}><Save className="mr-2 h-4 w-4" />Save current view</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </CrmViewTabs>
+
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <div className="relative min-w-[200px] flex-1 md:max-w-xs">
+          <ListFilter aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder={searchPlaceholder}
+            aria-label={searchPlaceholder.replace(/…$/, "")}
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
-            className="pl-9"
+            className="h-9 pl-9"
           />
         </div>
-
-        <Select value={selectedViewId} onValueChange={handleSelectView}>
-          <SelectTrigger className="w-[210px]" aria-label="Saved views selector">
-            <div className="flex items-center gap-1.5 truncate">
-              <Bookmark className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <SelectValue placeholder="Select view" />
-            </div>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectLabel>Standard Views</SelectLabel>
-              {definition.standardViews.map((sv) => (
-                <SelectItem key={sv.id} value={sv.id}>
-                  {sv.name}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-            {favoriteViews.length > 0 && (
-              <SelectGroup>
-                <SelectLabel>Favourites</SelectLabel>
-                {favoriteViews.map((favoriteView) => (
-                  <SelectItem key={`favorite-${favoriteView.id}`} value={favoriteView.id}>
-                    {favoriteView.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            )}
-            {personalViews.filter((view) => !favoriteIds.has(view.id)).length > 0 && (
-              <SelectGroup>
-                <SelectLabel>Personal Views</SelectLabel>
-                {personalViews.filter((view) => !favoriteIds.has(view.id)).map((pv) => (
-                  <SelectItem key={pv.id} value={pv.id}>
-                    {pv.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            )}
-            {sharedViews.filter((view) => !favoriteIds.has(view.id)).length > 0 && (
-              <SelectGroup>
-                <SelectLabel>Shared Company Views</SelectLabel>
-                {sharedViews.filter((view) => !favoriteIds.has(view.id)).map((sh) => (
-                  <SelectItem key={sh.id} value={sh.id}>
-                    {sh.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            )}
-          </SelectContent>
-        </Select>
-
-        {showAdvancedFilterButton && (
-          <Button
-            type="button"
-            variant={builderOpen || activeConditionCount > 0 ? "secondary" : "outline"}
-            size="sm"
-            className="gap-1.5"
-            onClick={() => setBuilderOpen((v) => !v)}
-          >
-            <Filter className="h-4 w-4" />
-            Filters
-            {activeConditionCount > 0 && (
-              <Badge variant="default" className="ml-0.5 h-5 px-1.5 text-[11px]">
-                {activeConditionCount}
-              </Badge>
-            )}
-          </Button>
+        <CrmFilterSidebar moduleKey={moduleKey} value={filters} onApply={onFiltersChange} dynamicOptions={dynamicOptions} />
+        {(activeConditionCount > 0 || search.trim()) && (
+          <Button type="button" variant="ghost" size="sm" className="h-9 px-2" onClick={clearFilters}>Clear</Button>
         )}
+        {children}
 
-        <div className="flex items-center gap-1">
-          <Select
-            value={sort.field}
-            onValueChange={(field) => onSortChange({ ...sort, field })}
-          >
-            <SelectTrigger className="h-9 w-[150px]" aria-label="Sort field">
-              <div className="flex items-center gap-1.5 truncate">
-                <ArrowDownUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <SelectValue />
-              </div>
-            </SelectTrigger>
+        <div className="flex items-center gap-1 md:ml-auto">
+          <Select value={sort.field} onValueChange={(field) => onSortChange({ ...sort, field })}>
+            <SelectTrigger className="h-9 w-[180px] text-left" aria-label="Sort by"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {sortableFields.map((f) => (
-                <SelectItem key={f.key} value={f.key}>
-                  {f.label}
-                </SelectItem>
-              ))}
+              {sortableFields.map((f) => <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>)}
             </SelectContent>
           </Select>
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-9 px-2.5 text-xs"
-            aria-label="Toggle sort direction"
-            onClick={() =>
-              onSortChange({ ...sort, direction: sort.direction === "asc" ? "desc" : "asc" })
-            }
+            size="icon"
+            className="h-9 w-9"
+            aria-label={sort.direction === "asc" ? "Sorted ascending. Sort descending" : "Sorted descending. Sort ascending"}
+            title={sort.direction === "asc" ? "Ascending" : "Descending"}
+            onClick={() => onSortChange({ ...sort, direction: sort.direction === "asc" ? "desc" : "asc" })}
           >
-            {sort.direction === "asc" ? "ASC" : "DESC"}
+            {sort.direction === "asc" ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}
           </Button>
         </div>
-
         {showColumnSelector && (
-          <CrmColumnSelector
-            columns={definition.columns}
-            visibleColumns={visibleColumns}
-            onChange={onVisibleColumnsChange}
-          />
+          <CrmColumnSelector columns={definition.columns} visibleColumns={visibleColumns} onChange={onVisibleColumnsChange} />
         )}
-
-        <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={openSaveAsNew}>
-          <Save className="h-4 w-4" />
-          Save view
-        </Button>
-
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="icon" className="h-9 w-9" aria-label="View actions">
+            <Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-label="View actions">
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -446,47 +443,6 @@ export function CrmSavedViewsToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-
-      {(activeConditionCount > 0 || activeSavedView || favoritesQuery.isError) && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {favoritesQuery.isError && (
-            <Badge variant="outline">Favourites are unavailable until the saved-view preferences migration is installed.</Badge>
-          )}
-          {activeSavedView && (
-            <Badge variant="outline" className="gap-1">
-              {activeSavedView.visibility === "shared" ? "Shared view:" : "Personal view:"}{" "}
-              <span className="font-medium text-foreground">{activeSavedView.name}</span>
-            </Badge>
-          )}
-          {activeConditionCount > 0 && (
-            <Badge variant="secondary">
-              {activeConditionCount} active {activeConditionCount === 1 ? "filter" : "filters"} (
-              {filters.match === "all" ? "ALL" : "ANY"})
-            </Badge>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-6 px-2 text-xs"
-            onClick={handleResetToDefault}
-          >
-            Clear &amp; reset
-          </Button>
-        </div>
-      )}
-
-      {showAdvancedFilterButton && (
-        <CrmAdvancedFilterBuilder
-          open={builderOpen}
-          fields={definition.fields}
-          value={filters}
-          dynamicOptions={dynamicOptions}
-          onApply={onFiltersChange}
-          onClear={() => onFiltersChange(createEmptyFilterConfig())}
-          onClose={() => setBuilderOpen(false)}
-        />
-      )}
 
       <Dialog open={saveDialogMode !== null} onOpenChange={(open) => !open && setSaveDialogMode(null)}>
         <DialogContent>
