@@ -37,7 +37,7 @@ export function CrmDealStageBar({ stages, currentId, canMove, isMoving, onChoose
 
   if (stages.length === 0) return null;
   return (
-    <ol aria-label="Deal stage" className="flex gap-1.5 overflow-x-auto pb-1">
+    <ol aria-label="Deal stage" className="relative flex gap-1.5 overflow-x-auto pb-1">
       {openStages.map((stage, index) => step(stage, isDone(index)))}
       {closedStages.map((stage) => step(stage, false))}
     </ol>

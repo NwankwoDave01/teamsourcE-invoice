@@ -64,7 +64,7 @@ export function CrmNavigation() {
   return (
     <nav
       aria-label="CRM sections"
-      className="flex items-center gap-1 overflow-x-auto border-b border-border bg-card/50 px-4 md:px-6"
+      className="relative flex items-center gap-1 overflow-x-auto border-b border-border bg-card/50 px-4 md:px-6"
     >
       {tabs.map(({ label, to, icon: Icon, end }) => (
         <NavLink

@@ -212,7 +212,7 @@ export default function CrmActivities() {
                       action={canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button> : undefined}
                     />
                   ) : (
-                    <div className="overflow-x-auto">
+                    <div className="relative overflow-x-auto">
                       <table className="w-full min-w-[820px] text-sm">
                         <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
                           <tr>

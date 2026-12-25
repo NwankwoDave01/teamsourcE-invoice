@@ -77,7 +77,7 @@ export function CrmKanbanStageColumn({
 
       {!collapsed && <>
         {query.isError && <p role="alert" className="mb-2 px-1 text-xs text-destructive">This stage couldn’t be loaded.</p>}
-        <div className="flex max-h-[70vh] min-h-24 flex-col gap-2 overflow-y-auto">
+        <div className="relative flex max-h-[70vh] min-h-24 flex-col gap-2 overflow-y-auto">
           {query.isLoading
             ? <div className="flex items-center justify-center py-8 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /></div>
             : deals.map((deal) => <div key={deal.id}>{renderDeal(deal)}</div>)}

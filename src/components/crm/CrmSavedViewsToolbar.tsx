@@ -377,7 +377,7 @@ export function CrmSavedViewsToolbar({
 
         <div className="flex items-center gap-1 md:ml-auto">
           <Select value={sort.field} onValueChange={(field) => onSortChange({ ...sort, field })}>
-            <SelectTrigger className="h-9 w-[180px] text-left" aria-label="Sort by"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-9 w-[136px] text-left sm:w-[180px]" aria-label="Sort by"><SelectValue /></SelectTrigger>
             <SelectContent>
               {sortableFields.map((f) => <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>)}
             </SelectContent>

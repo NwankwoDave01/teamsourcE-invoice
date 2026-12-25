@@ -17,7 +17,7 @@ export function CrmViewTabs({ label, views, activeId, onSelect, children }: {
 }) {
   return (
     <div className="flex items-end gap-2 border-b border-border">
-      <div role="group" aria-label={label} className="flex min-w-0 items-center gap-1 overflow-x-auto">
+      <div role="group" aria-label={label} className="relative flex min-w-0 items-center gap-1 overflow-x-auto">
         {views.map((view) => {
           const active = view.id === activeId;
           return (

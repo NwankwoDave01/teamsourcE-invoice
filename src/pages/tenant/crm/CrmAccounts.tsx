@@ -201,7 +201,7 @@ export default function CrmAccounts() {
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full min-w-[820px] text-sm">
                   <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <tr>
