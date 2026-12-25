@@ -54,6 +54,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { validateWebhookTargetUrl } from "@/lib/crm/webhookUrl";
+import { defaultCsvMapping, mapCsvRows, MAX_IMPORT_ROWS, parseCsv } from "@/lib/crm/csvImport";
 import {
   useCrmApiTokens,
   useCrmApprovalProcesses,
@@ -67,6 +68,7 @@ import {
   useCrmWebhookDeliveries,
   useCrmWebhooks,
   useDecideCrmApprovalRequest,
+  useRestoreCrmRecycleBinItem,
 } from "@/hooks/useCrmEnterprise";
 import { supabase } from "@/integrations/supabase/client";
 import { downloadCsv, generateCsv } from "@/lib/csvExport";
@@ -208,7 +210,7 @@ function CrmSetupContent() {
 
   // Webforms state
   const [wfName, setWfName] = useState("");
-  const [wfSource, setWfSource] = useState("Webform");
+  const [wfSource, setWfSource] = useState("Website");
   const [wfRequireCaptcha, setWfRequireCaptcha] = useState(true);
 
   // Approval process state
@@ -224,6 +226,7 @@ function CrmSetupContent() {
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvRows, setCsvRows] = useState<string[][]>([]);
   const [csvMapping, setCsvMapping] = useState<Record<string, string>>({});
+  const [importErrors, setImportErrors] = useState<Array<{ row: number; error: string }>>([]);
 
   // Developer Hub state
   const [whName, setWhName] = useState("");
@@ -343,6 +346,7 @@ function CrmSetupContent() {
   const approvalProcessesQuery = useCrmApprovalProcesses(tab === "process");
   const approvalRequestsQuery = useCrmApprovalRequests(tab === "process");
   const decideApproval = useDecideCrmApprovalRequest();
+  const restoreItem = useRestoreCrmRecycleBinItem();
   const importJobsQuery = useCrmImportJobs(tab === "data");
   const recycleBinQuery = useCrmRecycleBin(tab === "data");
   const retentionQuery = useCrmRetentionPolicies(tab === "data");
@@ -579,7 +583,7 @@ function CrmSetupContent() {
       const { error } = await supabase.from("crm_webforms").insert({
         company_id: companyId,
         name: wfName.trim(),
-        default_source: wfSource.trim() || "Webform",
+        default_source: wfSource,
         require_captcha: wfRequireCaptcha,
         fields: ["full_name", "business_name", "email", "phone"] as unknown as Json,
         is_active: false,
@@ -732,57 +736,49 @@ function CrmSetupContent() {
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save retention policy."),
   });
 
-  const recordImportJob = useMutation({
+  const runImport = useMutation({
     mutationFn: async () => {
-      if (!companyId || !user || !csvRows.length) throw new Error("Upload and preview a CSV file first.");
-      const { error } = await supabase.from("crm_import_jobs").insert({
-        company_id: companyId,
-        module_key: importModule,
-        file_name: importFileName || "upload.csv",
-        status: "pending",
-        total_rows: csvRows.length,
-        imported_rows: 0,
-        failed_rows: 0,
-        error_log: [{ mapping: csvMapping }] as unknown as Json,
-        created_by: user.id,
+      if (!companyId || !csvRows.length) throw new Error("Choose a CSV file first.");
+      const { data, error } = await supabase.rpc("crm_import_records", {
+        _company_id: companyId,
+        _module_key: importModule,
+        _file_name: importFileName || "upload.csv",
+        _rows: mapCsvRows(csvHeaders, csvRows, csvMapping) as unknown as Json,
       });
       if (error) throw error;
+      return data as unknown as { total: number; imported: number; failed: number; errors: Array<{ row: number; error: string }> };
     },
-    onSuccess: async () => {
-      toast.success("CSV preview validated and logged in import jobs.");
+    onSuccess: async (result) => {
+      setImportErrors(result.errors);
+      const summary = `${result.imported} of ${result.total} rows imported.`;
+      if (result.failed) toast.warning(summary);
+      else toast.success(summary);
       setCsvHeaders([]);
       setCsvRows([]);
       setCsvMapping({});
       setImportFileName("");
-      await qc.invalidateQueries({ queryKey: ["crm-import-jobs", companyId] });
+      await Promise.all(["crm-import-jobs", "crm-leads", "crm-contacts", "crm-facet-counts"].map((key) => qc.invalidateQueries({ queryKey: [key, companyId] })));
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not queue import job."),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "The import could not be completed."),
   });
 
   const handleCsvFileChange = async (file: File | null) => {
     if (!file) return;
-    const text = await file.text();
-    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (lines.length < 2) {
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    const parsed = parseCsv(await file.text());
+    if (parsed.rows.length === 0) {
       toast.error("CSV file must include a header row and at least one data row.");
       return;
     }
-    const splitRow = (line: string) => line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, ""));
-    const headers = splitRow(lines[0]);
-    const rows = lines.slice(1, 51).map(splitRow);
+    if (parsed.rows.length > MAX_IMPORT_ROWS) {
+      toast.error(`This file has ${parsed.rows.length} rows. Import up to ${MAX_IMPORT_ROWS} at a time.`);
+      return;
+    }
+    setImportErrors([]);
     setImportFileName(file.name);
-    setCsvHeaders(headers);
-    setCsvRows(rows);
-    const defaultMap: Record<string, string> = {};
-    headers.forEach((h) => {
-      const lower = h.toLowerCase();
-      if (lower.includes("name")) defaultMap[h] = "full_name";
-      else if (lower.includes("email")) defaultMap[h] = "email";
-      else if (lower.includes("phone")) defaultMap[h] = "phone";
-      else if (lower.includes("company") || lower.includes("business")) defaultMap[h] = "business_name";
-      else defaultMap[h] = "ignore";
-    });
-    setCsvMapping(defaultMap);
+    setCsvHeaders(parsed.headers);
+    setCsvRows(parsed.rows);
+    setCsvMapping(defaultCsvMapping(parsed.headers));
   };
 
   const handleExportModule = async (moduleKey: "leads" | "contacts" | "deals") => {
@@ -1232,11 +1228,16 @@ function CrmSetupContent() {
                 <Card className="space-y-4 p-5">
                   <div>
                     <h2 className="font-semibold">Create lead capture webform</h2>
-                    <p className="text-xs text-muted-foreground">Define capture forms stored in <code className="rounded bg-muted px-1">crm_webforms</code>. Forms start paused until a CAPTCHA-protected server endpoint is configured.</p>
+                    <p className="text-xs text-muted-foreground">Define capture forms stored in <code className="rounded bg-muted px-1">crm_webforms</code>. Definitions only: the public submission endpoint is not built yet, so forms cannot receive leads.</p>
                   </div>
                   <div className="grid gap-3 md:grid-cols-3">
                     <Input placeholder="Form name" value={wfName} onChange={(e) => setWfName(e.target.value)} />
-                    <Input placeholder="Default source" value={wfSource} onChange={(e) => setWfSource(e.target.value)} />
+                    <Select value={wfSource} onValueChange={setWfSource}>
+                      <SelectTrigger aria-label="Lead source"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {["Website", "Referral", "Direct outreach", "Partner", "Event", "Other"].map((source) => <SelectItem key={source} value={source}>{source}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
                     <label className="flex items-center gap-2 text-sm">
                       <Switch checked={wfRequireCaptcha} onCheckedChange={setWfRequireCaptcha} />
                       Require CAPTCHA
@@ -1506,7 +1507,7 @@ function CrmSetupContent() {
                 <Card className="space-y-4 p-5">
                   <div>
                     <h2 className="font-semibold">Create approval process</h2>
-                    <p className="text-xs text-muted-foreground">Require manager sign-off on high-value deals or qualified leads via the audited <code className="rounded bg-muted px-1">crm_decide_approval_request</code> RPC.</p>
+                    <p className="text-xs text-muted-foreground">Deals at or above the threshold cannot be marked won, and leads cannot be converted, until the approver signs off. Nobody can approve their own request.</p>
                   </div>
                   <div className="grid gap-3 md:grid-cols-4">
                     <Input placeholder="Process name" value={apName} onChange={(e) => setApName(e.target.value)} />
@@ -1552,7 +1553,7 @@ function CrmSetupContent() {
                           <td className="px-4 py-3"><Badge variant={req.status === "approved" ? "default" : req.status === "rejected" ? "destructive" : "secondary"}>{req.status}</Badge></td>
                           <td className="px-4 py-3">{new Date(req.created_at).toLocaleDateString()}</td>
                           <td className="px-4 py-3 text-right">
-                            {req.status === "pending" && req.approver_user_id === user?.id ? (
+                            {req.status === "pending" && req.requested_by !== user?.id ? (
                               <div className="flex justify-end gap-2">
                                 <Button size="sm" onClick={() => decideApproval.mutate({ requestId: req.id, decision: "approved" }, { onSuccess: () => toast.success("Approved."), onError: (e) => toast.error((e as Error).message) })}>
                                   Approve
@@ -1609,21 +1610,20 @@ function CrmSetupContent() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="flex items-center gap-2 font-semibold"><FileSpreadsheet className="h-4 w-4 text-primary" /> CSV Import Wizard</h2>
-                  <p className="text-xs text-muted-foreground">Parse, preview, and map columns client-side (up to 50 preview rows). Validated jobs are recorded in <code className="rounded bg-muted px-1">crm_import_jobs</code>.</p>
+                  <p className="text-xs text-muted-foreground">Import up to {MAX_IMPORT_ROWS} rows. Unassigned leads and contacts go through your assignment rules. Contacts are matched to an existing account by name.</p>
                 </div>
                 <Select value={importModule} onValueChange={(v) => setImportModule(v as CrmImportJob["module_key"])}>
                   <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="leads">Leads</SelectItem>
                     <SelectItem value="contacts">Contacts</SelectItem>
-                    <SelectItem value="accounts">Accounts</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <input ref={fileInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => void handleCsvFileChange(e.target.files?.[0] ?? null)} />
                 <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>Choose CSV file</Button>
-                {importFileName && <span className="text-xs text-muted-foreground">{importFileName} ({csvRows.length} preview rows)</span>}
+                {importFileName && <span className="text-xs text-muted-foreground">{importFileName} ({csvRows.length} rows)</span>}
               </div>
               {csvHeaders.length > 0 && (
                 <div className="space-y-3">
@@ -1636,7 +1636,9 @@ function CrmSetupContent() {
                           <SelectContent>
                             <SelectItem value="ignore">Ignore column</SelectItem>
                             <SelectItem value="full_name">Full name</SelectItem>
-                            <SelectItem value="business_name">Business name</SelectItem>
+                            <SelectItem value="business_name">Business / account name</SelectItem>
+                            <SelectItem value="job_title">Job title</SelectItem>
+                            <SelectItem value="tin">TIN</SelectItem>
                             <SelectItem value="email">Email</SelectItem>
                             <SelectItem value="phone">Phone</SelectItem>
                             <SelectItem value="source">Source</SelectItem>
@@ -1646,10 +1648,15 @@ function CrmSetupContent() {
                       </div>
                     ))}
                   </div>
-                  <Button size="sm" disabled={recordImportJob.isPending || importJobsQuery.data?.migrationPending} onClick={() => recordImportJob.mutate()}>
-                    Validate & log import job
+                  <Button size="sm" disabled={runImport.isPending || importJobsQuery.data?.migrationPending || !Object.values(csvMapping).includes("full_name")} onClick={() => runImport.mutate()}>
+                    {runImport.isPending ? "Importing…" : `Import ${csvRows.length} rows`}
                   </Button>
                 </div>
+              )}
+              {importErrors.length > 0 && (
+                <ul className="max-h-48 space-y-1 overflow-y-auto rounded border border-destructive/40 p-3 text-xs">
+                  {importErrors.map((e) => <li key={e.row}><span className="font-medium">Row {e.row}:</span> {e.error}</li>)}
+                </ul>
               )}
             </Card>
 
@@ -1682,7 +1689,11 @@ function CrmSetupContent() {
                       <td className="px-4 py-2 font-medium">{row.label}</td>
                       <td className="px-4 py-2 capitalize">{row.module_key}</td>
                       <td className="px-4 py-2">{new Date(row.deleted_at).toLocaleDateString()}</td>
-                      <td className="px-4 py-2">{row.restored_at ? "Restored" : "Deleted"}</td>
+                      <td className="px-4 py-2">
+                        {row.restored_at ? "Restored" : (
+                          <Button size="sm" variant="outline" disabled={restoreItem.isPending} onClick={() => restoreItem.mutate(row.id, { onSuccess: () => toast.success("Note restored."), onError: (e) => toast.error((e as Error).message) })}>Restore</Button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   {(recycleBinQuery.data?.rows ?? []).length === 0 && (
@@ -1695,6 +1706,7 @@ function CrmSetupContent() {
             {/* Retention Policies */}
             <Card className="space-y-3 p-5">
               <h2 className="font-semibold">Data Retention Policies</h2>
+              <p className="text-xs text-muted-foreground">Recorded for your compliance records. Automatic archiving is not running yet: no data is removed by these settings.</p>
               <div className="grid gap-3 md:grid-cols-2">
                 {(["leads", "contacts", "deals", "activities"] as const).map((mod) => {
                   const existing = (retentionQuery.data?.rows ?? []).find((r) => r.module_key === mod);
@@ -1730,7 +1742,7 @@ function CrmSetupContent() {
             <Card className="space-y-4 p-5">
               <div>
                 <h2 className="flex items-center gap-2 font-semibold"><Webhook className="h-4 w-4 text-primary" /> Webhooks</h2>
-                <p className="text-xs text-muted-foreground">Register HTTPS webhook endpoints. Signing secrets are hidden via column-level grants and never returned to the browser.</p>
+                <p className="text-xs text-muted-foreground">Register public HTTPS endpoints. Event delivery is not switched on yet: no events are sent to these addresses.</p>
               </div>
               <div className="grid gap-3 md:grid-cols-3">
                 <Input placeholder="Webhook name" value={whName} onChange={(e) => setWhName(e.target.value)} />
@@ -1762,7 +1774,7 @@ function CrmSetupContent() {
             <Card className="space-y-4 p-5">
               <div>
                 <h2 className="flex items-center gap-2 font-semibold"><KeyRound className="h-4 w-4 text-primary" /> API Tokens</h2>
-                <p className="text-xs text-muted-foreground">Tokens are hashed client-side with SHA-256 before storage. The plaintext secret is displayed only once upon creation.</p>
+                <p className="text-xs text-muted-foreground">Only a hash is stored; the token is shown once. The public CRM API is not available yet, so tokens cannot be used until it ships.</p>
               </div>
               <div className="grid gap-3 md:grid-cols-2">
                 <Input placeholder="Token name (e.g. ERP Sync)" value={tokName} onChange={(e) => setTokName(e.target.value)} />

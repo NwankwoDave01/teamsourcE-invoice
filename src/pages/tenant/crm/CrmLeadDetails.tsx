@@ -8,6 +8,7 @@ import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmTimeline, type CrmTimelineItem } from "@/components/crm/CrmTimeline";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
+import { CrmApprovalPanel } from "@/components/crm/CrmApprovalPanel";
 import { CrmNotesPanel } from "@/components/crm/CrmNotesPanel";
 import { CrmAttachmentsPanel } from "@/components/crm/CrmAttachmentsPanel";
 import { LeadConversionDialog } from "@/components/crm/LeadConversionDialog";
@@ -154,7 +155,8 @@ export default function CrmLeadDetails() {
             <TabsTrigger value="documents">Documents</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="overview">
+          <TabsContent value="overview" className="space-y-4">
+            <CrmApprovalPanel record={{ entityType: "lead", entityId: lead.id }} canRequest={canConvert} />
             <section className="grid gap-4 lg:grid-cols-3">
               <Card>
                 <CardHeader><CardTitle className="text-base">Lead information</CardTitle></CardHeader>

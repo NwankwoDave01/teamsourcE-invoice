@@ -8,6 +8,7 @@ import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import { CrmTimeline, type CrmTimelineItem } from "@/components/crm/CrmTimeline";
 import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
+import { CrmApprovalPanel } from "@/components/crm/CrmApprovalPanel";
 import { CrmNotesPanel } from "@/components/crm/CrmNotesPanel";
 import { CrmAttachmentsPanel } from "@/components/crm/CrmAttachmentsPanel";
 import { Badge } from "@/components/ui/badge";
@@ -358,6 +359,8 @@ export default function CrmDealDetails() {
                 </CardContent>
               </Card>
             </section>
+
+            <CrmApprovalPanel record={{ entityType: "deal", entityId: deal.id }} canRequest={canManage && !stage?.is_won && !stage?.is_lost} />
 
             {canManage && <Card><CardHeader><CardTitle className="text-base">Update deal stage</CardTitle></CardHeader><CardContent className="flex flex-col gap-2 sm:flex-row sm:items-center"><Select value={deal.stage_id} onValueChange={chooseStage} disabled={moveDeal.isPending}><SelectTrigger className="sm:max-w-xs"><SelectValue placeholder="Choose a stage" /></SelectTrigger><SelectContent>{stages.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.is_won ? " · Won" : item.is_lost ? " · Lost" : ""}</SelectItem>)}</SelectContent></Select><span className="text-xs text-muted-foreground">Some stages require deal information or checklist confirmation. Closed Lost requires a reason.</span></CardContent></Card>}
           </TabsContent>

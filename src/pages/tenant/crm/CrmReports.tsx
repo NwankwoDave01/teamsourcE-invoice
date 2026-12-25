@@ -72,7 +72,16 @@ export default function CrmReports() {
   const saveReport = useSaveCrmReport();
   const deleteReport = useDeleteCrmReport();
 
-  const data = reportQuery.data?.data ?? null;
+  const report = reportQuery.data?.data ?? null;
+  const members = teamQuery.data?.members;
+  const data = useMemo(() => {
+    if (!report) return null;
+    const names = new Map((members ?? []).map((m) => [m.user_id, m.display_name]));
+    return {
+      ...report,
+      sales_by_owner: report.sales_by_owner.map((o) => ({ ...o, display_name: names.get(o.owner_id) || `Team member ${o.owner_id.slice(0, 8)}` })),
+    };
+  }, [report, members]);
   const migrationPending = Boolean(reportQuery.data?.migrationPending);
 
   const exportCsv = () => {

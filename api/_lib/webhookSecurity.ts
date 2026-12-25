@@ -1,4 +1,5 @@
 import dns from "node:dns/promises";
+import { isIP } from "node:net";
 import { isBlockedIpAddress, validateWebhookTargetUrl } from "../../src/lib/crm/webhookUrl.js";
 
 export interface DnsLookupAddress {
@@ -44,7 +45,7 @@ export async function validateWebhookDeliveryDestination(
 
   const resolvedAddresses: string[] = [];
   for (const rec of records) {
-    if (!rec?.address || isBlockedIpAddress(rec.address)) {
+    if (!rec?.address || !isIP(rec.address) || isBlockedIpAddress(rec.address)) {
       return {
         ok: false,
         reason: `Webhook destination "${parsed.hostname}" resolved to a blocked private/internal IP address (${rec?.address ?? "unknown"}).`,

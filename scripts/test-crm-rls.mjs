@@ -1777,17 +1777,24 @@ try {
       ].join("\n"),
     );
     fixtures.leads.push(webLead.data.id);
+    await expectNoChange("crm_leads", webLead.data.id, "assigned_user_id", staffA.id);
+    const webRuns = await admin.from("crm_workflow_runs").select("assignment_rule_id,status")
+      .eq("company_id", companyA).eq("entity_id", webLead.data.id);
+    assert(!webRuns.error && webRuns.data.length === 1
+      && webRuns.data[0].assignment_rule_id === ruleLowPrio.data.id && webRuns.data[0].status === "succeeded",
+    "Assignment history must record exactly the Website rule, and nothing for the skipped Referral rule.");
     assert(webLead.data.assigned_user_id === staffA.id, "Assignment rule did not evaluate condition to skip Referral rule and match Website rule.");
 
     // Simulate failed assignment rule (deactivate staffA2 membership after rule creation) -> lead creation MUST still succeed
-    await admin.from("company_members").update({ status: "Inactive" }).eq("company_id", companyA).eq("user_id", staffA2.id);
+    const deactivated = await admin.from("company_members").update({ status: "Disabled" })
+      .eq("company_id", companyA).eq("user_id", staffA2.id).select("status").single();
+    assert(!deactivated.error && deactivated.data.status === "Disabled", `Could not deactivate the fixture member: ${deactivated.error?.message}`);
     const refLead = await adminA.client.from("crm_leads").insert({
       company_id: companyA,
       full_name: "Referral Lead With Failing Assignment",
       source: "Referral",
       status: "New",
       assigned_user_id: null,
-      created_by: adminA.id,
     }).select("id,assigned_user_id").single();
     assert(!refLead.error && refLead.data, "Lead creation rolled back when assignment rule destination became inactive.");
     fixtures.leads.push(refLead.data.id);
@@ -1827,7 +1834,6 @@ try {
       full_name: "Director Jane",
       job_title: "Finance Director",
       assigned_user_id: staffA.id,
-      created_by: adminA.id,
     }).select("id").single();
     assert(!dirContact.error && dirContact.data, "Director contact creation failed.");
 
@@ -1844,7 +1850,6 @@ try {
       full_name: "Analyst Bob",
       job_title: "Analyst",
       assigned_user_id: staffA.id,
-      created_by: adminA.id,
     }).select("id").single();
     assert(!stdContact.error && stdContact.data, "Standard contact creation failed.");
 
@@ -1871,8 +1876,11 @@ try {
     assert(!invalidLeadWf.error && invalidLeadWf.data, "Could not create failing deal workflow fixture.");
 
     const pipeA = await admin.from("crm_pipelines").select("id").eq("company_id", companyA).limit(1).maybeSingle();
-    if (pipeA.data?.id) {
-      const stageA = await admin.from("crm_pipeline_stages").select("id").eq("pipeline_id", pipeA.data.id).limit(1).single();
+    // This section used to be skipped silently when no pipeline was found.
+    assert(!pipeA.error && pipeA.data?.id, "The company has no seeded pipeline, so deal workflows cannot be tested.");
+    {
+      const stageA = await admin.from("crm_pipeline_stages").select("id").eq("pipeline_id", pipeA.data.id)
+        .eq("is_won", false).eq("is_lost", false).order("position").limit(1).single();
       const dealIns = await adminA.client.from("crm_deals").insert({
         company_id: companyA,
         pipeline_id: pipeA.data.id,
@@ -1882,9 +1890,8 @@ try {
         amount: 50000,
         currency: "NGN",
         owner_id: staffA.id,
-        created_by: adminA.id,
       }).select("id,stage_id").single();
-      assert(!dealIns.error && dealIns.data, "Deal creation rolled back when workflow action failed.");
+      assert(!dealIns.error && dealIns.data, `Deal creation rolled back when workflow action failed: ${dealIns.error?.message}`);
       assert(dealIns.data.stage_id === stageA.data.id, "Deal stage was corrupted after failed workflow action.");
       const failedDealRun = await admin.from("crm_workflow_runs")
         .select("status")
@@ -1926,13 +1933,372 @@ try {
 
     // 6. MFA/AAL2 enforcement check on Phase 6/7 tables
     try {
-      await admin.from("mfa_rollout_config").update({ phase: "all" }).eq("singleton", true);
+      const enforced = await admin.from("mfa_rollout_config").update({ phase: "all" }).eq("singleton", true);
+      assert(!enforced.error, "Could not enable MFA enforcement for the gate test.");
       const aal1Blocked = await staffA.client.from("crm_notes").select("id").eq("company_id", companyA);
       assert(aal1Blocked.data?.length === 0 || Boolean(aal1Blocked.error), "AAL1 session was not gated by tsflow_mfa_aal2_gate when MFA rollout phase=all.");
     } finally {
       await admin.from("mfa_rollout_config").update({ phase: "off" }).eq("singleton", true);
     }
   });
+
+  // Shared fixture for the Phase 5-7 security and behaviour tests below.
+  const ent = { a: await createCompany("ent-a"), b: await createCompany("ent-b") };
+  for (const label of ["admin", "admin2", "staff", "staff2", "finance", "manager", "viewer", "adminB", "outsider"]) {
+    ent[label] = await createUser(`ent-${label}`);
+  }
+  await addMembership(ent.a, [ent.admin, ent.admin2, ent.staff, ent.staff2, ent.finance, ent.manager, ent.viewer], {
+    [ent.admin.id]: ["company_admin"],
+    [ent.admin2.id]: ["company_admin"],
+    [ent.staff.id]: ["staff_user"],
+    [ent.staff2.id]: ["staff_user"],
+    [ent.finance.id]: ["finance_officer"],
+  });
+  await addMembership(ent.b, [ent.adminB], { [ent.adminB.id]: ["company_admin"] });
+  const must = (result, what) => {
+    assert(!result.error && result.data !== undefined, `${what}: ${result.error?.code ?? ""} ${result.error?.message ?? "no data"}`);
+    return result.data;
+  };
+  const denied = (result, what) => assert(result.error, `${what} should have been rejected.`);
+  const add = (user, table, row, columns = "*") => user.client.from(table).insert(row).select(columns).single();
+  must(await ent.admin.client.rpc("crm_assign_profile_bundle", { _company_id: ent.a, _user_id: ent.viewer.id, _profile: "crm_viewer" }), "viewer profile");
+  must(await ent.admin.client.rpc("crm_assign_profile_bundle", { _company_id: ent.a, _user_id: ent.manager.id, _profile: "sales_manager" }), "manager profile");
+  const entTeam = must(await add(ent.admin, "crm_teams", { company_id: ent.a, name: "Ent team" }, "id"), "team");
+  for (const user of [ent.manager, ent.staff]) {
+    const member = await admin.from("crm_team_members").insert({ company_id: ent.a, team_id: entTeam.id, user_id: user.id });
+    assert(!member.error, "Could not create team fixture.");
+  }
+  const entAccount = await createCustomer(ent.a);
+  const entPipeline = must(await admin.from("crm_pipelines").select("id").eq("company_id", ent.a).limit(1).single(), "pipeline");
+  const entStages = must(await admin.from("crm_pipeline_stages").select("id,name,position,is_won,is_lost")
+    .eq("pipeline_id", entPipeline.id).order("position"), "stages");
+  const openStages = entStages.filter((stage) => !stage.is_won && !stage.is_lost);
+  const entWonStage = entStages.find((stage) => stage.is_won);
+  const newDeal = async (user, values = {}) => add(user, "crm_deals", {
+    company_id: ent.a, pipeline_id: entPipeline.id, stage_id: openStages[0].id, account_id: entAccount,
+    title: `Deal ${randomUUID()}`, amount: 1000, currency: "NGN", owner_id: ent.staff.id, ...values,
+  }, "id,owner_id,stage_id,amount");
+  const runsFor = async (id) => must(await admin.from("crm_workflow_runs")
+    .select("workflow_id,assignment_rule_id,branch_taken,status,error_message,actions_executed").eq("entity_id", id).order("executed_at"), "runs");
+
+  await test("assignment engine: priority, fail-closed conditions, contacts, deals and actor scope", async () => {
+    const rule = (values) => add(ent.admin, "crm_assignment_rules", {
+      company_id: ent.a, module_key: "leads", assign_to_user_id: ent.staff.id, created_by: ent.admin.id, conditions: [], ...values,
+    }, "id");
+    denied(await rule({ name: "Unknown field", conditions: [{ field: "sorce", operator: "equals", value: "x" }] }), "A condition on an unknown field");
+    denied(await rule({ name: "Unknown operator", conditions: [{ field: "source", operator: "eq", value: "x" }] }), "A condition with an unknown operator");
+    denied(await rule({ name: "Finance target", assign_to_user_id: ent.finance.id }), "A target without CRM write access");
+    const low = must(await rule({ name: "Partner to staff2", priority: 50, assign_to_user_id: ent.staff2.id, conditions: [{ field: "source", operator: "equals", value: "partner" }] }), "rule");
+    const high = must(await rule({ name: "Partner to staff", priority: 5, conditions: [{ field: "source", operator: "equals", value: "Partner" }] }), "rule");
+    const lead = must(await add(ent.admin, "crm_leads", { company_id: ent.a, full_name: "Partner lead", source: "Partner" }, "id,assigned_user_id,created_by"), "lead");
+    assert(lead.assigned_user_id === ent.staff.id && lead.created_by === ent.admin.id, "The lowest priority number must win and authorship must be the caller's.");
+    const unmatched = must(await add(ent.admin, "crm_leads", { company_id: ent.a, full_name: "Event lead", source: "Event" }, "id,assigned_user_id"), "lead");
+    assert(unmatched.assigned_user_id === null && (await runsFor(unmatched.id)).length === 0, "A lead matching no rule must stay unassigned.");
+    const explicit = must(await add(ent.admin, "crm_leads", { company_id: ent.a, full_name: "Explicit", source: "Partner", assigned_user_id: ent.admin.id }, "id,assigned_user_id"), "lead");
+    assert(explicit.assigned_user_id === ent.admin.id, "A rule must not override an owner chosen by the user.");
+    denied(await add(ent.staff2, "crm_leads", { company_id: ent.a, full_name: "Smuggled", source: "Partner" }, "id"), "Staff creating a lead that a rule gives to a colleague");
+    must(await ent.admin.client.from("crm_assignment_rules").update({ is_active: false }).eq("id", high.id).select("id").single(), "pause rule");
+    const second = must(await add(ent.admin, "crm_leads", { company_id: ent.a, full_name: "Partner 2", source: "Partner" }, "assigned_user_id"), "lead");
+    assert(second.assigned_user_id === ent.staff2.id, "A paused rule must be ignored.");
+
+    // Server-side inserts have no signed-in user, but must still be routed.
+    const server = must(await admin.from("crm_leads").insert({ company_id: ent.a, full_name: "Server lead", source: "Partner" }).select("assigned_user_id").single(), "server lead");
+    assert(server.assigned_user_id === ent.staff2.id, "Server-side lead creation bypassed assignment rules.");
+
+    must(await admin.from("company_members").update({ status: "Disabled" }).eq("company_id", ent.a).eq("user_id", ent.staff2.id).select("user_id"), "disable");
+    must(await ent.admin.client.from("crm_assignment_rules").update({ is_active: false }).eq("id", low.id).select("id").single(), "pausing a rule whose target has left");
+    denied(await ent.admin.client.from("crm_assignment_rules").update({ is_active: true }).eq("id", low.id).select("id").single(), "Reactivating a rule whose target has left");
+    must(await admin.from("company_members").update({ status: "Active" }).eq("company_id", ent.a).eq("user_id", ent.staff2.id).select("user_id"), "enable");
+
+    must(await rule({ name: "Contacts", module_key: "contacts", conditions: [{ field: "job_title", operator: "contains", value: "cfo" }] }), "contact rule");
+    const contact = must(await add(ent.admin, "crm_contacts", { company_id: ent.a, customer_id: entAccount, full_name: "Contact", job_title: "Group CFO" }, "id,assigned_user_id"), "contact");
+    assert(contact.assigned_user_id === ent.staff.id, "Contact assignment rules did not run.");
+    must(await rule({ name: "Big deals", module_key: "deals", conditions: [{ field: "amount", operator: "gte", value: "900000" }, { field: "stage_name", operator: "equals", value: openStages[0].name }] }), "deal rule");
+    const bigDeal = must(await newDeal(ent.admin, { owner_id: null, amount: 900000 }), "deal without an owner");
+    assert(bigDeal.owner_id === ent.staff.id, "Deal assignment rules did not run.");
+    denied(await newDeal(ent.admin, { owner_id: null, amount: 5 }), "An ownerless deal that no rule matches");
+    must(await admin.from("crm_assignment_rules").delete().eq("company_id", ent.a).select("id"), "clear rules");
+  });
+
+  await test("workflow engine: staff-triggered routing, branches, re-entry, scoring and stage rules", async () => {
+    const workflow = (values) => add(ent.admin, "crm_workflows", {
+      company_id: ent.a, name: `Workflow ${randomUUID().slice(0, 8)}`, conditions: [], notify_owner: false, is_active: true, created_by: ent.staff2.id, ...values,
+    }, "id,created_by");
+    denied(await workflow({ trigger_event: "contact_created", actions: [{ type: "update_status", value: "New" }] }), "A lead-only action on a contact workflow");
+    denied(await workflow({ trigger_event: "lead_created", actions: [{ type: "assign_owner", user_id: ent.adminB.id }] }), "Assigning to another tenant's user");
+    denied(await workflow({ trigger_event: "lead_created", actions: [{ type: "assign_owner", user_id: ent.finance.id }] }), "Assigning to a user without lead write access");
+    denied(await workflow({ trigger_event: "lead_created", branch_actions: { yes: "oops" } }), "Malformed branch actions");
+    denied(await add(ent.staff, "crm_workflows", { company_id: ent.a, name: "Staff workflow", trigger_event: "lead_created", created_by: ent.staff.id }, "id"), "Staff creating workflows");
+
+    const wf = must(await workflow({
+      trigger_event: "lead_updated",
+      conditions: [{ field: "status", operator: "equals", value: "Qualified" }],
+      branch_actions: { yes: [{ type: "assign_owner", user_id: ent.staff2.id }, { type: "create_task", subject: "Call qualified lead" }], no: [{ type: "notify_owner", message: "Not yet" }] },
+    }), "workflow");
+    assert(wf.created_by === ent.admin.id, "Workflow authorship was spoofed.");
+    const lead = must(await add(ent.staff, "crm_leads", { company_id: ent.a, full_name: "Routed", assigned_user_id: ent.staff.id }, "id"), "lead");
+    must(await ent.staff.client.from("crm_leads").update({ notes: "touch" }).eq("id", lead.id).select("id").single(), "first update");
+    must(await ent.staff.client.from("crm_leads").update({ notes: "touch again" }).eq("id", lead.id).select("id").single(), "second update");
+    const change = await ent.staff.client.from("crm_leads").update({ status: "Qualified" }).eq("id", lead.id);
+    assert(!change.error, `Staff status change failed: ${change.error?.message}`);
+    const runs = await runsFor(lead.id);
+    assert(runs.map((run) => `${run.branch_taken}/${run.status}`).join() === "no/succeeded,yes/succeeded",
+      `Each branch must run exactly once, in order; got ${JSON.stringify(runs)}`);
+    await expectNoChange("crm_leads", lead.id, "assigned_user_id", ent.staff2.id);
+    const task = must(await admin.from("crm_activities").select("assigned_user_id,created_by").eq("lead_id", lead.id).eq("subject", "Call qualified lead").single(), "task");
+    assert(task.assigned_user_id === ent.staff2.id && task.created_by === ent.admin.id, "The workflow task went to the wrong person.");
+    denied(await ent.staff2.client.from("crm_leads").update({ assigned_user_id: ent.staff.id }).eq("id", lead.id).select("id").single(), "A direct staff reassignment after a workflow ran");
+    must(await admin.from("crm_workflows").delete().eq("company_id", ent.a).select("id"), "clear workflows");
+
+    must(await add(ent.admin, "crm_scoring_rules", { company_id: ent.a, name: "Has phone", field_key: "phone", operator: "is_not_empty", score_delta: 30, created_by: ent.admin.id }, "id"), "scoring rule");
+    const scored = must(await add(ent.admin, "crm_leads", { company_id: ent.a, full_name: "Scored", phone: "080" }, "id,score"), "scored lead");
+    assert(scored.score === 30, "The returned lead did not carry its score.");
+    denied(await ent.admin.client.from("crm_leads").update({ score: 100 }).eq("id", scored.id).select("id").single(), "Writing the system-managed score");
+
+    must(await admin.from("crm_pipeline_stage_requirements").insert({ company_id: ent.a, pipeline_id: entPipeline.id, stage_id: openStages[1].id, required_fields: ["expected_close_date"] }).select("stage_id"), "stage requirement");
+    must(await workflow({ trigger_event: "deal_created", actions: [{ type: "update_stage", stage_id: openStages[1].id }] }), "stage workflow");
+    const blocked = must(await newDeal(ent.staff), "deal");
+    await expectNoChange("crm_deals", blocked.id, "stage_id", openStages[0].id);
+    const [failure] = await runsFor(blocked.id);
+    assert(failure.status === "failed" && failure.error_message.includes("expected_close_date"), `Stage requirements were not enforced: ${JSON.stringify(failure)}`);
+    const allowed = must(await newDeal(ent.staff, { expected_close_date: "2030-01-01" }), "deal");
+    await expectNoChange("crm_deals", allowed.id, "stage_id", openStages[1].id);
+    must(await admin.from("crm_workflows").delete().eq("company_id", ent.a).select("id"), "clear workflows");
+  });
+
+  await test("approvals: no self, forged, cross-tenant or unassigned-approver decisions, and the gate is enforced", async () => {
+    const deal = must(await newDeal(ent.staff, { amount: 5000 }), "deal");
+    const request = (user, values = {}) => add(user, "crm_approval_requests", { company_id: ent.a, entity_type: "deal", entity_id: deal.id, requested_by: user.id, ...values }, "id,status,approver_user_id,requested_amount,process_id");
+    const decide = (user, id, decision = "approved") => user.client.rpc("crm_decide_approval_request", { _request_id: id, _decision: decision });
+    denied(await request(ent.staff, { status: "approved" }), "Inserting an already approved request");
+    denied(await request(ent.staff, { decided_by: ent.admin.id }), "Forging the decision maker");
+    denied(await request(ent.staff, { approver_user_id: ent.staff2.id }), "Choosing one's own approver");
+    denied(await request(ent.staff2), "Requesting approval for a colleague's deal");
+    denied(await request(ent.adminB), "Requesting approval from another tenant");
+
+    // No process yet, so there is no named approver: the case that anyone could once decide.
+    const open = must(await request(ent.staff), "request");
+    assert(open.status === "pending" && open.approver_user_id === null && Number(open.requested_amount) === 5000, "The request was not server-populated.");
+    denied(await request(ent.staff), "A second pending request for the same deal");
+    for (const [label, user] of [["another tenant's admin", ent.adminB], ["a user in no company", ent.outsider], ["an unrelated colleague", ent.staff2], ["the requester", ent.staff], ["a viewer", ent.viewer]]) {
+      denied(await decide(user, open.id), `A decision by ${label}`);
+    }
+    await expectNoChange("crm_approval_requests", open.id, "status", "pending");
+    const forged = await ent.admin.client.from("crm_approval_requests").update({ status: "approved" }).eq("id", open.id).select("id");
+    assert(forged.error, "An administrator updated the status without the decision RPC.");
+    const adminNotice = must(await ent.admin.client.from("crm_in_app_notifications").select("id").eq("category", "approval"), "notices");
+    assert(adminNotice.length === 1, "Administrators were not told about a request with no named approver.");
+    const rejected = await decide(ent.admin, open.id, "rejected");
+    assert(!rejected.error, `Administrator decision failed: ${rejected.error?.message}`);
+
+    const process = must(await add(ent.admin, "crm_approval_processes", { company_id: ent.a, module_key: "deals", name: "High value", threshold_amount: 4000, approver_user_id: ent.staff2.id, created_by: ent.admin.id }, "id"), "process");
+    const win = (user, id) => user.client.rpc("crm_move_deal_stage", { p_deal_id: id, p_stage_id: entWonStage.id });
+    denied(await win(ent.staff, deal.id), "Winning a high-value deal without approval");
+    denied(await win(ent.admin, deal.id), "An administrator winning a high-value deal without approval");
+    const small = must(await newDeal(ent.staff, { amount: 10 }), "small deal");
+    assert(!(await win(ent.staff, small.id)).error, "A deal under the threshold needed approval.");
+    denied(await ent.staff.client.from("crm_deals").update({ amount: 999999 }).eq("id", small.id).select("id").single(), "Inflating a won deal past the threshold");
+
+    const routed = must(await request(ent.staff), "routed request");
+    assert(routed.process_id === process.id && routed.approver_user_id === ent.staff2.id, "The process did not choose the approver.");
+    must(await admin.from("company_members").update({ status: "Disabled" }).eq("company_id", ent.a).eq("user_id", ent.staff2.id).select("user_id"), "disable");
+    denied(await decide(ent.staff2, routed.id), "A decision by an approver who has left");
+    must(await admin.from("company_members").update({ status: "Active" }).eq("company_id", ent.a).eq("user_id", ent.staff2.id).select("user_id"), "enable");
+    const approval = await decide(ent.staff2, routed.id);
+    assert(!approval.error, `The named approver could not decide: ${approval.error?.message}`);
+    denied(await decide(ent.admin, routed.id, "rejected"), "Changing a decision already made");
+    must(await ent.staff.client.from("crm_deals").update({ amount: 6000 }).eq("id", deal.id).select("id").single(), "raise amount");
+    denied(await win(ent.staff, deal.id), "Winning at a higher amount than was approved");
+    must(await ent.staff.client.from("crm_deals").update({ amount: 5000 }).eq("id", deal.id).select("id").single(), "restore amount");
+    const won = await win(ent.staff, deal.id);
+    assert(!won.error, `The approved deal could not be won: ${won.error?.message}`);
+
+    const adminDeal = must(await newDeal(ent.admin, { amount: 8000, owner_id: ent.admin.id }), "admin deal");
+    const own = must(await request(ent.admin, { entity_id: adminDeal.id }), "admin request");
+    denied(await decide(ent.admin, own.id), "An administrator approving their own request");
+    assert(!(await decide(ent.admin2, own.id)).error, "A second administrator could not decide.");
+    must(await admin.from("crm_approval_processes").delete().eq("company_id", ent.a).select("id"), "clear processes");
+  });
+
+  await test("notes and attachments follow the visibility of the record they are linked to", async () => {
+    const lead = must(await add(ent.staff, "crm_leads", { company_id: ent.a, full_name: "Private", assigned_user_id: ent.staff.id }, "id"), "lead");
+    const other = must(await add(ent.staff2, "crm_leads", { company_id: ent.a, full_name: "Other", assigned_user_id: ent.staff2.id }, "id"), "lead");
+    const note = must(await add(ent.staff, "crm_notes", { company_id: ent.a, lead_id: lead.id, body: "confidential", created_by: ent.staff.id }, "id"), "note");
+    const file = (user, leadId) => add(user, "crm_attachments", { company_id: ent.a, lead_id: leadId, file_name: "a.pdf", storage_path: `${ent.a}/${randomUUID()}.pdf`, mime_type: "application/pdf", size_bytes: 10, uploaded_by: user.id }, "id");
+    must(await file(ent.staff, lead.id), "attachment");
+    for (const table of ["crm_notes", "crm_attachments"]) {
+      for (const [user, visible, who] of [[ent.staff, 1, "owner"], [ent.admin, 1, "admin"], [ent.finance, 1, "finance"], [ent.viewer, 1, "viewer"], [ent.manager, 1, "team manager"], [ent.staff2, 0, "other staff"], [ent.adminB, 0, "other tenant"], [ent.outsider, 0, "outsider"]]) {
+        const rows = must(await user.client.from(table).select("id").eq("lead_id", lead.id), `${table} as ${who}`);
+        assert(rows.length === visible, `${table}: ${who} saw ${rows.length} rows, expected ${visible}.`);
+      }
+    }
+    denied(await add(ent.staff2, "crm_notes", { company_id: ent.a, lead_id: lead.id, body: "x", created_by: ent.staff2.id }, "id"), "A note on a hidden lead");
+    denied(await add(ent.viewer, "crm_notes", { company_id: ent.a, lead_id: lead.id, body: "x", created_by: ent.viewer.id }, "id"), "A note by a read-only viewer");
+    denied(await add(ent.staff, "crm_notes", { company_id: ent.a, lead_id: lead.id, body: "x", created_by: ent.admin.id }, "id"), "A note in someone else's name");
+    denied(await file(ent.staff2, lead.id), "An attachment on a hidden lead");
+    must(await add(ent.finance, "crm_notes", { company_id: ent.a, lead_id: lead.id, body: "finance note", created_by: ent.finance.id }, "id"), "finance note");
+    must(await ent.staff.client.from("crm_notes").update({ lead_id: other.id }).eq("id", note.id).select("id").single(), "note update");
+    await expectNoChange("crm_notes", note.id, "lead_id", lead.id);
+
+    // Deleting a note is recoverable by an administrator, once.
+    const removed = await ent.staff.client.from("crm_notes").delete().eq("id", note.id);
+    assert(!removed.error, "The author could not delete a note.");
+    const [binned] = must(await ent.admin.client.from("crm_recycle_bin").select("id,deleted_by").eq("original_id", note.id), "recycle bin");
+    assert(binned?.deleted_by === ent.staff.id, "The deleted note was not captured with its deleter.");
+    assert(must(await ent.staff.client.from("crm_recycle_bin").select("id"), "staff bin").length === 0, "Staff can read the recycle bin.");
+    denied(await ent.admin.client.from("crm_recycle_bin").insert({ company_id: ent.a, module_key: "notes", original_id: randomUUID(), label: "forged", snapshot: {} }), "A forged recycle bin entry");
+    for (const user of [ent.staff, ent.adminB]) denied(await user.client.rpc("crm_restore_recycle_bin_item", { _item_id: binned.id }), "An unauthorized restore");
+    const restored = await ent.admin.client.rpc("crm_restore_recycle_bin_item", { _item_id: binned.id });
+    assert(!restored.error && restored.data === note.id, `Restore failed: ${restored.error?.message}`);
+    await expectNoChange("crm_notes", note.id, "created_by", ent.staff.id);
+    denied(await ent.admin.client.rpc("crm_restore_recycle_bin_item", { _item_id: binned.id }), "Restoring twice");
+  });
+
+  await test("credentials, logs and grants: secrets unreadable and server-written tables read-only", async () => {
+    const [token] = must(await ent.admin.client.rpc("crm_create_api_token", { _company_id: ent.a, _name: "Ent token" }), "token");
+    denied(await ent.admin.client.from("crm_api_tokens").select("token_hash"), "Reading token_hash");
+    denied(await ent.admin.client.from("crm_webhooks").select("secret_hash"), "Reading secret_hash");
+    denied(await ent.admin.client.from("crm_api_tokens").insert({ company_id: ent.a, name: "forged", token_prefix: "x", token_hash: randomUUID(), created_by: ent.admin.id }), "Inserting a token row");
+    denied(await ent.admin.client.from("crm_api_tokens").delete().eq("id", token.id), "Deleting a token's history");
+    denied(await ent.admin.client.rpc("crm_create_api_token", { _company_id: ent.a, _name: "Bad scope", _scopes: ["root"] }), "An unknown token scope");
+    denied(await ent.admin.client.rpc("crm_create_api_token", { _company_id: ent.a, _name: "Expired", _expires_at: "2001-01-01" }), "An already expired token");
+    denied(await ent.adminB.client.rpc("crm_revoke_api_token", { _company_id: ent.b, _token_id: token.id }), "Revoking another tenant's token");
+    assert(!(await ent.admin.client.rpc("crm_revoke_api_token", { _company_id: ent.a, _token_id: token.id })).error, "Token revocation failed.");
+    const audit = must(await ent.admin.client.from("crm_settings_audit").select("before_state,after_state").eq("entity_type", "crm_api_tokens"), "audit");
+    assert(audit.length >= 2 && !JSON.stringify(audit).includes("token_hash"), "The settings audit exposes token hashes.");
+    for (const [table, row] of [
+      ["crm_workflow_runs", { company_id: ent.a, entity_type: "lead", entity_id: randomUUID(), trigger_event: "x", status: "succeeded" }],
+      ["crm_import_jobs", { company_id: ent.a, module_key: "leads", file_name: "x", imported_rows: 9, created_by: ent.admin.id }],
+      ["crm_in_app_notifications", { company_id: ent.a, recipient_user_id: ent.admin.id, title: "forged" }],
+      ["crm_webhook_deliveries", { company_id: ent.a, webhook_id: randomUUID(), event_type: "x", success: true }],
+    ]) denied(await ent.admin.client.from(table).insert(row), `A forged ${table} row`);
+
+    // The exact column lists and ordering the application requests.
+    must(await ent.admin.client.from("crm_webhooks").select("id,company_id,name,target_url,event_types,is_active,created_by,created_at").eq("company_id", ent.a).order("created_at", { ascending: false }), "webhook list");
+    must(await ent.admin.client.from("crm_api_tokens").select("id,company_id,name,token_prefix,scopes,expires_at,revoked_at,created_by,created_at").eq("company_id", ent.a).order("created_at", { ascending: false }), "token list");
+    must(await ent.admin.client.from("crm_webhook_deliveries").select("*").eq("company_id", ent.a).order("delivered_at", { ascending: false }), "delivery list");
+
+    const hook = (host) => add(ent.admin, "crm_webhooks", { company_id: ent.a, name: "Hook", target_url: `https://${host}/x`, event_types: ["lead.created"], created_by: ent.admin.id }, "id");
+    for (const host of ["127.0.0.1", "127.1", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "10.0.0.1", "169.254.169.254", "[::1]", "[0:0:0:0:0:0:0:1]", "[::7f00:1]", "[::ffff:10.0.0.1]", "[64:ff9b::7f00:1]", "[2002:7f00:1::]", "[fd00::1]", "redis", "db.internal", "user@example.com", "example.com\\@127.0.0.1"]) {
+      denied(await hook(host), `Webhook host ${host}`);
+    }
+    for (const host of ["hooks.example.com", "example.com:8443", "93.184.216.34", "[2606:2800:220:1::1]"]) must(await hook(host), `webhook host ${host}`);
+  });
+
+  await test("Phase 7 configuration is tenant-isolated and closed to non-administrators", async () => {
+    const seed = {
+      crm_workflows: { name: "Seed", trigger_event: "lead_created" },
+      crm_assignment_rules: { name: "Seed", module_key: "leads", assign_to_user_id: ent.staff.id, is_active: false },
+      crm_scoring_rules: { name: "Seed", field_key: "email", operator: "is_not_empty", score_delta: 1 },
+      crm_approval_processes: { name: "Seed", module_key: "leads", is_active: false },
+      crm_retention_policies: { module_key: "leads", retain_days: 90 },
+      crm_org_variables: { var_key: "SEED_KEY", var_value: "v" },
+      crm_webforms: { name: "Seed" },
+      crm_channel_connections: { channel_key: "email" },
+    };
+    const authored = ["crm_workflows", "crm_assignment_rules", "crm_scoring_rules", "crm_approval_processes", "crm_webforms"];
+    for (const [table, values] of Object.entries(seed)) {
+      const row = (user, companyId) => ({ company_id: companyId, ...values, ...(authored.includes(table) ? { created_by: user.id } : {}) });
+      const own = await ent.admin.client.from(table).insert(row(ent.admin, ent.a));
+      assert(!own.error, `${table}: administrator insert failed: ${own.error?.message}`);
+      for (const [label, user] of [["staff", ent.staff], ["finance", ent.finance], ["viewer", ent.viewer], ["other tenant", ent.adminB], ["outsider", ent.outsider]]) {
+        denied(await user.client.from(table).insert(row(user, ent.a)), `${table} insert by ${label}`);
+        assert(must(await user.client.from(table).select("company_id").eq("company_id", ent.a), `${table} read`).length === 0, `${table} is readable by ${label}.`);
+        const changed = await user.client.from(table).delete().eq("company_id", ent.a).select("company_id");
+        assert(changed.error || changed.data.length === 0, `${table} rows were deleted by ${label}.`);
+      }
+      const anonRead = await userClient().from(table).select("company_id");
+      denied(anonRead, `${table} anonymous read`);
+    }
+  });
+
+  await test("search, reports, dashboard, facets and bulk updates work per role and stay in the tenant", async () => {
+    const marker = `Zq${randomUUID().slice(0, 8)}`;
+    const mine = must(await add(ent.staff, "crm_leads", { company_id: ent.a, full_name: `${marker} mine`, source: "Event", assigned_user_id: ent.staff.id }, "id"), "lead");
+    must(await add(ent.staff2, "crm_leads", { company_id: ent.a, full_name: `${marker} theirs`, source: "Event", assigned_user_id: ent.staff2.id }, "id"), "lead");
+    must(await admin.from("customers").update({ name: `${marker} account` }).eq("id", entAccount).select("id").single(), "rename account");
+    const search = async (user, companyId = ent.a) => user.client.rpc("crm_global_search", { _company_id: companyId, _query: marker });
+    const all = must(await search(ent.admin), "admin search");
+    assert(all.filter((r) => r.module_key === "leads").length === 2 && all.some((r) => r.module_key === "accounts"), "Global search missed records.");
+    const scoped = must(await search(ent.staff), "staff search").filter((r) => r.module_key === "leads");
+    assert(scoped.length === 1 && scoped[0].record_id === mine.id, "Global search leaked a colleague's lead.");
+    denied(await search(ent.adminB), "Searching another tenant");
+    assert(must(await search(ent.adminB, ent.b), "own search").length === 0, "Search crossed tenants.");
+
+    const report = async (user, type) => must(await user.client.rpc("crm_analytics_report", { _company_id: ent.a, _report_type: type, _from: null, _to: null }), `${type} report`);
+    const wonDeals = must(await admin.from("crm_deals").select("id").eq("company_id", ent.a).eq("stage_id", entWonStage.id), "won deals").length;
+    const totalDeals = must(await admin.from("crm_deals").select("id").eq("company_id", ent.a), "deals").length;
+    for (const type of ["sales", "performance"]) {
+      const sales = await report(ent.admin, type);
+      const sum = (key) => sales.by_owner.reduce((total, owner) => total + owner[key], 0);
+      assert(wonDeals > 0 && sales.kpis.won_deals === wonDeals && sum("won_count") === wonDeals && sum("count") === totalDeals && totalDeals > wonDeals, `${type}: won deals are miscounted for all time.`);
+    }
+    assert((await report(ent.admin, "leads")).by_source.every((s) => typeof s.converted === "number"), "Lead report lacks conversions by source.");
+    assert(Array.isArray((await report(ent.admin, "activities")).by_type), "Activity report failed.");
+    const from = new Date(Date.now() - 27 * 864e5).toISOString();
+    const summary = must(await ent.admin.client.rpc("crm_dashboard_summary", { _company_id: ent.a, _from: from, _to: new Date(Date.now() + 864e5).toISOString() }), "dashboard");
+    assert(summary.deal_trend.length === 4 && summary.deal_trend.some((b) => Number(b.current_value) > 0), "Dashboard trend is empty.");
+    for (const user of [ent.admin, ent.staff, ent.finance, ent.viewer, ent.manager]) {
+      for (const module of ["leads", "contacts", "deals", "activities"]) must(await user.client.rpc("crm_get_module_facet_counts", { _company_id: ent.a, _module_key: module }), `${module} facets`);
+    }
+    denied(await ent.adminB.client.rpc("crm_analytics_report", { _company_id: ent.a, _report_type: "sales", _from: null, _to: null }), "Another tenant's report");
+    denied(await ent.adminB.client.rpc("crm_dashboard_summary", { _company_id: ent.a, _from: from, _to: from }), "Another tenant's dashboard");
+
+    const contact = must(await add(ent.admin, "crm_contacts", { company_id: ent.a, customer_id: entAccount, full_name: "Bulk", assigned_user_id: ent.staff.id }, "id"), "contact");
+    const bulk = (user, assignee) => user.client.rpc("crm_bulk_update_contacts", { p_contact_ids: [contact.id], p_is_active: null, p_update_assignee: true, p_assigned_user_id: assignee });
+    denied(await bulk(ent.staff2, ent.staff2.id), "Bulk-taking a colleague's contact");
+    denied(await bulk(ent.adminB, ent.adminB.id), "Bulk-updating another tenant's contact");
+    denied(await bulk(ent.admin, ent.adminB.id), "Bulk-assigning to another tenant's user");
+    assert(must(await bulk(ent.admin, ent.staff2.id), "bulk contacts") === 1, "Bulk contact update failed.");
+    const activity = must(await add(ent.admin, "crm_activities", { company_id: ent.a, lead_id: mine.id, activity_type: "Task", subject: "Bulk", assigned_user_id: ent.staff.id }, "id"), "activity");
+    const bulkActivity = (user) => user.client.rpc("crm_bulk_update_activities", { p_activity_ids: [activity.id], p_mark_complete: true });
+    denied(await bulkActivity(ent.staff2), "Bulk-completing a colleague's activity");
+    assert(must(await bulkActivity(ent.admin), "bulk activities") === 1, "Bulk activity update failed.");
+  });
+
+  await test("CSV import creates records under the caller's own permissions and logs true counts", async () => {
+    const load = (user, module, rows, companyId = ent.a) => user.client.rpc("crm_import_records", { _company_id: companyId, _module_key: module, _file_name: "test.csv", _rows: rows });
+    const email = `${randomUUID()}@crm-security.invalid`;
+    must(await add(ent.admin, "crm_assignment_rules", { company_id: ent.a, module_key: "leads", name: "Import routing", conditions: [{ field: "source", operator: "equals", value: "Referral" }], assign_to_user_id: ent.staff2.id, created_by: ent.admin.id }, "id"), "rule");
+    const result = must(await load(ent.admin, "leads", [
+      { full_name: "Import One", email, source: "referral" }, { full_name: "Duplicate", email }, { full_name: " " }, { full_name: "Bad source", source: "Carrier pigeon" }, { full_name: "Import Two" },
+    ]), "lead import");
+    assert(result.total === 5 && result.imported === 2 && result.failed === 3 && result.errors.map((e) => e.row).join() === "2,3,4", `Unexpected import result: ${JSON.stringify(result)}`);
+    const imported = must(await admin.from("crm_leads").select("assigned_user_id,created_by,source").eq("company_id", ent.a).eq("email", email).single(), "imported lead");
+    assert(imported.assigned_user_id === ent.staff2.id && imported.created_by === ent.admin.id && imported.source === "Referral", "The import bypassed assignment or authorship.");
+    const job = must(await ent.admin.client.from("crm_import_jobs").select("imported_rows,failed_rows,created_by").eq("id", result.job_id).single(), "import job");
+    assert(job.imported_rows === 2 && job.failed_rows === 3 && job.created_by === ent.admin.id, "The import log does not match what happened.");
+    const staffImport = must(await load(ent.staff, "leads", [{ full_name: "Staff import" }]), "staff import");
+    assert(staffImport.imported === 1, `Staff import failed: ${JSON.stringify(staffImport)}`);
+    assert(must(await load(ent.viewer, "leads", [{ full_name: "Viewer import" }]), "viewer import").imported === 0, "A read-only viewer imported a lead.");
+    const contacts = must(await load(ent.admin, "contacts", [{ full_name: "Known", business_name: await readField("customers", entAccount, "name") }, { full_name: "Unknown", business_name: "No such account" }]), "contact import");
+    assert(contacts.imported === 1 && contacts.failed === 1, `Contact import: ${JSON.stringify(contacts)}`);
+    denied(await load(ent.adminB, "leads", [{ full_name: "x" }]), "Importing into another tenant");
+    denied(await load(ent.admin, "accounts", [{ full_name: "x" }]), "Importing invoicing customers");
+    denied(await load(ent.admin, "leads", Array.from({ length: 501 }, () => ({ full_name: "x" }))), "Importing more than 500 rows");
+    must(await admin.from("crm_assignment_rules").delete().eq("company_id", ent.a).select("id"), "clear rules");
+  });
+
+  if (process.env.CRM_TEST_STORAGE === "yes") {
+    await test("attachment files are private to people who can see the linked record", async () => {
+      const lead = must(await add(ent.staff, "crm_leads", { company_id: ent.a, full_name: "File lead", assigned_user_id: ent.staff.id }, "id"), "lead");
+      const path = `${ent.a}/${randomUUID()}-contract.txt`;
+      const bucket = (user) => user.client.storage.from("crm-attachments");
+      must(await bucket(ent.staff).upload(path, new Blob(["secret"]), { contentType: "text/plain" }), "upload");
+      must(await add(ent.staff, "crm_attachments", { company_id: ent.a, lead_id: lead.id, file_name: "contract.txt", storage_path: path, mime_type: "text/plain", size_bytes: 6, uploaded_by: ent.staff.id }, "id"), "attachment row");
+      for (const user of [ent.staff, ent.admin]) must(await bucket(user).download(path), "permitted download");
+      for (const user of [ent.staff2, ent.adminB, ent.outsider]) {
+        denied(await bucket(user).download(path), "An unauthorized download");
+        const listing = await bucket(user).list(ent.a);
+        assert(listing.error || listing.data.length === 0, "File names leaked through a listing.");
+      }
+      denied(await bucket(ent.adminB).upload(`${ent.a}/${randomUUID()}.txt`, new Blob(["x"])), "Uploading into another tenant's folder");
+      const removal = await bucket(ent.staff).remove([path]);
+      assert(!removal.error && removal.data.length === 1, "The uploader could not remove the file.");
+    });
+  } else {
+    console.log("SKIP attachment storage test (set CRM_TEST_STORAGE=yes with a running storage service)");
+  }
   console.log(`CRM database authorization tests passed: ${passed}`);
 } catch (err) {
   testRunError = err;

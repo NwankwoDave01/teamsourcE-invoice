@@ -77,6 +77,11 @@ const WORKFLOW_FIELDS_BY_TRIGGER: Record<CrmWorkflow["trigger_event"], string[]>
   deal_created: ["title", "amount", "currency", "stage_name", "expected_close_date"],
   deal_stage_changed: ["title", "amount", "currency", "stage_name", "expected_close_date"],
 };
+const ASSIGNMENT_FIELDS: Record<CrmAssignmentRule["module_key"], string[]> = {
+  leads: ["source", "status", "business_name", "full_name", "email", "phone", "tin"],
+  contacts: ["job_title", "department", "full_name", "email", "phone"],
+  deals: ["stage_name", "currency", "amount", "title"],
+};
 const SCORING_FIELDS = ["email", "phone", "tin", "business_name", "source", "status"];
 
 function parseCondition(raw: Json): ConditionDraft {
@@ -483,6 +488,12 @@ export default function CrmAutomation() {
                             onValueChange={(v) => {
                               const next = v as CrmWorkflow["trigger_event"];
                               setWfTrigger(next);
+                              if (!next.startsWith("lead_")) {
+                                // Lead status only exists on leads; the database rejects it elsewhere.
+                                const swap = (a: ActionDraft): ActionDraft => (a.type === "update_status" ? { ...a, type: "create_task" } : a);
+                                setWfYesAction(swap);
+                                setWfNoAction(swap);
+                              }
                               const allowedFields = WORKFLOW_FIELDS_BY_TRIGGER[next];
                               if (!allowedFields.includes(wfCondition.field)) {
                                 setWfCondition((c) => ({ ...c, field: allowedFields[0] }));
@@ -563,7 +574,7 @@ export default function CrmAutomation() {
                                   <SelectItem value="create_task">Create follow-up task</SelectItem>
                                   <SelectItem value="notify_owner">Notify owner</SelectItem>
                                   <SelectItem value="assign_owner">Assign owner</SelectItem>
-                                  <SelectItem value="update_status">Update lead status</SelectItem>
+                                  {wfTrigger.startsWith("lead_") && <SelectItem value="update_status">Update lead status</SelectItem>}
                                 </SelectContent>
                               </Select>
                               {wfYesAction.type === "assign_owner" ? (
@@ -606,7 +617,7 @@ export default function CrmAutomation() {
                                   <SelectItem value="notify_owner">Notify owner</SelectItem>
                                   <SelectItem value="create_task">Create follow-up task</SelectItem>
                                   <SelectItem value="assign_owner">Assign owner</SelectItem>
-                                  <SelectItem value="update_status">Update lead status</SelectItem>
+                                  {wfTrigger.startsWith("lead_") && <SelectItem value="update_status">Update lead status</SelectItem>}
                                 </SelectContent>
                               </Select>
                               {wfNoAction.type === "assign_owner" ? (
@@ -637,7 +648,7 @@ export default function CrmAutomation() {
                         <div className="h-6 w-px bg-border" />
                         <div className="flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
                           <Clock className="h-3.5 w-3.5 text-primary" />
-                          Create follow-up task after {wfFollowupDays} day{wfFollowupDays === 1 ? "" : "s"} if no response
+                          Create a follow-up task due in {wfFollowupDays} day{wfFollowupDays === 1 ? "" : "s"}
                         </div>
                       </>
                     )}
@@ -672,7 +683,7 @@ export default function CrmAutomation() {
                       </label>
                       <label className="flex items-start gap-2.5 text-sm">
                         <Checkbox className="mt-0.5" checked={wfFollowupNoResponse} disabled={!canManage} onCheckedChange={(v) => setWfFollowupNoResponse(Boolean(v))} />
-                        <span>Create task if no response</span>
+                        <span>Create a follow-up task</span>
                       </label>
                       {wfFollowupNoResponse && (
                         <div className="pl-6">
@@ -751,7 +762,7 @@ export default function CrmAutomation() {
                       </div>
                       <div className="space-y-1.5">
                         <Label>Module</Label>
-                        <Select value={arModule} onValueChange={(v) => setArModule(v as CrmAssignmentRule["module_key"])}>
+                        <Select value={arModule} onValueChange={(v) => { const next = v as CrmAssignmentRule["module_key"]; setArModule(next); setArCondField(ASSIGNMENT_FIELDS[next][0]); }}>
                           <SelectTrigger><SelectValue /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="leads">Leads</SelectItem>
@@ -773,7 +784,12 @@ export default function CrmAutomation() {
                       </div>
                       <div className="space-y-1.5">
                         <Label>Condition field</Label>
-                        <Input value={arCondField} onChange={(e) => setArCondField(e.target.value)} placeholder="source" />
+                        <Select value={arCondField} onValueChange={setArCondField}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {ASSIGNMENT_FIELDS[arModule].map((f) => <SelectItem key={f} value={f}>{f.replace(/_/g, " ")}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
                       </div>
                       <div className="space-y-1.5">
                         <Label>Equals value (optional)</Label>

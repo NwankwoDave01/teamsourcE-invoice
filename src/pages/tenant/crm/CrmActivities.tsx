@@ -253,8 +253,8 @@ export default function CrmActivities() {
                                 <h2 className="font-medium">{activity.subject}</h2>
                                 <Badge variant="outline">{activity.activity_type}</Badge>
                                 {isOpen ? <Badge variant="secondary">Open</Badge> : <Badge variant="outline">Completed</Badge>}
-                                {activity.priority && activity.priority !== "Normal" && (
-                                  <Badge variant={activity.priority === "Urgent" ? "destructive" : "outline"}>{activity.priority}</Badge>
+                                {activity.priority && activity.priority !== "normal" && (
+                                  <Badge className="capitalize" variant={activity.priority === "urgent" ? "destructive" : "outline"}>{activity.priority}</Badge>
                                 )}
                               </div>
                               <p className="mt-1 text-sm text-muted-foreground">{activity.details || "No additional details."}</p>

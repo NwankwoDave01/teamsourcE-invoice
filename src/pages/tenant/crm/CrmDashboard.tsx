@@ -28,6 +28,7 @@ import {
 } from "recharts";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
+import { CrmApprovalPanel } from "@/components/crm/CrmApprovalPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,9 +80,9 @@ export default function CrmDashboard() {
   const firstName = (user?.display_name || user?.email?.split("@")[0] || "there").split(" ")[0];
 
   const leadDelta = summary ? deltaInfo(summary.kpis.new_leads, summary.kpis.prev_new_leads) : null;
-  const openDelta = summary ? deltaInfo(summary.kpis.open_deals_value, summary.kpis.prev_open_deals_value) : null;
+  const openDelta = summary && summary.kpis.prev_open_deals_value !== null ? deltaInfo(summary.kpis.open_deals_value, summary.kpis.prev_open_deals_value) : null;
   const wonDelta = summary ? deltaInfo(summary.kpis.won_deals_value, summary.kpis.prev_won_deals_value) : null;
-  const actDelta = summary ? deltaInfo(summary.kpis.activities_due, summary.kpis.prev_activities_due) : null;
+  const actDelta = summary && summary.kpis.prev_activities_due !== null ? deltaInfo(summary.kpis.activities_due, summary.kpis.prev_activities_due) : null;
 
   const legacyStages = ["New", "Contacted", "Qualified", "Unqualified", "Converted"].map((stage) => ({
     stage_name: stage,
@@ -125,6 +126,8 @@ export default function CrmDashboard() {
             Showing live summary metrics from existing CRM tables. Apply the Phase 6 CRM migration to unlock period trend deltas, deal pipeline funnel values, and recent records.
           </div>
         )}
+
+        <CrmApprovalPanel />
 
         {/* Top 4 KPI cards */}
         <section aria-label="CRM KPI summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

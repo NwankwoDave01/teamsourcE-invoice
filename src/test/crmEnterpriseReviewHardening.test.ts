@@ -29,7 +29,11 @@ describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
     expect(phase7).toContain("CREATE OR REPLACE FUNCTION private.crm_apply_assignment_rule");
     expect(phase7).toContain("ORDER BY priority ASC, created_at ASC, id ASC");
     expect(phase7).toContain("private.crm_eval_workflow_conditions(v_arule.conditions, _record)");
-    expect(phase7).toContain("public.crm_is_eligible_crm_owner(_company_id, v_arule.assign_to_user_id, v_perm)");
+    expect(phase7).toContain("private.crm_is_valid_owner(_company_id, v_arule.assign_to_user_id, _module_key)");
+    // The owner must be part of the inserted row; an AFTER trigger's UPDATE is invisible to INSERT ... RETURNING.
+    for (const table of ["leads", "contacts", "deals"]) {
+      expect(phase7).toContain(`CREATE TRIGGER crm_${table}_apply_assignment BEFORE INSERT ON public.crm_${table}`);
+    }
     // Failure is recorded in crm_workflow_runs + notifications without rolling back lead/contact creation
     expect(phase7).toContain("INSERT INTO public.crm_workflow_runs (company_id, assignment_rule_id");
     expect(phase7).toContain("Assignment rule failed:");
@@ -50,7 +54,8 @@ describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
     expect(phase7).toContain("CREATE TRIGGER crm_leads_run_workflows");
     expect(phase7).toContain("CREATE TRIGGER crm_contacts_run_workflows");
     expect(phase7).toContain("CREATE TRIGGER crm_deals_run_workflows");
-    expect(phase7).toContain("trigger_event = 'contact_created'");
+    expect(phase7).toContain("ARRAY['contact_created']");
+    expect(phase7).toContain("CREATE OR REPLACE FUNCTION private.crm_run_workflows(");
     expect(phase7).toContain("private.crm_eval_workflow_conditions(v_wf.conditions, v_record)");
     expect(phase7).toContain("v_branch := CASE WHEN v_matched THEN 'yes' ELSE 'no' END;");
     expect(phase7).toContain("v_wf.branch_actions -> v_branch");
@@ -65,8 +70,14 @@ describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
 
   it("enforces approval authorization and prevents unauthorized self-approval", () => {
     expect(phase7).toContain("CREATE TRIGGER crm_approval_requests_validate_insert");
-    expect(phase7).toContain("GRANT SELECT, INSERT ON TABLE public.crm_approval_requests TO authenticated;");
-    expect(phase7).toContain("v_req.requested_by = auth.uid() AND NOT public.crm_is_company_admin(v_req.company_id)");
+    // Clients may not supply status, approver, amount or decision columns.
+    expect(phase7).toContain("GRANT INSERT (company_id, process_id, entity_type, entity_id, requested_by, reason)");
+    expect(phase7).not.toMatch(/GRANT[^;]*(UPDATE|DELETE)[^;]*crm_approval_requests TO authenticated/);
+    // Nobody decides their own request, administrators included, and a NULL approver is not a wildcard.
+    expect(phase7).toContain("IF v_req.requested_by = auth.uid() THEN");
+    expect(phase7).toContain("COALESCE(v_req.approver_user_id = auth.uid(), false)");
+    expect(phase7).toContain("CREATE TRIGGER crm_deals_approval_gate");
+    expect(phase7).toContain("CREATE TRIGGER crm_leads_approval_gate");
   });
 
   it("secures API tokens via server-side RPCs and blocks SSRF webhook targets", () => {
@@ -81,6 +92,19 @@ describe("Enterprise CRM Phase 5–7 hardening & review verification", () => {
     expect(setupPage).toContain('supabase.rpc("crm_create_api_token"');
     expect(setupPage).toContain('supabase.rpc("crm_revoke_api_token"');
     expect(setupPage).not.toContain("sha256Hex(");
+  });
+
+  it("revokes Supabase default privileges from authenticated on every new table", () => {
+    for (const sql of [phase6, phase7]) {
+      expect(sql).toContain("REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated");
+    }
+    expect(phase7).toContain("v_after := v_after - 'token_hash' - 'secret_hash';");
+  });
+
+  it("requests only granted columns for tables that hide secrets", () => {
+    expect(hooksFile).toMatch(/CRM_WEBHOOK_COLUMNS = "(?!.*secret_hash)[a-z_,]+"/);
+    expect(hooksFile).toMatch(/CRM_API_TOKEN_COLUMNS = "(?!.*token_hash)[a-z_,]+"/);
+    expect(hooksFile).toContain('"crm-webhook-deliveries", "delivered_at"');
   });
 
   it("provisions private crm-attachments storage bucket with MFA-gated tenant-scoped RLS", () => {

@@ -223,12 +223,13 @@ export function useCrmDashboardSummary(params: { from?: string | null; to?: stri
           prev_new_leads: Number(kpis.prev_new_leads ?? 0),
           open_deals_count: Number(kpis.open_deals_count ?? 0),
           open_deals_value: Number(kpis.open_deals_value ?? 0),
-          prev_open_deals_value: Number(kpis.prev_open_deals_value ?? 0),
+          // Open value and due activities are point-in-time figures with no stored history to compare.
+          prev_open_deals_value: kpis.prev_open_deals_value === undefined ? null : Number(kpis.prev_open_deals_value),
           won_deals_count: Number(kpis.won_deals_count ?? 0),
           won_deals_value: Number(kpis.won_deals_value ?? 0),
           prev_won_deals_value: Number(kpis.prev_won_deals_value ?? 0),
           activities_due: Number(kpis.activities_due ?? 0),
-          prev_activities_due: Number(kpis.prev_activities_due ?? 0),
+          prev_activities_due: kpis.prev_activities_due === undefined ? null : Number(kpis.prev_activities_due),
           overdue_activities: Number(kpis.overdue_activities ?? 0),
           total_contacts: Number(kpis.total_contacts ?? 0),
           total_accounts: Number(kpis.total_accounts ?? 0),
@@ -289,7 +290,8 @@ export function useCrmAnalyticsReport(params: {
       params.pipelineId ?? null,
       params.ownerId ?? null,
     ],
-    enabled: Boolean(companyId && user),
+    // "custom" lists saved reports; it is not a report the server can compute.
+    enabled: Boolean(companyId && user && params.reportType !== "custom"),
     staleTime: 25_000,
     retry: false,
     queryFn: async (): Promise<{ data: CrmAnalyticsReportResult | null; migrationPending: boolean }> => {
@@ -339,7 +341,7 @@ export function useCrmAnalyticsReport(params: {
         sales_by_owner: byOwner.map((o) => ({
           owner_id: String(o.owner_id ?? ""),
           display_name: String(o.display_name ?? o.owner_id ?? "Unassigned"),
-          won_count: Number(o.won_count ?? o.count ?? 0),
+          won_count: Number(o.won_count ?? 0),
           won_amount: Number(o.won_amount ?? o.won_amt ?? 0),
           open_amount: Number(o.open_amount ?? o.open_amt ?? 0),
         })),
@@ -720,7 +722,7 @@ export function useDeleteCrmReport() {
 // ---------------------------------------------------------------------------
 // Generic Phase 7 Table Hook Helper
 // ---------------------------------------------------------------------------
-function useCompanyTableQuery<T>(tableName: string, queryKey: string, orderBy = "created_at", enabled = true) {
+function useCompanyTableQuery<T>(tableName: string, queryKey: string, orderBy = "created_at", enabled = true, columns = "*", ascending = false) {
   const { companyId, user } = useAuth();
   return useQuery({
     queryKey: [queryKey, companyId],
@@ -730,9 +732,9 @@ function useCompanyTableQuery<T>(tableName: string, queryKey: string, orderBy = 
       if (!companyId) return { rows: [], migrationPending: false };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from(tableName as any) as any)
-        .select("*")
+        .select(columns)
         .eq("company_id", companyId)
-        .order(orderBy, { ascending: false });
+        .order(orderBy, { ascending });
       if (error) {
         if (isMigrationMissingError(error)) return { rows: [], migrationPending: true };
         throw error;
@@ -744,16 +746,19 @@ function useCompanyTableQuery<T>(tableName: string, queryKey: string, orderBy = 
 
 export const useCrmWorkflows = (enabled = true) => useCompanyTableQuery<CrmWorkflow>("crm_workflows", "crm-workflows", "updated_at", enabled);
 export const useCrmWorkflowRuns = (enabled = true) => useCompanyTableQuery<CrmWorkflowRun>("crm_workflow_runs", "crm-workflow-runs", "executed_at", enabled);
-export const useCrmAssignmentRules = (enabled = true) => useCompanyTableQuery<CrmAssignmentRule>("crm_assignment_rules", "crm-assignment-rules", "priority", enabled);
+export const useCrmAssignmentRules = (enabled = true) => useCompanyTableQuery<CrmAssignmentRule>("crm_assignment_rules", "crm-assignment-rules", "priority", enabled, "*", true);
 export const useCrmScoringRules = (enabled = true) => useCompanyTableQuery<CrmScoringRule>("crm_scoring_rules", "crm-scoring-rules", "created_at", enabled);
 export const useCrmApprovalProcesses = (enabled = true) => useCompanyTableQuery<CrmApprovalProcess>("crm_approval_processes", "crm-approval-processes", "created_at", enabled);
 export const useCrmApprovalRequests = (enabled = true) => useCompanyTableQuery<CrmApprovalRequest>("crm_approval_requests", "crm-approval-requests", "created_at", enabled);
 export const useCrmImportJobs = (enabled = true) => useCompanyTableQuery<CrmImportJob>("crm_import_jobs", "crm-import-jobs", "created_at", enabled);
 export const useCrmRecycleBin = (enabled = true) => useCompanyTableQuery<CrmRecycleBinRow>("crm_recycle_bin", "crm-recycle-bin", "deleted_at", enabled);
 export const useCrmRetentionPolicies = (enabled = true) => useCompanyTableQuery<CrmRetentionPolicy>("crm_retention_policies", "crm-retention-policies", "updated_at", enabled);
-export const useCrmWebhooks = (enabled = true) => useCompanyTableQuery<CrmWebhook>("crm_webhooks", "crm-webhooks", "created_at", enabled);
-export const useCrmWebhookDeliveries = (enabled = true) => useCompanyTableQuery<CrmWebhookDelivery>("crm_webhook_deliveries", "crm-webhook-deliveries", "created_at", enabled);
-export const useCrmApiTokens = (enabled = true) => useCompanyTableQuery<CrmApiToken>("crm_api_tokens", "crm-api-tokens", "created_at", enabled);
+// secret_hash and token_hash are not granted to browsers, so select("*") would be refused.
+export const CRM_WEBHOOK_COLUMNS = "id,company_id,name,target_url,event_types,is_active,created_by,created_at";
+export const CRM_API_TOKEN_COLUMNS = "id,company_id,name,token_prefix,scopes,expires_at,revoked_at,created_by,created_at";
+export const useCrmWebhooks = (enabled = true) => useCompanyTableQuery<CrmWebhook>("crm_webhooks", "crm-webhooks", "created_at", enabled, CRM_WEBHOOK_COLUMNS);
+export const useCrmWebhookDeliveries = (enabled = true) => useCompanyTableQuery<CrmWebhookDelivery>("crm_webhook_deliveries", "crm-webhook-deliveries", "delivered_at", enabled);
+export const useCrmApiTokens = (enabled = true) => useCompanyTableQuery<CrmApiToken>("crm_api_tokens", "crm-api-tokens", "created_at", enabled, CRM_API_TOKEN_COLUMNS);
 export const useCrmOrgVariables = (enabled = true) => useCompanyTableQuery<CrmOrgVariable>("crm_org_variables", "crm-org-variables", "updated_at", enabled);
 export const useCrmWebforms = (enabled = true) => useCompanyTableQuery<CrmWebform>("crm_webforms", "crm-webforms", "created_at", enabled);
 export const useCrmChannelConnections = (enabled = true) => useCompanyTableQuery<CrmChannelConnection>("crm_channel_connections", "crm-channel-connections", "updated_at", enabled);
@@ -778,8 +783,60 @@ export function useDecideCrmApprovalRequest() {
   });
 }
 
-export async function sha256Hex(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+/** Approval requests for one record, or (with no record) those waiting for the signed-in user. */
+export function useCrmRecordApprovals(record: { entityType: "deal" | "lead"; entityId: string } | null) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-approval-requests", companyId, record?.entityType ?? "inbox", record?.entityId ?? user?.id],
+    enabled: Boolean(companyId && user),
+    retry: false,
+    queryFn: async (): Promise<CrmApprovalRequest[]> => {
+      if (!companyId || !user) return [];
+      let q = supabase.from("crm_approval_requests").select("*").eq("company_id", companyId);
+      q = record
+        ? q.eq("entity_type", record.entityType).eq("entity_id", record.entityId)
+        : q.eq("status", "pending").neq("requested_by", user.id);
+      const { data, error } = await q.order("created_at", { ascending: false }).limit(20);
+      if (error) {
+        if (isMigrationMissingError(error)) return [];
+        throw error;
+      }
+      return (data ?? []) as CrmApprovalRequest[];
+    },
+  });
+}
+
+export function useRequestCrmApproval() {
+  const { companyId, user } = useAuth();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { entityType: "deal" | "lead"; entityId: string; reason?: string }) => {
+      if (!companyId || !user) throw new Error("Authentication required.");
+      // The server picks the process, approver and amount.
+      const { error } = await supabase.from("crm_approval_requests").insert({
+        company_id: companyId,
+        entity_type: input.entityType,
+        entity_id: input.entityId,
+        requested_by: user.id,
+        reason: input.reason?.trim() || null,
+      });
+      if (error) throw error.code === "23505" ? new Error("An approval request is already pending for this record.") : error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm-approval-requests", companyId] }),
+  });
+}
+
+export function useRestoreCrmRecycleBinItem() {
+  const { companyId } = useAuth();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.rpc("crm_restore_recycle_bin_item", { _item_id: id });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["crm-recycle-bin", companyId] });
+      qc.invalidateQueries({ queryKey: ["crm-notes", companyId] });
+    },
+  });
 }

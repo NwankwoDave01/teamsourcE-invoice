@@ -63,11 +63,12 @@ export function isBlockedIpv6(rawIp: string): boolean {
   // Expand first hextet to inspect prefix bits
   const firstGroup = ip.split(":")[0];
   const first = firstGroup ? parseInt(firstGroup, 16) : 0;
-  if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local address (ULA)
-  if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-  if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-  if (ip.startsWith("2001:db8:")) return true; // 2001:db8::/32 documentation
-  return false;
+  // Only 2000::/3 is public. This excludes ULA, link-local, multicast, NAT64 (64:ff9b::/96)
+  // and every spelling of loopback or IPv4-compatible addresses.
+  if ((first & 0xe000) !== 0x2000) return true;
+  if (first === 0x2002) return true; // 2002::/16 6to4 can embed a private IPv4 address
+  const second = ip.split(":")[1] ? parseInt(ip.split(":")[1], 16) : 0;
+  return first === 0x2001 && (second === 0 || second === 0xdb8); // Teredo, documentation
 }
 
 export function isBlockedIpAddress(ip: string): boolean {

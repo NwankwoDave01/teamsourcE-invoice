@@ -125,10 +125,87 @@ BEGIN
       'WITH CHECK (private.current_authenticated_session_is_active(auth.uid()) AND (NOT private.user_mfa_needs_aal2(auth.uid()) OR COALESCE(auth.jwt() ->> ''aal'', '''') = ''aal2''))',
       t
     );
-    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon', t);
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO authenticated, service_role', t);
+    -- Supabase default privileges grant ALL on new public tables to authenticated,
+    -- so it must be revoked explicitly before the intended privileges are granted.
+    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated', t);
+    EXECUTE format('GRANT SELECT, INSERT, DELETE ON TABLE public.%I TO authenticated', t);
+    IF t <> 'crm_attachments' THEN
+      EXECUTE format('GRANT UPDATE ON TABLE public.%I TO authenticated', t);
+    END IF;
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO service_role', t);
   END LOOP;
 END $$;
+
+-- Notes and attachments inherit the visibility of every record they are linked to.
+-- Without this, any CRM member could read notes on leads and deals that the
+-- lead/contact/deal policies hide from them.
+CREATE OR REPLACE FUNCTION public.crm_can_read_record_link(
+  _company_id UUID, _lead_id UUID, _contact_id UUID, _customer_id UUID, _deal_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT public.crm_is_member(_company_id)
+    AND num_nonnulls(_lead_id, _contact_id, _customer_id, _deal_id) >= 1
+    AND (_lead_id IS NULL OR EXISTS (
+      SELECT 1 FROM public.crm_leads l
+      WHERE l.id = _lead_id AND l.company_id = _company_id
+        AND public.crm_can_read_lead(l.company_id, l.assigned_user_id)))
+    AND (_contact_id IS NULL OR EXISTS (
+      SELECT 1 FROM public.crm_contacts c
+      WHERE c.id = _contact_id AND c.company_id = _company_id
+        AND public.crm_can_read_contact(c.company_id, c.assigned_user_id)))
+    AND (_deal_id IS NULL OR EXISTS (
+      SELECT 1 FROM public.crm_deals d
+      WHERE d.id = _deal_id AND d.company_id = _company_id
+        AND public.crm_can_read_deal(d.company_id, d.owner_id)))
+    AND (_customer_id IS NULL OR EXISTS (
+      SELECT 1 FROM public.customers cu
+      WHERE cu.id = _customer_id AND cu.company_id = _company_id));
+$$;
+
+-- Adding a note or file needs more than read access: finance officers may annotate
+-- anything they can read; everyone else must be able to manage each linked record.
+CREATE OR REPLACE FUNCTION public.crm_can_annotate_record_link(
+  _company_id UUID, _lead_id UUID, _contact_id UUID, _customer_id UUID, _deal_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT public.crm_can_read_record_link(_company_id, _lead_id, _contact_id, _customer_id, _deal_id)
+    AND (
+      public.crm_is_company_admin(_company_id)
+      OR public.crm_is_finance_officer(_company_id)
+      OR (
+        (_lead_id IS NULL OR EXISTS (
+          SELECT 1 FROM public.crm_leads l
+          WHERE l.id = _lead_id AND public.crm_can_manage_lead(l.company_id, l.assigned_user_id)))
+        AND (_contact_id IS NULL OR EXISTS (
+          SELECT 1 FROM public.crm_contacts c
+          WHERE c.id = _contact_id AND public.crm_can_manage_contact(c.company_id, c.assigned_user_id)))
+        AND (_deal_id IS NULL OR EXISTS (
+          SELECT 1 FROM public.crm_deals d
+          WHERE d.id = _deal_id AND public.crm_can_manage_deal(d.company_id, d.owner_id)))
+        AND (
+          num_nonnulls(_lead_id, _contact_id, _deal_id) >= 1
+          OR public.crm_is_staff_user(_company_id)
+          OR public.crm_has_permission(_company_id, 'crm.contacts.write', auth.uid())
+          OR public.crm_has_permission(_company_id, 'crm.deals.write', auth.uid())
+        )
+      )
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.crm_can_read_record_link(UUID, UUID, UUID, UUID, UUID),
+  public.crm_can_annotate_record_link(UUID, UUID, UUID, UUID, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.crm_can_read_record_link(UUID, UUID, UUID, UUID, UUID),
+  public.crm_can_annotate_record_link(UUID, UUID, UUID, UUID, UUID) TO authenticated;
 
 -- Policies: crm_account_profiles
 DROP POLICY IF EXISTS crm_account_profiles_select ON public.crm_account_profiles;
@@ -147,33 +224,33 @@ CREATE POLICY crm_account_profiles_write ON public.crm_account_profiles
 --     may edit content/pin status or delete any note in their company for moderation, without altering created_by.
 DROP POLICY IF EXISTS crm_notes_select ON public.crm_notes;
 CREATE POLICY crm_notes_select ON public.crm_notes
-  FOR SELECT TO authenticated USING (public.crm_is_member(company_id));
+  FOR SELECT TO authenticated USING (public.crm_can_read_record_link(company_id, lead_id, contact_id, customer_id, deal_id));
 DROP POLICY IF EXISTS crm_notes_insert ON public.crm_notes;
 CREATE POLICY crm_notes_insert ON public.crm_notes
   FOR INSERT TO authenticated
-  WITH CHECK (public.crm_is_member(company_id) AND created_by = (SELECT auth.uid()));
+  WITH CHECK (created_by = (SELECT auth.uid()) AND public.crm_can_annotate_record_link(company_id, lead_id, contact_id, customer_id, deal_id));
 DROP POLICY IF EXISTS crm_notes_update ON public.crm_notes;
 CREATE POLICY crm_notes_update ON public.crm_notes
   FOR UPDATE TO authenticated
-  USING (public.crm_is_member(company_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)))
-  WITH CHECK (public.crm_is_member(company_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)));
+  USING (public.crm_can_read_record_link(company_id, lead_id, contact_id, customer_id, deal_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)))
+  WITH CHECK (public.crm_can_read_record_link(company_id, lead_id, contact_id, customer_id, deal_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)));
 DROP POLICY IF EXISTS crm_notes_delete ON public.crm_notes;
 CREATE POLICY crm_notes_delete ON public.crm_notes
   FOR DELETE TO authenticated
-  USING (public.crm_is_member(company_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)));
+  USING (public.crm_can_read_record_link(company_id, lead_id, contact_id, customer_id, deal_id) AND (created_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)));
 
 -- Policies: crm_attachments
 DROP POLICY IF EXISTS crm_attachments_select ON public.crm_attachments;
 CREATE POLICY crm_attachments_select ON public.crm_attachments
-  FOR SELECT TO authenticated USING (public.crm_is_member(company_id) AND storage_path LIKE company_id::TEXT || '/%');
+  FOR SELECT TO authenticated USING (public.crm_can_read_record_link(company_id, lead_id, contact_id, customer_id, deal_id) AND storage_path LIKE company_id::TEXT || '/%');
 DROP POLICY IF EXISTS crm_attachments_insert ON public.crm_attachments;
 CREATE POLICY crm_attachments_insert ON public.crm_attachments
   FOR INSERT TO authenticated
-  WITH CHECK (public.crm_is_member(company_id) AND uploaded_by = (SELECT auth.uid()) AND storage_path LIKE company_id::TEXT || '/%');
+  WITH CHECK (public.crm_can_annotate_record_link(company_id, lead_id, contact_id, customer_id, deal_id) AND uploaded_by = (SELECT auth.uid()) AND storage_path LIKE company_id::TEXT || '/%');
 DROP POLICY IF EXISTS crm_attachments_delete ON public.crm_attachments;
 CREATE POLICY crm_attachments_delete ON public.crm_attachments
   FOR DELETE TO authenticated
-  USING (public.crm_is_member(company_id) AND (uploaded_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)));
+  USING (public.crm_can_read_record_link(company_id, lead_id, contact_id, customer_id, deal_id) AND (uploaded_by = (SELECT auth.uid()) OR public.crm_is_company_admin(company_id) OR public.crm_has_permission(company_id, 'crm.profiles.manage', NULL)));
 
 -- Policies: crm_user_preferences
 DROP POLICY IF EXISTS crm_user_preferences_own ON public.crm_user_preferences;
@@ -270,6 +347,18 @@ BEGIN
         GROUP BY s.id, s.name, s.position, s.is_won, s.is_lost
       ) f
     ), '[]'::JSONB),
+    'deal_trend', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'bucket', 'Week ' || (g.n + 1),
+        'current_value', COALESCE((SELECT sum(d.amount) FROM public.crm_deals d WHERE d.company_id = _company_id
+          AND d.created_at >= _from + g.n * INTERVAL '7 days' AND d.created_at < _from + (g.n + 1) * INTERVAL '7 days' AND d.created_at <= _to
+          AND (_owner_id IS NULL OR d.owner_id = _owner_id)), 0),
+        'previous_value', COALESCE((SELECT sum(d.amount) FROM public.crm_deals d WHERE d.company_id = _company_id
+          AND d.created_at >= v_prev_from + g.n * INTERVAL '7 days' AND d.created_at < v_prev_from + (g.n + 1) * INTERVAL '7 days' AND d.created_at < v_prev_to
+          AND (_owner_id IS NULL OR d.owner_id = _owner_id)), 0)
+      ) ORDER BY g.n)
+      FROM generate_series(0, LEAST(CEIL(EXTRACT(EPOCH FROM v_span) / 604800.0)::INTEGER, 53) - 1) AS g(n)
+    ), '[]'::JSONB),
     'upcoming_activities', COALESCE((
       SELECT jsonb_agg(jsonb_build_object('id', u.id, 'subject', u.subject, 'activity_type', u.activity_type, 'due_at', u.due_at, 'priority', u.priority, 'deal_id', u.deal_id, 'lead_id', u.lead_id, 'contact_id', u.contact_id))
       FROM (
@@ -327,7 +416,11 @@ BEGIN
     RAISE EXCEPTION 'Company access denied' USING ERRCODE = '42501';
   END IF;
 
-  IF _report_type = 'sales' THEN
+  -- "All time" is sent as NULL bounds; comparing with NULL silently returned zeros.
+  _from := COALESCE(_from, '-infinity'::TIMESTAMPTZ);
+  _to := COALESCE(_to, 'infinity'::TIMESTAMPTZ);
+
+  IF _report_type IN ('sales', 'performance') THEN
     SELECT jsonb_build_object(
       'kpis', jsonb_build_object(
         'total_revenue', COALESCE(sum(d.amount) FILTER (WHERE s.is_won), 0),
@@ -355,9 +448,10 @@ BEGIN
         ) x
       ), '[]'::JSONB),
       'by_owner', COALESCE((
-        SELECT jsonb_agg(jsonb_build_object('owner_id', o.owner_id, 'won_amount', o.won_amt, 'open_amount', o.open_amt, 'count', o.cnt) ORDER BY o.won_amt DESC)
+        SELECT jsonb_agg(jsonb_build_object('owner_id', o.owner_id, 'won_amount', o.won_amt, 'open_amount', o.open_amt, 'count', o.cnt, 'won_count', o.won_cnt) ORDER BY o.won_amt DESC)
         FROM (
           SELECT d3.owner_id, count(*)::INT AS cnt,
+                 (count(*) FILTER (WHERE s3.is_won))::INT AS won_cnt,
                  COALESCE(sum(d3.amount) FILTER (WHERE s3.is_won), 0) AS won_amt,
                  COALESCE(sum(d3.amount) FILTER (WHERE NOT s3.is_won AND NOT s3.is_lost), 0) AS open_amt
           FROM public.crm_deals d3
@@ -402,13 +496,13 @@ BEGIN
         'avg_score', COALESCE(round(avg(score), 1), 0)
       ),
       'by_status', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', s.status, 'count', s.cnt)) FROM (SELECT status, count(*)::INT AS cnt FROM public.crm_leads WHERE company_id = _company_id AND created_at >= _from AND created_at <= _to AND (_owner_id IS NULL OR assigned_user_id = _owner_id) GROUP BY status) s), '[]'::JSONB),
-      'by_source', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', s.source, 'count', s.cnt) ORDER BY s.cnt DESC) FROM (SELECT source, count(*)::INT AS cnt FROM public.crm_leads WHERE company_id = _company_id AND created_at >= _from AND created_at <= _to AND (_owner_id IS NULL OR assigned_user_id = _owner_id) GROUP BY source) s), '[]'::JSONB)
+      'by_source', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', s.source, 'count', s.cnt, 'converted', s.conv) ORDER BY s.cnt DESC) FROM (SELECT source, count(*)::INT AS cnt, (count(*) FILTER (WHERE status = 'Converted'))::INT AS conv FROM public.crm_leads WHERE company_id = _company_id AND created_at >= _from AND created_at <= _to AND (_owner_id IS NULL OR assigned_user_id = _owner_id) GROUP BY source) s), '[]'::JSONB)
     ) INTO v_res
     FROM public.crm_leads
     WHERE company_id = _company_id AND created_at >= _from AND created_at <= _to
       AND (_owner_id IS NULL OR assigned_user_id = _owner_id);
 
-  ELSIF _report_type IN ('activities', 'performance') THEN
+  ELSIF _report_type = 'activities' THEN
     SELECT jsonb_build_object(
       'kpis', jsonb_build_object(
         'total', count(*),
@@ -417,7 +511,7 @@ BEGIN
         'overdue', count(*) FILTER (WHERE completed_at IS NULL AND due_at IS NOT NULL AND due_at < now()),
         'completion_rate', CASE WHEN count(*) > 0 THEN round((count(*) FILTER (WHERE completed_at IS NOT NULL))::NUMERIC / count(*) * 100, 1) ELSE 0 END
       ),
-      'by_type', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.activity_type, 'count', x.cnt, 'completed', x.done)) FROM (SELECT activity_type, count(*)::INT AS cnt, count(*) FILTER (WHERE completed_at IS NOT NULL)::INT AS done FROM public.crm_activities WHERE company_id = _company_id AND created_at >= _from AND created_at <= _to AND (_owner_id IS NULL OR assigned_user_id = _owner_id) GROUP BY activity_type) x), '[]'::JSONB),
+      'by_type', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', x.activity_type, 'count', x.cnt, 'completed', x.done, 'overdue', x.late)) FROM (SELECT activity_type, count(*)::INT AS cnt, (count(*) FILTER (WHERE completed_at IS NULL AND due_at < now()))::INT AS late, count(*) FILTER (WHERE completed_at IS NOT NULL)::INT AS done FROM public.crm_activities WHERE company_id = _company_id AND created_at >= _from AND created_at <= _to AND (_owner_id IS NULL OR assigned_user_id = _owner_id) GROUP BY activity_type) x), '[]'::JSONB),
       'by_owner', COALESCE((SELECT jsonb_agg(jsonb_build_object('owner_id', x.assigned_user_id, 'count', x.cnt, 'completed', x.done) ORDER BY x.cnt DESC) FROM (SELECT assigned_user_id, count(*)::INT AS cnt, count(*) FILTER (WHERE completed_at IS NOT NULL)::INT AS done FROM public.crm_activities WHERE company_id = _company_id AND created_at >= _from AND created_at <= _to AND (_owner_id IS NULL OR assigned_user_id = _owner_id) GROUP BY assigned_user_id) x), '[]'::JSONB)
     ) INTO v_res
     FROM public.crm_activities
@@ -441,6 +535,15 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    NEW.company_id := OLD.company_id;
+    NEW.customer_id := OLD.customer_id;
+    NEW.created_at := OLD.created_at;
+  END IF;
+  IF auth.uid() IS NOT NULL THEN
+    NEW.updated_by := auth.uid();
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM public.customers cu
     WHERE cu.id = NEW.customer_id AND cu.company_id = NEW.company_id
@@ -480,6 +583,11 @@ AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     NEW.company_id := OLD.company_id;
+    NEW.lead_id := OLD.lead_id;
+    NEW.contact_id := OLD.contact_id;
+    NEW.customer_id := OLD.customer_id;
+    NEW.deal_id := OLD.deal_id;
+    NEW.created_at := OLD.created_at;
     IF TG_TABLE_NAME = 'crm_notes' THEN
       NEW.created_by := OLD.created_by;
       NEW.updated_at := now();
@@ -523,6 +631,9 @@ CREATE TRIGGER crm_attachments_validate_tenant
   BEFORE INSERT OR UPDATE ON public.crm_attachments
   FOR EACH ROW EXECUTE FUNCTION public.crm_validate_record_link_tenant();
 
+REVOKE ALL ON FUNCTION public.crm_validate_account_profile_tenant(), public.crm_validate_record_link_tenant()
+  FROM PUBLIC, anon, authenticated;
+
 -- 10) Private Supabase Storage bucket and tenant-scoped RLS for CRM attachments
 INSERT INTO storage.buckets (id, name, public, file_size_limit)
 VALUES ('crm-attachments', 'crm-attachments', false, 26214400)
@@ -537,6 +648,12 @@ CREATE POLICY crm_attachments_storage_select ON storage.objects
     AND (NOT private.user_mfa_needs_aal2(auth.uid()) OR COALESCE(auth.jwt() ->> 'aal', '') = 'aal2')
     AND (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     AND public.crm_is_member(((storage.foldername(name))[1])::UUID)
+    -- Only the uploader, or someone who can see the attachment row (and therefore
+    -- the CRM record it belongs to), may list, download or sign the object.
+    AND (
+      owner = (SELECT auth.uid())
+      OR EXISTS (SELECT 1 FROM public.crm_attachments a WHERE a.storage_path = objects.name)
+    )
   );
 
 DROP POLICY IF EXISTS crm_attachments_storage_insert ON storage.objects;

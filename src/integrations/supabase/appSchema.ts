@@ -159,7 +159,7 @@ export type CrmActivity = {
   details: string | null;
   due_at: string | null;
   completed_at: string | null;
-  priority?: "Low" | "Normal" | "High" | "Urgent";
+  priority?: "low" | "normal" | "high" | "urgent";
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -530,6 +530,8 @@ export type CrmApprovalRequest = {
   entity_id: string;
   requested_by: string;
   approver_user_id: string | null;
+  requested_amount: number | null;
+  requested_currency: string | null;
   reason: string | null;
   status: "pending" | "approved" | "rejected";
   decision_note: string | null;
@@ -649,12 +651,12 @@ export type CrmDashboardSummaryResult = {
     prev_new_leads: number;
     open_deals_count: number;
     open_deals_value: number;
-    prev_open_deals_value: number;
+    prev_open_deals_value: number | null;
     won_deals_count: number;
     won_deals_value: number;
     prev_won_deals_value: number;
     activities_due: number;
-    prev_activities_due: number;
+    prev_activities_due: number | null;
     overdue_activities: number;
     total_contacts: number;
     total_accounts: number;
@@ -933,20 +935,20 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       crm_approval_requests: {
         Row: CrmApprovalRequest;
-        Insert: Partial<Omit<CrmApprovalRequest, "id" | "status" | "decision_note" | "decided_by" | "decided_at" | "created_at">> & { company_id: string; entity_type: CrmApprovalRequest["entity_type"]; entity_id: string; requested_by: string };
+        Insert: Partial<Pick<CrmApprovalRequest, "process_id" | "reason">> & { company_id: string; entity_type: CrmApprovalRequest["entity_type"]; entity_id: string; requested_by: string };
         Update: never;
         Relationships: [];
       };
       crm_import_jobs: {
         Row: CrmImportJob;
-        Insert: Partial<Omit<CrmImportJob, "id" | "created_at">> & { company_id: string; module_key: CrmImportJob["module_key"]; file_name: string; created_by: string };
-        Update: Partial<Pick<CrmImportJob, "status" | "imported_rows" | "failed_rows" | "error_log">>;
+        Insert: never;
+        Update: never;
         Relationships: [];
       };
       crm_recycle_bin: {
         Row: CrmRecycleBinRow;
         Insert: never;
-        Update: { restored_at?: string | null };
+        Update: never;
         Relationships: [];
       };
       crm_retention_policies: {
@@ -1090,6 +1092,14 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_create_api_token: {
         Args: { _company_id: string; _name: string; _scopes?: string[]; _expires_at?: string | null };
         Returns: Array<{ id: string; token_prefix: string; raw_token: string }>;
+      };
+      crm_restore_recycle_bin_item: {
+        Args: { _item_id: string };
+        Returns: string;
+      };
+      crm_import_records: {
+        Args: { _company_id: string; _module_key: string; _file_name: string; _rows: Json };
+        Returns: Json;
       };
       crm_revoke_api_token: {
         Args: { _company_id: string; _token_id: string };

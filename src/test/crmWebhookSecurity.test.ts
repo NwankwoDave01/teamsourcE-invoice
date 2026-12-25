@@ -39,6 +39,12 @@ describe("CRM Webhook URL & Delivery-Time SSRF Protection", () => {
       "::ffff:127.0.0.1",
       "::ffff:169.254.169.254",
       "::ffff:7f00:1",
+      "0:0:0:0:0:0:0:1",
+      "::7f00:1",
+      "64:ff9b::7f00:1",
+      "2002:7f00:1::",
+      "2001::1",
+      "2001:db8::1",
     ];
     for (const ip of blockedIps) {
       expect(isBlockedIpAddress(ip), `Expected ${ip} to be blocked`).toBe(true);
@@ -59,6 +65,9 @@ describe("CRM Webhook URL & Delivery-Time SSRF Protection", () => {
     const blockedIpv6Lookup = async () => [{ address: "fd00::1234", family: 6 }];
     const res2 = await validateWebhookDeliveryDestination("https://ipv6-internal.example.com/hook", blockedIpv6Lookup);
     expect(res2.ok).toBe(false);
+
+    const garbageLookup = async () => [{ address: "not-an-ip", family: 4 }];
+    expect((await validateWebhookDeliveryDestination("https://hooks.example.com/hook", garbageLookup)).ok).toBe(false);
 
     const publicLookup = async () => [
       { address: "93.184.216.34", family: 4 },

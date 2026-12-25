@@ -412,7 +412,7 @@ BEGIN
   UNION ALL
   (
     SELECT 'accounts'::TEXT, cu.id, cu.name,
-           concat_ws(' · ', cu.email, cu.city, cu.tin), cu.status,
+           concat_ws(' · ', cu.email, cu.city, cu.tin), cu.status::TEXT,
            '/app/crm/accounts/' || cu.id::TEXT, cu.updated_at
     FROM public.customers cu
     WHERE cu.company_id = _company_id
