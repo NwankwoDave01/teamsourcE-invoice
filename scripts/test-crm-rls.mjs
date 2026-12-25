@@ -2119,6 +2119,21 @@ try {
     denied(await decide(ent.admin, own.id), "An administrator approving their own request");
     assert(!(await decide(ent.admin2, own.id)).error, "A second administrator could not decide.");
     must(await admin.from("crm_approval_processes").delete().eq("company_id", ent.a).select("id"), "clear processes");
+
+    // Leads are gated at conversion.
+    must(await add(ent.admin, "crm_approval_processes", { company_id: ent.a, module_key: "leads", name: "Convert leads", approver_user_id: ent.admin2.id, created_by: ent.admin.id }, "id"), "lead process");
+    const lead = must(await add(ent.staff, "crm_leads", { company_id: ent.a, full_name: "Gated", business_name: `Gated ${randomUUID()}`, tin: `G-${randomUUID()}`, email: `${randomUUID()}@crm-security.invalid`, status: "Qualified", assigned_user_id: ent.staff.id }, "id"), "lead");
+    const convert = (user) => user.client.rpc("crm_convert_lead", { p_lead_id: lead.id });
+    for (const user of [ent.staff, ent.admin]) {
+      const attempt = await convert(user);
+      assert(attempt.error?.message.includes("Approval is required"), `Conversion was not gated: ${attempt.error?.message}`);
+    }
+    await expectNoChange("crm_leads", lead.id, "status", "Qualified");
+    const leadRequest = must(await add(ent.staff, "crm_approval_requests", { company_id: ent.a, entity_type: "lead", entity_id: lead.id, requested_by: ent.staff.id }, "id,approver_user_id"), "lead request");
+    assert(leadRequest.approver_user_id === ent.admin2.id && !(await decide(ent.admin2, leadRequest.id)).error, "The lead approval could not be decided.");
+    const converted = await convert(ent.staff);
+    assert(!converted.error && converted.data.customer_id, `An approved lead could not be converted: ${converted.error?.message}`);
+    must(await admin.from("crm_approval_processes").delete().eq("company_id", ent.a).select("id"), "clear processes");
   });
 
   await test("notes and attachments follow the visibility of the record they are linked to", async () => {
