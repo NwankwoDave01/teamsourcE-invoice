@@ -3,6 +3,7 @@ import { Loader2, Plus, UserRound } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmContactFormDialog } from "@/components/crm/CrmContactFormDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
@@ -150,12 +151,15 @@ export default function CrmContacts() {
     }
   };
 
+  const createAction = canManage ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add contact</Button> : undefined;
+
   return (
     <div>
-      <PageHeader title="Contacts" description="Manage the people connected to your customer accounts." actions={canManage ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add contact</Button> : undefined} />
+      <PageHeader title="Contacts" description="Manage the people connected to your customer accounts." actionsInToolbar actions={createAction} />
       <CrmNavigation />
-      <main className="flex flex-col gap-4 p-6">
-        {contactsQuery.isError && contactsQuery.data && <RefreshFailedNotice subject="contacts" onRetry={() => void contactsQuery.refetch()} retrying={contactsQuery.isFetching} />}
+      <CrmListMain listKey="contacts" openFrom={1680}
+        before={contactsQuery.isError && contactsQuery.data && <RefreshFailedNotice subject="contacts" onRetry={() => void contactsQuery.refetch()} retrying={contactsQuery.isFetching} />}
+        toolbar={
         <CrmSavedViewsToolbar
           moduleKey="contacts"
           search={search}
@@ -168,11 +172,14 @@ export default function CrmContacts() {
           visibleColumns={visibleColumns}
           onVisibleColumnsChange={setVisibleColumns}
           dynamicOptions={dynamicOptions}
+          action={createAction}
         >
           <Button type="button" size="sm" className="h-9" aria-pressed={activeOnly} variant={activeOnly ? "secondary" : "outline"} onClick={() => { setActiveOnly((value) => !value); setPage(1); }}>
             Active only
           </Button>
         </CrmSavedViewsToolbar>
+        }
+      >
         {selectedContactIds.length > 0 && (
           <Card className="flex flex-wrap items-center gap-2 p-3">
             <span className="mr-2 text-sm font-medium">{selectedContactIds.length} selected (max 50)</span>
@@ -282,7 +289,7 @@ export default function CrmContacts() {
           )}
           <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
         </Card>
-      </main>
+      </CrmListMain>
       {previewContact && (
         <ContactPreview
           key={previewContact.id}

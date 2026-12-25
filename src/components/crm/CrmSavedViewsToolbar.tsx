@@ -122,6 +122,8 @@ interface CrmSavedViewsToolbarProps {
   dynamicOptions?: Record<string, CrmSelectOption[]>;
   /** Extra list controls, placed after Filters. */
   children?: ReactNode;
+  /** The page's main button, such as Create lead. */
+  action?: ReactNode;
 }
 
 export function CrmSavedViewsToolbar({
@@ -138,6 +140,7 @@ export function CrmSavedViewsToolbar({
   showColumnSelector = true,
   dynamicOptions,
   children,
+  action,
 }: CrmSavedViewsToolbarProps) {
   const { user, roles } = useAuth();
   const crmAccess = useCrmAccess();
@@ -337,7 +340,7 @@ export function CrmSavedViewsToolbar({
 
   return (
     <div className="space-y-3">
-      <CrmViewTabs label={`${definition.label} views`} views={viewTabs} activeId={activeStandardViewId} onSelect={handleSelectView}>
+      <CrmViewTabs label={`${definition.label} views`} views={viewTabs} activeId={activeStandardViewId} onSelect={handleSelectView} action={action}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" variant="ghost" size="sm" className={cn("h-8 max-w-56 gap-1.5", activeSavedView ? "text-primary" : "text-muted-foreground")}>

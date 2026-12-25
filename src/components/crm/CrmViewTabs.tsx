@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { PageAction } from "@/components/shared/PageHeader";
 import { cn } from "@/lib/utils";
 
 export interface CrmViewTab {
@@ -8,12 +9,14 @@ export interface CrmViewTab {
 }
 
 /** Ready-made views above a list. They change what the list shows, so they are toggle buttons rather than page tabs. */
-export function CrmViewTabs({ label, views, activeId, onSelect, children }: {
+export function CrmViewTabs({ label, views, activeId, onSelect, children, action }: {
   label: string;
   views: CrmViewTab[];
   activeId: string | null;
   onSelect: (id: string) => void;
   children?: ReactNode;
+  /** The page's main button, at the right end of the row. */
+  action?: ReactNode;
 }) {
   return (
     <div className="flex items-end gap-2 border-b border-border">
@@ -38,6 +41,7 @@ export function CrmViewTabs({ label, views, activeId, onSelect, children }: {
         })}
       </div>
       {children && <div className="shrink-0 pb-1">{children}</div>}
+      <PageAction>{action && <div className="ml-auto shrink-0 pb-1.5">{action}</div>}</PageAction>
     </div>
   );
 }

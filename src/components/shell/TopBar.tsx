@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { ChevronDown, HelpCircle, Search, ShieldCheck, Building2, LogOut, BookOpen, Keyboard } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { useContext, useEffect, useState } from "react";
+import { ArrowLeft, BookOpen, CalendarDays, HelpCircle, Keyboard, LogOut, Search, Settings } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -10,19 +10,51 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { BrandMark } from "@/components/shared/BrandMark";
+import { PageTitleSlotContext } from "@/components/shell/pageTitleSlot";
+import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCurrentCompany } from "@/hooks/useCompanyData";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { SETUP_PATH } from "@/lib/crm/setupCatalog";
 import { teamRoleLabels } from "@/lib/tenantAdmin";
+import { cn } from "@/lib/utils";
 import { CrmGlobalSearchDialog } from "@/components/crm/CrmGlobalSearchDialog";
 import { CrmQuickCreateMenu } from "@/components/crm/CrmQuickCreateMenu";
 import { CrmNotificationsPopover } from "@/components/crm/CrmNotificationsPopover";
+
+/** Shown for pages, such as a single record, that carry their own heading. */
+const SECTION_TITLES: Array<[string, string]> = [
+  ["/app/dashboard", "Dashboard"],
+  ["/app/crm/leads", "Leads"],
+  ["/app/crm/contacts", "Contacts"],
+  ["/app/crm/accounts", "Accounts"],
+  ["/app/crm/deals", "Deals"],
+  ["/app/crm", "CRM"],
+  ["/app/customers", "Customers"],
+  ["/app/products", "Products"],
+  ["/app/invoices", "Invoices"],
+  ["/app/accounting", "Accounting"],
+];
 
 export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" }) {
   const navigate = useNavigate();
   const isAdmin = variant === "admin";
   const { user, roles, isSuperAdmin, signOut } = useAuth();
   const { data: company } = useCurrentCompany();
+  const { data: crmAccess } = useCrmAccess(!isAdmin);
+  const { isMobile } = useSidebar();
+  const { pathname, state } = useLocation();
+  const { setSlot } = useContext(PageTitleSlotContext);
   const [searchOpen, setSearchOpen] = useState(false);
+  const canOpenSetup = roles.includes("company_admin") || Boolean(crmAccess?.canManageProfiles || crmAccess?.canCustomize);
+  const canUseCrm = Boolean(crmAccess?.canAccess) || roles.some((role) => ["company_admin", "finance_officer", "staff_user"].includes(role));
+  const inSetup = pathname === SETUP_PATH;
+  const fromSetup = Boolean((state as { fromSetup?: boolean } | null)?.fromSetup) && !inSetup;
+  const settings = canOpenSetup ? { to: SETUP_PATH, label: "Setup" } : { to: "/app/settings", label: "Settings" };
+  const settingsActive = pathname === settings.to;
+  const sectionTitle = SECTION_TITLES.find(([path]) => pathname === path || pathname.startsWith(`${path}/`))?.[1];
+  useEffect(() => () => setSlot(null), [setSlot]);
 
   const displayName = user?.display_name || user?.email?.split("@")[0] || "User";
   const initials = displayName.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase();
@@ -44,64 +76,51 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
 
   return (
     <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-1 border-b border-border bg-card px-3 sm:gap-3 md:px-6">
-      <SidebarTrigger className="text-muted-foreground hover:text-foreground" />
-      <Separator orientation="vertical" className="h-6" />
-
-      {/* Workspace switcher */}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="h-9 min-w-0 gap-2 px-2 text-sm font-semibold">
-            {isAdmin ? (
-              <ShieldCheck className="h-4 w-4 text-success" />
-            ) : (
-              <Building2 className="h-4 w-4 text-primary" />
-            )}
-            <span className="max-w-[100px] truncate sm:max-w-[180px]">
-              {isAdmin ? "Platform Console" : company?.name ?? "Workspace"}
-            </span>
-            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-64">
-          {company && (
-            <>
-              <DropdownMenuLabel>Current workspace</DropdownMenuLabel>
-              <div className="px-2 py-1.5 text-xs">
-                <p className="font-medium text-foreground">{company.name}</p>
-                <p className="text-muted-foreground">{company.plan} · {company.tin}</p>
-              </div>
-              <DropdownMenuSeparator />
-            </>
+      {isAdmin ? (
+        <>
+          <SidebarTrigger className="text-muted-foreground hover:text-foreground" />
+          <Separator orientation="vertical" className="h-6" />
+          <WorkspaceSwitcher variant="admin" />
+        </>
+      ) : isMobile ? (
+        <>
+          <SidebarTrigger className="shrink-0 text-muted-foreground hover:text-foreground" />
+          {fromSetup
+            ? <Link to={SETUP_PATH} className="flex min-w-0 items-center gap-1 text-sm font-medium text-primary"><ArrowLeft aria-hidden="true" className="h-4 w-4 shrink-0" />Setup</Link>
+            : <span className="min-w-0 truncate text-sm font-semibold">{company?.name ?? "Workspace"}</span>}
+        </>
+      ) : inSetup ? (
+        <Link to="/app/dashboard" aria-label="Go to dashboard" className="[&_span]:!text-foreground [&_.bg-primary_span]:!text-primary-foreground"><BrandMark variant="tenant" size="sm" /></Link>
+      ) : (
+        <div className="flex min-w-0 items-center gap-2">
+          {fromSetup && (
+            <Button asChild variant="ghost" size="sm" className="h-9 shrink-0 gap-1.5 px-2 text-primary">
+              <Link to={SETUP_PATH}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Setup</Link>
+            </Button>
           )}
-          <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => navigate("/app/dashboard")}>
-            <Building2 className="mr-2 h-4 w-4" /> Tenant workspace
-          </DropdownMenuItem>
-          {isSuperAdmin && (
-            <DropdownMenuItem onClick={() => navigate("/admin/overview")}>
-              <ShieldCheck className="mr-2 h-4 w-4" /> Super Admin console
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+          {/* PageHeader fills this in; until it does, the section name shows instead. */}
+          <div ref={setSlot} className="peer min-w-0 empty:hidden" />
+          <p className="hidden truncate text-xl font-semibold peer-empty:block">{sectionTitle}</p>
+        </div>
+      )}
 
       {/* Global Search Trigger */}
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
         aria-label={isAdmin ? "Search platform" : "Search customers, deals, invoices and pages"}
-        className="relative ml-2 hidden h-9 min-w-0 flex-1 max-w-md items-center rounded-md border border-input bg-background px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 lg:flex"
+        className="relative ml-auto hidden h-9 min-w-0 flex-1 max-w-72 items-center rounded-md border border-input bg-background px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 lg:flex"
       >
         <Search className="mr-2 h-4 w-4 shrink-0" />
         <span className="truncate">
-          {isAdmin ? "Search companies, users, logs…" : "Search customers, deals, invoices, pages…"}
+          {isAdmin ? "Search companies, users, logs…" : "Search records"}
         </span>
         <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block">
           ⌘K
         </kbd>
       </button>
 
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:ml-0">
         <Button
           type="button"
           variant="ghost"
@@ -114,10 +133,16 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
         </Button>
 
         {!isAdmin && <CrmQuickCreateMenu />}
+        <CrmNotificationsPopover />
+        {!isAdmin && canUseCrm && (
+          <Button asChild variant="ghost" size="icon" className="hidden h-9 w-9 text-muted-foreground hover:text-foreground sm:inline-flex">
+            <Link to="/app/crm/activities" aria-label="Activities and follow-ups" title="Activities and follow-ups"><CalendarDays className="h-4 w-4" /></Link>
+          </Button>
+        )}
 
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Help" title="Help" className="h-9 w-9 text-muted-foreground hover:text-foreground">
+            <Button variant="ghost" size="icon" aria-label="Help" title="Help" className="hidden h-9 w-9 sm:inline-flex text-muted-foreground hover:text-foreground">
               <HelpCircle className="h-4 w-4" />
             </Button>
           </PopoverTrigger>
@@ -133,16 +158,20 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
           </PopoverContent>
         </Popover>
 
-        <CrmNotificationsPopover />
+        {!isAdmin && (
+          <Button asChild variant="ghost" size="icon" className={cn("h-9 w-9 text-muted-foreground hover:text-foreground [&_svg]:size-5", settingsActive && "bg-primary/10 text-primary hover:text-primary")}>
+            <Link to={settings.to} aria-label={settings.label} title={settings.label} aria-current={settingsActive ? "page" : undefined}><Settings /></Link>
+          </Button>
+        )}
 
-        <Separator orientation="vertical" className="mx-1 h-6" />
+        <Separator orientation="vertical" className="mx-1 hidden h-6 sm:block" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" aria-label={`Account: ${displayName}`} className="h-9 gap-2 px-1.5">
               <Avatar className="h-7 w-7">
                 <AvatarFallback className="bg-primary text-primary-foreground text-xs">{initials}</AvatarFallback>
               </Avatar>
-              <div className="hidden flex-col items-start text-left leading-tight md:flex">
+              <div className="hidden flex-col items-start text-left leading-tight xl:flex">
                 <span className="max-w-[140px] truncate text-xs font-semibold">{displayName}</span>
                 <span className="text-[10px] text-muted-foreground">
                   {roleLabel}

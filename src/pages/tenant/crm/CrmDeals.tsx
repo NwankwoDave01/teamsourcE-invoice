@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { Activity, ArrowDownUp, BarChart3, ChevronDown, LayoutGrid, List, Loader2, Plus, Target } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import { CrmKanbanStageColumn } from "@/components/crm/CrmKanbanStageColumn";
@@ -426,10 +427,13 @@ export default function CrmDeals() {
   };
   const saving = createDeal.isPending || updateDeal.isPending;
 
+  const createAction = canCreate ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Create deal</Button> : undefined;
+
   return <div>
-    <PageHeader title="Deals" description="Move opportunities through your pipeline and see what needs attention." actions={canCreate ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Create deal</Button> : undefined} />
+    <PageHeader title="Deals" description="Move opportunities through your pipeline and see what needs attention." actionsInToolbar actions={createAction} />
     <CrmNavigation />
-    <main className="flex flex-col gap-3 p-6">
+    <CrmListMain listKey={`deals-${view}`} openFrom={view === "list" ? 1536 : Infinity}
+      before={<>
       {failed && <RefreshFailedNotice subject="some deal information" onRetry={retryAll} />}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -475,9 +479,13 @@ export default function CrmDeals() {
         </section>
       )}
 
-      <CrmSavedViewsToolbar moduleKey="deals" search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions}>
+      </>}
+      toolbar={
+      <CrmSavedViewsToolbar moduleKey="deals" action={createAction} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} showColumnSelector={view === "list"} dynamicOptions={dynamicOptions}>
         <div className="flex rounded-md border p-0.5"><Button aria-label="Board view" aria-pressed={view === "kanban"} variant={view === "kanban" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("kanban")}><LayoutGrid className="h-4 w-4" /></Button><Button aria-label="List view" aria-pressed={view === "list"} variant={view === "list" ? "secondary" : "ghost"} size="sm" className="h-8 px-2" onClick={() => setView("list")}><List className="h-4 w-4" /></Button></div>
       </CrmSavedViewsToolbar>
+      }
+    >
        {view === "list" && selectedDealIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
          <span className="mr-2 text-sm font-medium">{selectedDealIds.length} selected (maximum 50)</span>
          <Select value={bulkDealStageId} onValueChange={setBulkDealStageId}>
@@ -548,7 +556,7 @@ export default function CrmDeals() {
               <CrmPagination page={dealPage} pageSize={dealPageSize} totalCount={totalFilteredDeals} onPageChange={setDealPage} onPageSizeChange={(size) => { setDealPageSize(size); setDealPage(1); }} />
             </>}
         </Card>}
-    </main>
+    </CrmListMain>
 
     {previewDeal && (
       <DealPreview

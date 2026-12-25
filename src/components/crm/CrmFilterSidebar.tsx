@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Filter, Search } from "lucide-react";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown, Filter, Search, X } from "lucide-react";
 import { useCrmFacetCounts } from "@/hooks/useCrmEnterprise";
 import type { CrmModuleKey } from "@/integrations/supabase/appSchema";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +22,7 @@ import {
   type CrmSelectOption,
 } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
+import { CrmFilterDockContext } from "./crmFilterDock";
 import { CrmFilterConditionRow } from "./CrmFilterConditionRow";
 import { CrmFilterGroupEditor } from "./CrmFilterGroupEditor";
 
@@ -85,6 +87,7 @@ export function CrmFilterSidebar({
   const [draft, setDraft] = useState<CrmFilterConfig>(value);
   const [fieldSearch, setFieldSearch] = useState("");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const dock = useContext(CrmFilterDockContext);
   const [open, setOpen] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
@@ -284,14 +287,17 @@ export function CrmFilterSidebar({
     <div className="flex h-full flex-col overflow-hidden">
       {/* Header + Search */}
       <div className="shrink-0 border-b border-border px-3.5 py-3">
-        <div className="flex items-center justify-between gap-2 pr-8">
+        <div className={`flex items-center justify-between gap-2 ${dock ? "" : "pr-8"}`}>
           <div className="min-w-0">
-            <SheetTitle className="text-base">Filters</SheetTitle>
-            <SheetDescription className="text-xs">Choose which {definition.label.toLowerCase()} to show.</SheetDescription>
+            {dock ? <h2 className="text-sm font-semibold">Filter {definition.label} by</h2> : <>
+              <SheetTitle className="text-base">Filters</SheetTitle>
+              <SheetDescription className="text-xs">Choose which {definition.label.toLowerCase()} to show.</SheetDescription>
+            </>}
           </div>
-          <Badge variant={appliedCount > 0 ? "default" : "outline"} className="shrink-0 text-[10px]">
+          {(!dock || appliedCount > 0) && <Badge variant={appliedCount > 0 ? "default" : "outline"} className="shrink-0 text-[10px]">
             {appliedCount} active
-          </Badge>
+          </Badge>}
+          {dock && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label="Hide filters" onClick={() => dock.setOpen(false)}><X className="h-4 w-4" /></Button>}
         </div>
         <div className="relative mt-2.5">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
@@ -310,7 +316,7 @@ export function CrmFilterSidebar({
         {/* Quick Checkbox Facets with Live Counts */}
         {facetEntries.length > 0 && (
           <section className="space-y-2 border-t border-border pt-3">
-            <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Filter by</p>
+            <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">System defined filters</p>
             {facetEntries.map((facet) => {
               const expanded = expandedGroups[`facet:${facet.key}`] ?? true;
               return (
@@ -355,7 +361,7 @@ export function CrmFilterSidebar({
 
         {/* Filter Categories (Advanced Field Selector) */}
         <section className="space-y-2 border-t border-border pt-3">
-          <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Filter categories</p>
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Filter by fields</p>
           <div className="space-y-1.5">
             {visibleCategories.map((category, index) => {
               const expanded = expandedGroups[category.name] ?? (!facetEntries.length && index === 0);
@@ -491,13 +497,30 @@ export function CrmFilterSidebar({
     </div>
   );
 
+  const triggerProps = {
+    type: "button" as const,
+    variant: appliedCount > 0 ? "secondary" as const : "outline" as const,
+    size: "sm" as const,
+    className: "h-9 gap-1.5",
+  };
+  const triggerLabel = <>
+    <Filter aria-hidden="true" className="h-4 w-4" />Filters
+    {appliedCount > 0 && <Badge className="h-5 px-1.5 text-[11px]">{appliedCount}<span className="sr-only"> active</span></Badge>}
+  </>;
+
+  if (dock) {
+    return (
+      <>
+        <Button {...triggerProps} aria-expanded={dock.open} onClick={() => dock.setOpen(!dock.open)}>{triggerLabel}</Button>
+        {dock.open && dock.slot && createPortal(panel, dock.slot)}
+      </>
+    );
+  }
+
   return (
     <Sheet open={open} onOpenChange={(next) => { if (next) resetDraft(); setOpen(next); }}>
       <SheetTrigger asChild>
-        <Button type="button" variant={appliedCount > 0 ? "secondary" : "outline"} size="sm" className="h-9 gap-1.5">
-          <Filter aria-hidden="true" className="h-4 w-4" />Filters
-          {appliedCount > 0 && <Badge className="h-5 px-1.5 text-[11px]">{appliedCount}<span className="sr-only"> active</span></Badge>}
-        </Button>
+        <Button {...triggerProps}>{triggerLabel}</Button>
       </SheetTrigger>
       <SheetContent className="w-full p-0 sm:max-w-sm">{panel}</SheetContent>
     </Sheet>

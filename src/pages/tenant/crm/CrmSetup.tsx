@@ -24,8 +24,9 @@ import {
   Webhook,
   Workflow,
 } from "lucide-react";
-import { PageHeader } from "@/components/shared/PageHeader";
-import { CrmNavigation } from "@/components/crm/CrmNavigation";
+import { CrmSetupGrid, CrmSetupHeader, CrmSetupMenu } from "@/components/crm/CrmSetupHub";
+import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { findSetupItem, getSetupCategories, searchSetup, SETUP_SECTION_TITLES } from "@/lib/crm/setupCatalog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -86,7 +87,6 @@ type SetupTab =
   | "webforms"
   | "modules"
   | "process"
-  | "experience"
   | "data"
   | "developer"
   | "audit";
@@ -108,16 +108,16 @@ export function normalizeFieldKey(raw: string): string {
     .slice(0, 40);
 }
 
-const VALID_SECTIONS = new Set<SetupTab>(["home", "users", "profiles", "channels", "webforms", "modules", "process", "experience", "data", "developer", "audit"]);
+const VALID_SECTIONS = new Set<SetupTab>(["home", "users", "profiles", "channels", "webforms", "modules", "process", "data", "developer", "audit"]);
 
-const CHANNEL_CATALOG: Array<{ key: CrmChannelConnection["channel_key"]; label: string; description: string; providers: string }> = [
-  { key: "email", label: "Email (SMTP / IMAP)", description: "Sync inbound replies and send workflow or record emails from your domain.", providers: "Microsoft 365, Google Workspace, SendGrid, Resend" },
-  { key: "telephony", label: "Telephony & VoIP", description: "Click-to-call logging and call recording references on leads and deals.", providers: "Twilio, Africa's Talking, Aircall" },
-  { key: "sms", label: "Notification SMS", description: "Send automated appointment and follow-up SMS alerts.", providers: "Termii, Twilio, Africa's Talking" },
-  { key: "messaging", label: "Business Messaging", description: "Capture WhatsApp Business inquiries directly into CRM conversations.", providers: "Meta WhatsApp Cloud API" },
-  { key: "chat", label: "Live Chat", description: "Embed website chat and convert visitor threads into leads.", providers: "Custom webhook / embed snippet" },
-  { key: "social", label: "Social Monitoring", description: "Track brand mentions and link inquiries to contact records.", providers: "LinkedIn, X, Meta Graph API" },
-  { key: "portals", label: "Customer Portal", description: "Self-service portal for approved accounts to view invoices and updates.", providers: "TS-Flow Tenant Portal" },
+const CHANNEL_CATALOG: Array<{ key: CrmChannelConnection["channel_key"]; label: string; description: string }> = [
+  { key: "email", label: "Email (SMTP / IMAP)", description: "Sync inbound replies and send workflow or record emails from your domain." },
+  { key: "telephony", label: "Telephony & VoIP", description: "Click-to-call logging and call recording references on leads and deals." },
+  { key: "sms", label: "Notification SMS", description: "Send automated appointment and follow-up SMS alerts." },
+  { key: "messaging", label: "Business Messaging", description: "Capture WhatsApp Business inquiries directly into CRM conversations." },
+  { key: "chat", label: "Live Chat", description: "Embed website chat and convert visitor threads into leads." },
+  { key: "social", label: "Social Monitoring", description: "Track brand mentions and link inquiries to contact records." },
+  { key: "portals", label: "Customer Portal", description: "Self-service portal for approved accounts to view invoices and updates." },
 ];
 
 const WEBHOOK_EVENTS = ["lead.created", "lead.updated", "lead.status_changed", "contact.created", "contact.updated", "deal.created", "deal.updated", "deal.stage_changed"];
@@ -144,13 +144,8 @@ const DATA_MODEL_SUMMARY = [
 function MigrationPendingNotice({ label }: { label: string }) {
   return (
     <Card className="flex items-start gap-3 border-amber-300/60 bg-amber-50/70 p-4 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-100">
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-      <div>
-        <p className="font-medium">{label} requires database migration</p>
-        <p className="mt-0.5 text-xs opacity-90">
-          The additive SQL migration <code className="rounded bg-black/5 px-1 py-0.5">20261225102000_crm_phase7_automation_process_data_devhub.sql</code> is ready in the repository and awaiting review/application before live writes are enabled.
-        </p>
-      </div>
+      <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <p>{label} can’t be used yet. Ask your administrator to finish the CRM update.</p>
     </Card>
   );
 }
@@ -161,32 +156,29 @@ export default function CrmSetup() {
 }
 
 function CrmSetupContent() {
-  const { companyId, user } = useAuth();
+  const { companyId, user, roles } = useAuth();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const paramSection = searchParams.get("section") as SetupTab | null;
-  const initialTab: SetupTab = paramSection && VALID_SECTIONS.has(paramSection) ? paramSection : "home";
-
-  const [tab, setTabState] = useState<SetupTab>(initialTab);
+  const tab: SetupTab = paramSection && VALID_SECTIONS.has(paramSection) ? paramSection : "home";
+  const panel = searchParams.get("panel");
+  // Each Setup link opens one panel. Without a panel, the whole section shows.
+  const shows = (name: string) => !panel || panel === name;
   const [settingsSearch, setSettingsSearch] = useState("");
+  const { data: crmAccess } = useCrmAccess();
+  const isCompanyAdmin = roles.includes("company_admin");
+  const setupCategories = getSetupCategories({
+    isCompanyAdmin,
+    canManagePipelines: Boolean(crmAccess?.canManagePipelines) || isCompanyAdmin,
+    canReadCustomRecords: Boolean(crmAccess?.canReadCustomRecords),
+    canUseAccounting: isCompanyAdmin || roles.includes("finance_officer"),
+  });
+  const visibleCategories = searchSetup(setupCategories, settingsSearch);
+  const activeItem = findSetupItem(tab, panel);
 
-  useEffect(() => {
-    const s = searchParams.get("section") as SetupTab | null;
-    if (s && VALID_SECTIONS.has(s) && s !== tab) setTabState(s);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
-
-  const setTab = (next: SetupTab) => {
-    setTabState(next);
-    if (next === "home") {
-      const p = new URLSearchParams(searchParams);
-      p.delete("section");
-      setSearchParams(p, { replace: true });
-    } else {
-      const p = new URLSearchParams(searchParams);
-      p.set("section", next);
-      setSearchParams(p, { replace: true });
-    }
+  const openSection = (section: SetupTab, nextPanel?: string) => {
+    setSettingsSearch("");
+    setSearchParams(section === "home" ? {} : { section, ...(nextPanel ? { panel: nextPanel } : {}) });
   };
 
   // Phase 4 state (users / profiles / modules / fields / layouts / audit)
@@ -370,25 +362,15 @@ function CrmSetupContent() {
 
   const setupSearchResults = useMemo(() => {
     const term = settingsSearch.trim().toLowerCase();
-    if (!term) return [] as Array<{ kind: SetupTab; label: string; detail: string; moduleKey?: string; memberId?: string }>;
-    const results: Array<{ kind: SetupTab; label: string; detail: string; moduleKey?: string; memberId?: string }> = [];
-    for (const member of members.data ?? []) if (`${member.display_name ?? ""} ${member.company_role ?? ""} ${member.crm_profiles.join(" ")}`.toLowerCase().includes(term)) results.push({ kind: "users", label: member.display_name || member.user_id, detail: [member.company_role, ...member.crm_profiles].filter(Boolean).join(" · ") || "Company member", memberId: member.user_id });
-    for (const team of teams.data ?? []) if (team.name.toLowerCase().includes(term)) results.push({ kind: "users", label: team.name, detail: "CRM team" });
+    if (!term) return [] as Array<{ kind: SetupTab; panel?: string; label: string; detail: string; moduleKey?: string; memberId?: string }>;
+    const results: Array<{ kind: SetupTab; panel?: string; label: string; detail: string; moduleKey?: string; memberId?: string }> = [];
+    for (const member of members.data ?? []) if (`${member.display_name ?? ""} ${member.company_role ?? ""} ${member.crm_profiles.join(" ")}`.toLowerCase().includes(term)) results.push({ kind: "users", panel: "members", label: member.display_name || member.user_id, detail: [member.company_role, ...member.crm_profiles].filter(Boolean).join(" · ") || "Company member", memberId: member.user_id });
+    for (const team of teams.data ?? []) if (team.name.toLowerCase().includes(term)) results.push({ kind: "users", panel: "teams", label: team.name, detail: "CRM team" });
     for (const row of profileRows) if (`${row.profile} ${row.module_key} ${row.permission_key} ${row.scope}`.toLowerCase().includes(term)) results.push({ kind: "profiles", label: row.permission_key, detail: `${row.profile.replace(/_/g, " ")} · ${row.module_key} · ${row.scope}` });
-    for (const module of modules.data ?? []) if (`${module.label} ${module.module_key} ${module.description ?? ""}`.toLowerCase().includes(term)) results.push({ kind: "modules", label: module.label, detail: `Module · ${module.module_key}`, moduleKey: module.module_key });
-    for (const field of fields.data ?? []) if (`${field.label} ${field.field_key} ${field.module_key} ${field.field_type}`.toLowerCase().includes(term)) results.push({ kind: "modules", label: field.label, detail: `Field · ${field.module_key} · ${field.field_key}`, moduleKey: field.module_key });
-    for (const layout of layouts.data ?? []) if (`${layout.name} ${layout.module_key}`.toLowerCase().includes(term)) results.push({ kind: "modules", label: layout.name, detail: `Layout · ${layout.module_key}`, moduleKey: layout.module_key });
+    for (const module of modules.data ?? []) if (`${module.label} ${module.module_key} ${module.description ?? ""}`.toLowerCase().includes(term)) results.push({ kind: "modules", panel: "modules", label: module.label, detail: `Module · ${module.module_key}`, moduleKey: module.module_key });
+    for (const field of fields.data ?? []) if (`${field.label} ${field.field_key} ${field.module_key} ${field.field_type}`.toLowerCase().includes(term)) results.push({ kind: "modules", panel: "fields", label: field.label, detail: `Field · ${field.module_key} · ${field.field_key}`, moduleKey: field.module_key });
+    for (const layout of layouts.data ?? []) if (`${layout.name} ${layout.module_key}`.toLowerCase().includes(term)) results.push({ kind: "modules", panel: "fields", label: layout.name, detail: `Layout · ${layout.module_key}`, moduleKey: layout.module_key });
     for (const row of audit.data ?? []) if (`${row.action} ${row.entity_type} ${row.entity_id} ${JSON.stringify(row.after_state ?? row.before_state ?? {})}`.toLowerCase().includes(term)) results.push({ kind: "audit", label: `${row.action} · ${row.entity_type}`, detail: new Date(row.occurred_at).toLocaleString() });
-    const staticEntries: Array<{ kind: SetupTab; label: string; detail: string }> = [
-      { kind: "channels", label: "Email, Telephony & Messaging", detail: "Channels setup" },
-      { kind: "webforms", label: "Webforms", detail: "Lead & contact capture forms" },
-      { kind: "process", label: "Approval Processes", detail: "Process Management" },
-      { kind: "experience", label: "Signals & Segmentation", detail: "Experience Centre" },
-      { kind: "data", label: "Import, Export, Recycle Bin & Retention", detail: "Data Administration" },
-      { kind: "developer", label: "Webhooks, API Tokens, Variables & Data Model", detail: "Developer Hub" },
-      { kind: "audit", label: "Settings Audit History", detail: "Governance" },
-    ];
-    for (const entry of staticEntries) if (`${entry.label} ${entry.detail}`.toLowerCase().includes(term)) results.push(entry);
     return results.slice(0, 30);
   }, [audit.data, fields.data, layouts.data, members.data, modules.data, profileRows, settingsSearch, teams.data]);
 
@@ -608,6 +590,16 @@ function CrmSetupContent() {
       await qc.invalidateQueries({ queryKey: ["crm-webforms", companyId] });
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not create webform."),
+  });
+
+  const toggleApprovalProcess = useMutation({
+    mutationFn: async ({ id, active }: { id: string; active: boolean }) => {
+      if (!companyId) throw new Error("No active company.");
+      const { error } = await supabase.from("crm_approval_processes").update({ is_active: active }).eq("company_id", companyId).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm-approval-processes", companyId] }),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not update the approval process."),
   });
 
   const createApprovalProcess = useMutation({
@@ -851,247 +843,61 @@ function CrmSetupContent() {
     }
   };
 
-  // Setup Centre 9-category cards matching the Zoho Setup Centre screenshot
-  const setupCards: Array<{
-    category: string;
-    subtitle?: string;
-    icon: React.ElementType;
-    items: Array<{ label: string; onClick?: () => void; to?: string; badge?: string }>;
-  }> = [
-    {
-      category: "General",
-      icon: Settings,
-      items: [
-        { label: "Users & teams", onClick: () => setTab("users") },
-        { label: "Company Settings", to: "/app/settings" },
-        { label: "Personal Settings", to: "/app/settings" },
-        { label: "Calendar & Activities", to: "/app/crm/activities" },
-      ],
-    },
-    {
-      category: "Security Control",
-      subtitle: "Security & Governance",
-      icon: Shield,
-      items: [
-        { label: "Profiles & permissions", onClick: () => setTab("profiles") },
-        { label: "Teams & Sharing", onClick: () => setTab("users") },
-        { label: "MFA & Sessions", to: "/app/settings" },
-        { label: "Settings audit history", onClick: () => setTab("audit") },
-      ],
-    },
-    {
-      category: "Channels",
-      icon: MessageSquare,
-      items: [
-        { label: "Email (SMTP / IMAP)", onClick: () => setTab("channels"), badge: "Setup" },
-        { label: "Telephony", onClick: () => setTab("channels"), badge: "Setup" },
-        { label: "Business Messaging", onClick: () => setTab("channels") },
-        { label: "Notification SMS", onClick: () => setTab("channels") },
-        { label: "Webforms", onClick: () => setTab("webforms") },
-        { label: "Social & Chat", onClick: () => setTab("channels") },
-        { label: "Customer Portal", onClick: () => setTab("channels") },
-      ],
-    },
-    {
-      category: "Customization",
-      icon: LayoutGrid,
-      items: [
-        { label: "Modules, fields & layouts", onClick: () => setTab("modules") },
-        { label: "Pipelines & Stages", to: "/app/crm/pipelines" },
-        { label: "Custom Records", to: "/app/crm/custom-modules" },
-        { label: "Reports & Dashboards", to: "/app/crm/reports" },
-      ],
-    },
-    {
-      category: "Automation",
-      icon: Workflow,
-      items: [
-        { label: "Workflow Rules", to: "/app/crm/automation" },
-        { label: "Assignment Rules", to: "/app/crm/automation" },
-        { label: "Scoring Rules", to: "/app/crm/automation" },
-        { label: "Run History", to: "/app/crm/automation" },
-      ],
-    },
-    {
-      category: "Process Management",
-      icon: GitMerge,
-      items: [
-        { label: "Approval Processes", onClick: () => setTab("process") },
-        { label: "Pending Approvals Queue", onClick: () => setTab("process") },
-        { label: "Pipeline Transition Rules", to: "/app/crm/pipelines" },
-      ],
-    },
-    {
-      category: "Experience Centre",
-      icon: Sparkles,
-      items: [
-        { label: "Signals & Alerts", onClick: () => setTab("experience") },
-        { label: "Segmentation", onClick: () => setTab("experience") },
-        { label: "Notifications Preferences", onClick: () => setTab("experience") },
-      ],
-    },
-    {
-      category: "Data Administration",
-      icon: Database,
-      items: [
-        { label: "Import CSV", onClick: () => setTab("data") },
-        { label: "Export Records", onClick: () => setTab("data") },
-        { label: "Recycle Bin", onClick: () => setTab("data") },
-        { label: "Retention Policies", onClick: () => setTab("data") },
-      ],
-    },
-    {
-      category: "Developer Hub",
-      icon: Code2,
-      items: [
-        { label: "Webhooks & Deliveries", onClick: () => setTab("developer") },
-        { label: "API Tokens", onClick: () => setTab("developer") },
-        { label: "Organization Variables", onClick: () => setTab("developer") },
-        { label: "Data Model", onClick: () => setTab("developer") },
-        { label: "API Reference", to: "/api-docs" },
-      ],
-    },
-  ];
+  const openResult = (result: (typeof setupSearchResults)[number]) => {
+    openSection(result.kind, result.panel);
+    if (result.moduleKey) {
+      setFieldModule(result.moduleKey);
+      setRecordModule(result.moduleKey);
+    }
+    if (result.memberId) setSelectedMember(result.memberId);
+  };
 
   return (
     <div className="min-h-full">
-      <PageHeader title="CRM Setup Centre" description="Manage CRM access, channels, customization, automation, governance, data administration, and developer integrations." />
-      <CrmNavigation />
+      <CrmSetupHeader home={tab === "home"} search={settingsSearch} onSearchChange={setSettingsSearch} onBackToSetup={() => openSection("home")} />
 
-      <div className="space-y-5 p-6">
-        {/* Global Setup Search Bar */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="relative w-full max-w-lg space-y-2">
-            <Label htmlFor="crm-settings-search">Search loaded CRM settings</Label>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                id="crm-settings-search"
-                className="pl-9"
-                placeholder="Search users, teams, permissions, modules, fields, layouts, audit…"
-                value={settingsSearch}
-                onChange={(event) => setSettingsSearch(event.target.value)}
-              />
-            </div>
-          </div>
-          {tab !== "home" && (
-            <Button variant="outline" size="sm" onClick={() => setTab("home")}>
-              <ArrowLeft className="mr-1.5 h-4 w-4" />
-              All Setup categories
-            </Button>
+      {settingsSearch.trim() || tab === "home" ? (
+        <div className="space-y-5 px-4 pb-10 pt-5 md:px-8">
+          {visibleCategories.length > 0 && <CrmSetupGrid categories={visibleCategories} onOpen={() => setSettingsSearch("")} />}
+          {settingsSearch.trim() && (setupSearchResults.length > 0 || visibleCategories.length === 0) && (
+            <Card className="space-y-2 p-4">
+              <h2 className="text-sm font-semibold">Matching settings</h2>
+              {setupSearchResults.length ? (
+                setupSearchResults.map((result, index) => (
+                  <button
+                    key={`${result.kind}-${result.label}-${index}`}
+                    type="button"
+                    className="flex w-full items-center justify-between gap-3 rounded border px-3 py-2 text-left text-sm hover:bg-muted/50"
+                    onClick={() => openResult(result)}
+                  >
+                    <span className="min-w-0 break-words font-medium">
+                      {result.label}
+                      <span className="ml-2 font-normal text-muted-foreground">{result.detail}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{SETUP_SECTION_TITLES[result.kind]}</span>
+                  </button>
+                ))
+              ) : (
+                <p className="text-sm text-muted-foreground">No matches in the settings currently loaded for this company.</p>
+              )}
+            </Card>
           )}
         </div>
-
-        {/* Live Search Results */}
-        {settingsSearch.trim() && (
-          <Card className="space-y-2 p-4">
-            <h2 className="text-sm font-semibold">Matching settings</h2>
-            {setupSearchResults.length ? (
-              setupSearchResults.map((result, index) => (
-                <button
-                  key={`${result.kind}-${result.label}-${index}`}
-                  type="button"
-                  className="flex w-full items-center justify-between gap-3 rounded border px-3 py-2 text-left text-sm hover:bg-muted/50"
-                  onClick={() => {
-                    setTab(result.kind);
-                    if (result.moduleKey) {
-                      setFieldModule(result.moduleKey);
-                      setRecordModule(result.moduleKey);
-                    }
-                    if (result.memberId) setSelectedMember(result.memberId);
-                  }}
-                >
-                  <span className="font-medium">
-                    {result.label}
-                    <span className="ml-2 font-normal text-muted-foreground">{result.detail}</span>
-                  </span>
-                  <span className="text-xs capitalize text-muted-foreground">{result.kind}</span>
-                </button>
-              ))
-            ) : (
-              <p className="text-sm text-muted-foreground">No matches in the settings currently loaded for this company.</p>
-            )}
-          </Card>
-        )}
-
-        {/* Quick core tab bar preserving Phase 4 tablist & Governance label */}
-        <div role="tablist" aria-label="CRM setup sections" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Card className="space-y-2 p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">General</p>
-            <Button role="tab" aria-selected={tab === "users"} variant={tab === "users" ? "default" : "outline"} size="sm" className="w-full justify-start" onClick={() => setTab("users")}>
-              Users & teams
-            </Button>
-          </Card>
-          <Card className="space-y-2 p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Security</p>
-            <Button role="tab" aria-selected={tab === "profiles"} variant={tab === "profiles" ? "default" : "outline"} size="sm" className="w-full justify-start" onClick={() => setTab("profiles")}>
-              Profiles & permissions
-            </Button>
-          </Card>
-          <Card className="space-y-2 p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Customization</p>
-            <Button role="tab" aria-selected={tab === "modules"} variant={tab === "modules" ? "default" : "outline"} size="sm" className="w-full justify-start" onClick={() => setTab("modules")}>
-              Modules, fields & layouts
-            </Button>
-          </Card>
-          <Card className="space-y-2 p-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Governance</p>
-            <Button role="tab" aria-selected={tab === "audit"} variant={tab === "audit" ? "default" : "outline"} size="sm" className="w-full justify-start" onClick={() => setTab("audit")}>
-              Settings audit history
-            </Button>
-          </Card>
+      ) : (
+      <div className="flex items-start gap-6 px-4 pb-10 pt-5 md:px-8">
+        <CrmSetupMenu categories={setupCategories} activeId={activeItem?.id} />
+        <div className="min-w-0 flex-1 space-y-5">
+        <div>
+          <h2 className="text-xl font-semibold">{activeItem?.label ?? SETUP_SECTION_TITLES[tab]}</h2>
+          {activeItem && <p className="mt-0.5 text-sm text-muted-foreground">{activeItem.description}</p>}
         </div>
-
-        {/* 9-CATEGORY SETUP CENTRE GRID (HOME) */}
-        {tab === "home" && (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {setupCards.map((card) => {
-              const Icon = card.icon;
-              return (
-                <Card key={card.category} className="overflow-hidden">
-                  <div className="flex items-center gap-2.5 border-b bg-muted/40 px-4 py-3">
-                    <Icon className="h-4 w-4 text-primary" />
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-semibold">{card.category}</h2>
-                      {card.subtitle && <p className="text-[11px] text-muted-foreground">{card.subtitle}</p>}
-                    </div>
-                  </div>
-                  <ul className="divide-y divide-border/50 p-2">
-                    {card.items.map((item) => (
-                      <li key={item.label}>
-                        {item.to ? (
-                          <Link
-                            to={item.to}
-                            className="flex items-center justify-between rounded-md px-3 py-2 text-sm text-foreground/90 transition-colors hover:bg-muted/60 hover:text-primary"
-                          >
-                            <span>{item.label}</span>
-                            {item.badge && <Badge variant="outline" className="text-[10px]">{item.badge}</Badge>}
-                          </Link>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={item.onClick}
-                            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm text-foreground/90 transition-colors hover:bg-muted/60 hover:text-primary"
-                          >
-                            <span>{item.label}</span>
-                            {item.badge && <Badge variant="outline" className="text-[10px]">{item.badge}</Badge>}
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
-              );
-            })}
-          </div>
-        )}
 
         {/* USERS & TEAMS */}
         {tab === "users" && (
           <>
-            <Card className="space-y-4 p-5">
+            {shows("members") && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">Assign a CRM profile</h2>
-              <p className="text-sm text-muted-foreground">Company role access remains separate. Assignments are checked by Supabase and cannot grant other product access.</p>
+              <p className="text-sm text-muted-foreground">Company role access remains separate. A CRM profile never gives access to invoicing or accounting.</p>
               <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
                 <div className="space-y-2">
                   <Label>Active company member</Label>
@@ -1120,9 +926,9 @@ function CrmSetupContent() {
                 <Button disabled={assign.isPending || !selectedMember} onClick={() => assign.mutate()}>Assign profile</Button>
               </div>
               {members.isError && <p role="alert" className="text-sm text-destructive">{members.error.message}</p>}
-            </Card>
+            </Card>)}
 
-            <Card className="overflow-x-auto">
+            {shows("members") && (<Card className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="border-b bg-muted/30 text-left text-xs uppercase text-muted-foreground">
                   <tr>
@@ -1154,9 +960,9 @@ function CrmSetupContent() {
                   })}
                 </tbody>
               </table>
-            </Card>
+            </Card>)}
 
-            <Card className="space-y-4 p-5">
+            {shows("teams") && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">CRM teams and team scope</h2>
               <p className="text-sm text-muted-foreground">Team scoped profiles only see and manage records owned by a member of one of their CRM teams.</p>
               <div className="flex flex-wrap gap-2">
@@ -1196,7 +1002,7 @@ function CrmSetupContent() {
                   );
                 })}
               </div>
-            </Card>
+            </Card>)}
           </>
         )}
 
@@ -1249,12 +1055,11 @@ function CrmSetupContent() {
                         </Badge>
                       </div>
                       <p className="text-sm text-muted-foreground">{ch.description}</p>
-                      <p className="text-xs text-muted-foreground">Supported providers: {ch.providers}</p>
                     </div>
                     <div className="border-t pt-3 text-xs text-muted-foreground">
                       {status === "connected" && row?.provider_name
                         ? `Connected via ${row.provider_name}`
-                        : "Server-side provider credentials are required in deployment environment variables before outbound/inbound sync activates. No messages are simulated."}
+                        : "Not connected. TS-Flow doesn’t send or receive through this channel yet."}
                     </div>
                   </Card>
                 );
@@ -1330,7 +1135,7 @@ function CrmSetupContent() {
         )}
 
         {/* CUSTOMIZATION: MODULES, FIELDS & LAYOUTS (D6 FIXED) */}
-        {tab === "modules" && fieldModule && (
+        {tab === "modules" && shows("fields") && fieldModule && (
           <Card className="space-y-4 p-5">
             <h2 className="font-semibold">Saved layout and field access</h2>
             <div className="max-w-sm space-y-2">
@@ -1375,7 +1180,7 @@ function CrmSetupContent() {
 
         {tab === "modules" && (
           <div className="space-y-5">
-            {(fields.data ?? []).some((field) => field.module_key === fieldModule && field.is_archived) && (
+            {shows("fields") && (fields.data ?? []).some((field) => field.module_key === fieldModule && field.is_archived) && (
               <Card className="space-y-3 p-5">
                 <h2 className="font-semibold">Archived fields</h2>
                 <p className="text-sm text-muted-foreground">Archived fields are hidden from record forms. Existing values remain stored and can be restored.</p>
@@ -1388,7 +1193,7 @@ function CrmSetupContent() {
               </Card>
             )}
 
-            <Card className="space-y-4 p-5">
+            {shows("modules") && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">Custom modules</h2>
               <div className="flex flex-wrap gap-3">
                 <Input aria-label="Custom module name" placeholder="Module name" value={moduleLabel} onChange={(e) => setModuleLabel(e.target.value)} className="max-w-sm" />
@@ -1404,9 +1209,9 @@ function CrmSetupContent() {
                   </span>
                 ))}
               </div>
-            </Card>
+            </Card>)}
 
-            <Card className="space-y-4 p-5">
+            {shows("fields") && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">Field definitions and layout</h2>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
@@ -1465,10 +1270,11 @@ function CrmSetupContent() {
                   </div>
                 ))}
               </div>
-            </Card>
+            </Card>)}
 
-            <Card className="space-y-4 p-5">
+            {shows("fields") && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">Edit fields and arrange layout</h2>
+              {orderedModuleFields.length === 0 && <p className="text-sm text-muted-foreground">{fieldModule ? "This module has no fields yet. Add one above." : "Choose a module above to see its fields."}</p>}
               {orderedModuleFields.map((field, index) => (
                 <div key={field.id} className="flex flex-wrap items-center gap-2 rounded border p-2">
                   <Input
@@ -1492,9 +1298,9 @@ function CrmSetupContent() {
                   </Button>
                 </div>
               ))}
-            </Card>
+            </Card>)}
 
-            <Card className="space-y-4 p-5">
+            {shows("modules") && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">Create and use module records</h2>
               <div className="max-w-sm space-y-2">
                 <Label>Module</Label>
@@ -1543,7 +1349,7 @@ function CrmSetupContent() {
                   </div>
                 </>
               )}
-            </Card>
+            </Card>)}
           </div>
         )}
 
@@ -1554,7 +1360,7 @@ function CrmSetupContent() {
               <MigrationPendingNotice label="Approval processes" />
             ) : (
               <>
-                <Card className="space-y-4 p-5">
+                {shows("processes") && (<Card className="space-y-4 p-5">
                   <div>
                     <h2 className="font-semibold">Create approval process</h2>
                     <p className="text-xs text-muted-foreground">Deals at or above the threshold cannot be marked won, and leads cannot be converted, until the approver signs off. Nobody can approve their own request.</p>
@@ -1581,9 +1387,30 @@ function CrmSetupContent() {
                   <Button size="sm" disabled={createApprovalProcess.isPending || apName.trim().length < 2 || !apApprover} onClick={() => createApprovalProcess.mutate()}>
                     <Plus className="mr-1.5 h-4 w-4" /> Create process
                   </Button>
-                </Card>
+                </Card>)}
 
-                <Card className="overflow-x-auto">
+                {shows("processes") && <Card className="divide-y">
+                  <h3 className="p-4 font-semibold">Your approval processes</h3>
+                  {(approvalProcessesQuery.data?.rows ?? []).map((process) => {
+                    const approver = (members.data ?? []).find((member) => member.user_id === process.approver_user_id);
+                    return (
+                      <div key={process.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">{process.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {process.module_key === "leads" ? "Leads" : "Deals"}
+                            {process.threshold_amount != null && ` of ${Number(process.threshold_amount).toLocaleString()} or more`}
+                            {` · Approved by ${approver?.display_name || "a team member"}`}
+                          </p>
+                        </div>
+                        <Switch checked={process.is_active} disabled={toggleApprovalProcess.isPending} onCheckedChange={(active) => toggleApprovalProcess.mutate({ id: process.id, active })} aria-label={`Use approval process ${process.name}`} />
+                      </div>
+                    );
+                  })}
+                  {approvalProcessesQuery.data?.rows.length === 0 && <p className="px-4 py-6 text-center text-sm text-muted-foreground">No approval processes yet. Create one above.</p>}
+                </Card>}
+
+                {shows("requests") && (<Card className="overflow-x-auto">
                   <div className="p-4"><h3 className="font-semibold">Pending & recent approval requests</h3></div>
                   <table className="w-full text-sm">
                     <thead className="border-y bg-muted/30 text-left text-xs uppercase text-muted-foreground">
@@ -1623,30 +1450,9 @@ function CrmSetupContent() {
                       )}
                     </tbody>
                   </table>
-                </Card>
+                </Card>)}
               </>
             )}
-          </div>
-        )}
-
-        {/* EXPERIENCE CENTRE */}
-        {tab === "experience" && (
-          <div className="grid gap-4 md:grid-cols-3">
-            <Card className="space-y-2 p-5">
-              <h3 className="font-semibold">Signals & Alerts</h3>
-              <p className="text-sm text-muted-foreground">Real-time in-app notifications are powered by <code className="rounded bg-muted px-1">crm_in_app_notifications</code> and surfaced in the top-bar bell menu.</p>
-              <Badge variant="outline">Active in workspace header</Badge>
-            </Card>
-            <Card className="space-y-2 p-5">
-              <h3 className="font-semibold">Segmentation</h3>
-              <p className="text-sm text-muted-foreground">Use saved views and persistent filter sidebars on Leads, Contacts, Deals, and Activities to segment records by owner, stage, source, and activity health.</p>
-              <Button variant="outline" size="sm" asChild><Link to="/app/crm/leads">Open Leads Filters</Link></Button>
-            </Card>
-            <Card className="space-y-2 p-5">
-              <h3 className="font-semibold">Customer Experience</h3>
-              <p className="text-sm text-muted-foreground">Canonical customer accounts include a 360° CRM Account view with contacts, deals, activities, notes, attachments, and role-gated invoice summaries.</p>
-              <Button variant="outline" size="sm" asChild><Link to="/app/crm/accounts">Open CRM Accounts</Link></Button>
-            </Card>
           </div>
         )}
 
@@ -1656,7 +1462,7 @@ function CrmSetupContent() {
             {importJobsQuery.data?.migrationPending && <MigrationPendingNotice label="Data administration logs & policies" />}
 
             {/* CSV Import Wizard */}
-            <Card className="space-y-4 p-5">
+            {shows("import") && (<Card className="space-y-4 p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="flex items-center gap-2 font-semibold"><FileSpreadsheet className="h-4 w-4 text-primary" /> CSV Import Wizard</h2>
@@ -1708,10 +1514,10 @@ function CrmSetupContent() {
                   {importErrors.map((e) => <li key={e.row}><span className="font-medium">Row {e.row}:</span> {e.error}</li>)}
                 </ul>
               )}
-            </Card>
+            </Card>)}
 
             {/* Export Records */}
-            <Card className="space-y-3 p-5">
+            {shows("export") && (<Card className="space-y-3 p-5">
               <h2 className="flex items-center gap-2 font-semibold"><Download className="h-4 w-4 text-primary" /> Export CRM Data</h2>
               <p className="text-xs text-muted-foreground">Exports are scoped strictly by your authenticated tenant permissions (up to 500 records per download).</p>
               <div className="flex flex-wrap gap-2">
@@ -1719,10 +1525,10 @@ function CrmSetupContent() {
                 <Button variant="outline" size="sm" onClick={() => void handleExportModule("contacts")}>Export Contacts CSV</Button>
                 <Button variant="outline" size="sm" onClick={() => void handleExportModule("deals")}>Export Deals CSV</Button>
               </div>
-            </Card>
+            </Card>)}
 
             {/* Recycle Bin */}
-            <Card className="overflow-x-auto">
+            {shows("recycle") && (<Card className="overflow-x-auto">
               <div className="p-4"><h2 className="flex items-center gap-2 font-semibold"><RotateCcw className="h-4 w-4 text-primary" /> Recycle Bin</h2></div>
               <table className="w-full text-sm">
                 <thead className="border-y bg-muted/30 text-left text-xs uppercase text-muted-foreground">
@@ -1751,10 +1557,10 @@ function CrmSetupContent() {
                   )}
                 </tbody>
               </table>
-            </Card>
+            </Card>)}
 
             {/* Retention Policies */}
-            <Card className="space-y-3 p-5">
+            {shows("retention") && (<Card className="space-y-3 p-5">
               <h2 className="font-semibold">Data Retention Policies</h2>
               <p className="text-xs text-muted-foreground">Runs every night for the rules you switch on. Leads, deals and activities are never removed automatically.</p>
               <div className="grid gap-3 md:grid-cols-2">
@@ -1785,7 +1591,7 @@ function CrmSetupContent() {
                   );
                 })}
               </div>
-            </Card>
+            </Card>)}
           </div>
         )}
 
@@ -1795,7 +1601,7 @@ function CrmSetupContent() {
             {webhooksQuery.data?.migrationPending && <MigrationPendingNotice label="Developer Hub tables" />}
 
             {/* Webhooks */}
-            <Card className="space-y-4 p-5">
+            {shows("webhooks") && (<Card className="space-y-4 p-5">
               <div>
                 <h2 className="flex items-center gap-2 font-semibold"><Webhook className="h-4 w-4 text-primary" /> Webhooks</h2>
                 <p className="text-xs text-muted-foreground">Changes are sent as signed HTTPS POST requests, usually within a minute, and retried up to 6 times. Verify the X-TSFlow-Signature header with the signing secret.</p>
@@ -1848,10 +1654,10 @@ function CrmSetupContent() {
                   <code className="break-all font-mono">{webhookSecretOnce}</code>
                 </div>
               )}
-            </Card>
+            </Card>)}
 
             {/* API Tokens */}
-            <Card className="space-y-4 p-5">
+            {shows("tokens") && (<Card className="space-y-4 p-5">
               <div>
                 <h2 className="flex items-center gap-2 font-semibold"><KeyRound className="h-4 w-4 text-primary" /> API Tokens</h2>
                 <p className="text-xs text-muted-foreground">Shown once. Use it as a Bearer token on GET /api/crm/leads, /contacts or /deals (crm.read) and POST /api/crm/leads (crm.write).</p>
@@ -1897,10 +1703,10 @@ function CrmSetupContent() {
                   </div>
                 ))}
               </div>
-            </Card>
+            </Card>)}
 
             {/* Org Variables */}
-            <Card className="space-y-4 p-5">
+            {shows("variables") && (<Card className="space-y-4 p-5">
               <h2 className="font-semibold">Organization Variables</h2>
               <div className="grid gap-3 md:grid-cols-3">
                 <Input placeholder="VAR_KEY (e.g. DEFAULT_REGION)" value={varKey} onChange={(e) => setVarKey(e.target.value)} />
@@ -1918,10 +1724,10 @@ function CrmSetupContent() {
                   </div>
                 ))}
               </div>
-            </Card>
+            </Card>)}
 
             {/* Data Model */}
-            <Card className="overflow-x-auto">
+            {shows("model") && (<Card className="overflow-x-auto">
               <div className="p-4"><h2 className="font-semibold">CRM Data Model Overview</h2></div>
               <table className="w-full text-sm">
                 <thead className="border-y bg-muted/30 text-left text-xs uppercase text-muted-foreground">
@@ -1939,7 +1745,7 @@ function CrmSetupContent() {
                   ))}
                 </tbody>
               </table>
-            </Card>
+            </Card>)}
           </div>
         )}
 
@@ -1947,7 +1753,7 @@ function CrmSetupContent() {
         {tab === "audit" && (
           <Card className="overflow-x-auto">
             <div className="p-5">
-              <h2 className="font-semibold">CRM settings audit history</h2>
+              <h2 className="font-semibold">Settings audit history</h2>
               <p className="mt-1 text-sm text-muted-foreground">Append-only history of CRM access, team and customization changes.</p>
             </div>
             {audit.isLoading && <p className="px-5 pb-4 text-sm text-muted-foreground">Loading audit events…</p>}
@@ -1977,7 +1783,9 @@ function CrmSetupContent() {
             </table>
           </Card>
         )}
+        </div>
       </div>
+      )}
 
       {/* D6: Rename Module Radix Dialog */}
       <Dialog open={Boolean(renameTarget)} onOpenChange={(open) => !open && setRenameTarget(null)}>

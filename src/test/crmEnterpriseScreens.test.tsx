@@ -86,6 +86,39 @@ describe("CRM approvals panel", () => {
   });
 });
 
+describe("CRM setup: home", () => {
+  it("lists every category, searches them and opens one setting at a time", async () => {
+    db.tables.crm_recycle_bin = [];
+    open(<CrmSetup />);
+    for (const title of ["General", "Security Control", "Channels", "Customization", "Automation", "Process Management", "Data Administration", "Developer Hub"]) {
+      expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    }
+    fireEvent.change(screen.getByRole("textbox", { name: "Search Setup" }), { target: { value: "csv upload" } });
+    expect(screen.queryByRole("link", { name: "Webforms" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Import" }));
+    expect(await screen.findByText("CSV Import Wizard")).toBeInTheDocument();
+    expect(screen.queryByText("Data Retention Policies")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Setup" })).getByRole("link", { name: "Import" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Back to all settings" }));
+    expect(screen.getByRole("heading", { name: "Customization" })).toBeInTheDocument();
+  });
+
+  it("hides settings the person cannot use", () => {
+    db.admin = false;
+    open(<CrmSetup />);
+    expect(screen.getByRole("link", { name: "Workflow rules" })).toHaveAttribute("href", "/app/crm/automation?tab=workflows");
+    for (const name of ["Users", "Pipelines and stages", "Accounting setup"]) expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+  });
+
+  it("lists approval processes and switches one off", async () => {
+    db.tables.crm_approval_processes = [{ id: "p1", name: "Big deals", module_key: "deals", approver_user_id: "u2", threshold_amount: 500000, is_active: true }];
+    open(<CrmSetup />, "/?section=process&panel=processes");
+    expect(await screen.findByText(/Deals of 500,000 or more · Approved by Bola/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "Use approval process Big deals" }));
+    await waitFor(() => expect(writes("crm_approval_processes")[0]).toMatchObject({ op: "update", payload: { is_active: false }, filters: [["eq:company_id", "co"], ["eq:id", "p1"]] }));
+  });
+});
+
 describe("CRM setup: developer hub", () => {
   it("registers a webhook and shows its signing secret once", async () => {
     db.rpcs.crm_rotate_webhook_secret = "whsec_shown_once";

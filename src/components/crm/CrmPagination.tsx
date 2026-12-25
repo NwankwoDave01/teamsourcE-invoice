@@ -24,7 +24,7 @@ export function CrmPagination({
   return (
     <div className="flex flex-col gap-3 border-t border-border px-5 py-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
       <div className="flex flex-wrap items-center gap-3">
-        <span aria-live="polite">Showing {firstRow}–{lastRow} of {totalCount}</span>
+        <span aria-live="polite">Total records <span className="font-semibold tabular-nums text-foreground">{totalCount}</span></span>
         <label className="flex items-center gap-2">
           <span>Rows</span>
           <Select value={String(safePageSize)} onValueChange={(value) => { onPageSizeChange(Number(value)); onPageChange(1); }}>
@@ -36,6 +36,7 @@ export function CrmPagination({
         </label>
       </div>
       <div className="flex items-center gap-2">
+        <span className="mr-1 tabular-nums">{firstRow}–{lastRow}</span>
         <Button type="button" size="sm" variant="outline" disabled={currentPage <= 1} onClick={() => onPageChange(currentPage - 1)}>Previous</Button>
         <span className="min-w-20 text-center tabular-nums">Page {currentPage} of {pageCount}</span>
         <Button type="button" size="sm" variant="outline" disabled={currentPage >= pageCount} onClick={() => onPageChange(currentPage + 1)}>Next</Button>

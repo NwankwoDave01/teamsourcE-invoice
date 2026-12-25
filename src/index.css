@@ -136,7 +136,7 @@
     padding: 1.5rem 2rem;
   }
   [data-sidebar="menu-button"] {
-    min-height: 2.5rem;
+    min-height: 2.25rem;
   }
   [data-sidebar="menu-button"][data-active="true"] {
     background: hsl(var(--sidebar-primary));

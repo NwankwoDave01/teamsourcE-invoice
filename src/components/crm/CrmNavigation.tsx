@@ -32,6 +32,7 @@ type CrmTab = {
   end?: boolean;
 };
 
+/** The CRM menu on phones, where the sidebar is hidden. Larger screens use the sidebar and Setup. */
 export function CrmNavigation() {
   const { roles } = useAuth();
   const crmAccess = useCrmAccess();
@@ -64,7 +65,7 @@ export function CrmNavigation() {
   return (
     <nav
       aria-label="CRM sections"
-      className="relative flex items-center gap-1 overflow-x-auto border-b border-border bg-card/50 px-4 md:px-6"
+      className="relative flex items-center gap-1 overflow-x-auto border-b border-border bg-card/50 px-4 md:hidden"
     >
       {tabs.map(({ label, to, icon: Icon, end }) => (
         <NavLink

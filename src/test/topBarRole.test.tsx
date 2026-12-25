@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TopBar } from "@/components/shell/TopBar";
+import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { SidebarProvider } from "@/components/ui/sidebar";
 
 const mocks = vi.hoisted(() => ({
@@ -97,11 +98,21 @@ describe("TopBar dynamic role label", () => {
     expect(screen.getByText("Super Admin")).toBeInTheDocument();
   });
 
+  it("opens Setup from the gear for administrators and Settings for everyone else", () => {
+    const { unmount } = renderTopBar("tenant");
+    expect(screen.getByRole("link", { name: "Setup" })).toHaveAttribute("href", "/app/crm/setup");
+    unmount();
+    mocks.roles = ["staff_user"];
+    renderTopBar("tenant");
+    expect(screen.queryByRole("link", { name: "Setup" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/app/settings");
+  });
+
   it("preserves permission check: Super Admin console menu item only rendered for super admins", async () => {
     // Non-super-admin
     mocks.isSuperAdmin = false;
     mocks.roles = ["company_admin"];
-    const { unmount } = renderTopBar("tenant");
+    const { unmount } = render(<MemoryRouter><WorkspaceSwitcher /></MemoryRouter>);
     const trigger1 = screen.getByRole("button", { name: /Acme Nigeria Ltd/i });
     fireEvent.pointerDown(trigger1, { button: 0 });
     fireEvent.keyDown(trigger1, { key: "ArrowDown" });
@@ -111,7 +122,7 @@ describe("TopBar dynamic role label", () => {
     // Super-admin
     mocks.isSuperAdmin = true;
     mocks.roles = ["super_admin"];
-    renderTopBar("tenant");
+    render(<MemoryRouter><WorkspaceSwitcher /></MemoryRouter>);
     const trigger2 = screen.getByRole("button", { name: /Acme Nigeria Ltd/i });
     fireEvent.pointerDown(trigger2, { button: 0 });
     fireEvent.keyDown(trigger2, { key: "ArrowDown" });
