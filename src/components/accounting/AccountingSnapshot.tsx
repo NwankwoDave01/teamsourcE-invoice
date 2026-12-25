@@ -52,7 +52,7 @@ export function AccountingSnapshot() {
       ["Payables open", apTotals.length ? apTotals.map((t) => `${t.currency} ${fmt(t.total, d)}`).join(" · ") : "None open"],
     ];
     body = (
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         {tiles.map(([label, value]) => (
           <div key={label} className="rounded-md border border-border p-3">
             <p className="text-xs text-muted-foreground">{label}</p>
