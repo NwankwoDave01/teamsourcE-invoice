@@ -17,7 +17,8 @@ export function CrmRecordLayout({ backTo, backLabel, title, badges, actions, fac
   actions?: ReactNode;
   facts: CrmFact[];
   stageBar?: ReactNode;
-  next: ReactNode;
+  /** Left out for records that have no activities. */
+  next?: ReactNode;
   tabs: Array<{ value: string; label: string; content: ReactNode }>;
   /** Details and related records. */
   children: ReactNode;
@@ -48,7 +49,7 @@ export function CrmRecordLayout({ backTo, backLabel, title, badges, actions, fac
       </header>
       {/* Next activity leads on small screens and tops the right-hand column on large ones. */}
       <main className="grid gap-5 p-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[auto_1fr]">
-        <div className="min-w-0 lg:col-start-2">{next}</div>
+        {next && <div className="min-w-0 lg:col-start-2">{next}</div>}
         <div className="min-w-0 space-y-5 lg:col-start-1 lg:row-span-2 lg:row-start-1">{children}</div>
         <Tabs defaultValue={tabs[0]?.value} className="min-w-0 space-y-3 lg:col-start-2">
           <TabsList className="h-auto flex-wrap justify-start">

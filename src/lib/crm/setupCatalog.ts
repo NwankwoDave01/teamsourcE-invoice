@@ -80,10 +80,9 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     icon: LayoutGrid,
     tone: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
     items: [
-      { id: "modules", label: "Custom modules", description: "Create your own record types, such as Projects.", section: "modules", panel: "modules", keywords: "module record type object" },
-      { id: "fields", label: "Fields and layouts", description: "Add your own fields to leads, contacts and deals.", section: "modules", panel: "fields", keywords: "custom field layout permission required pick list dropdown extra details" },
+      { id: "modules", label: "Custom modules", description: "Create your own record types, such as Projects, and choose their menu name and icon.", section: "modules", panel: "modules", keywords: "module record type object" },
+      { id: "fields", label: "Fields", description: "Add your own fields to leads, contacts, deals and custom modules.", section: "modules", panel: "fields", keywords: "custom field layout permission required pick list dropdown extra details" },
       { id: "pipelines", label: "Pipelines and stages", description: "The steps a deal goes through, and stage rules.", to: "/app/crm/pipelines", keywords: "deal stage sales process", allowed: (a) => a.canManagePipelines },
-      { id: "records", label: "Custom records", description: "View and add records in your custom modules.", to: "/app/crm/custom-modules", keywords: "module data", allowed: (a) => a.canReadCustomRecords },
     ],
   },
   {
@@ -113,7 +112,7 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     items: [
       { id: "import", label: "Import", description: "Bring in leads or contacts from a CSV file.", section: "data", panel: "import", keywords: "csv upload excel spreadsheet" },
       { id: "export", label: "Export", description: "Download leads, contacts or deals.", section: "data", panel: "export", keywords: "csv download backup" },
-      { id: "recycle-bin", label: "Recycle bin", description: "Restore deleted notes.", section: "data", panel: "recycle", keywords: "deleted undo restore" },
+      { id: "recycle-bin", label: "Recycle bin", description: "Restore deleted notes and custom module records.", section: "data", panel: "recycle", keywords: "deleted undo restore" },
       { id: "retention", label: "Data retention", description: "Clean up old records automatically.", section: "data", panel: "retention", keywords: "compliance delete archive" },
     ],
   },

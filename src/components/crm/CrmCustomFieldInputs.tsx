@@ -7,13 +7,15 @@ import type { CrmCustomFieldDraft, CrmRecordField } from "@/lib/crm/customFields
 
 const EMPTY = "__empty__";
 
-export function CrmCustomFieldInputs({ fields, draft, isLoading, isError, onRetry, onChange }: {
+export function CrmCustomFieldInputs({ fields, draft, isLoading, isError, onRetry, onChange, isWholeForm = false }: {
   fields: CrmRecordField[];
   draft: CrmCustomFieldDraft;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
   onChange: (key: string, value: string) => void;
+  /** These fields are the form itself, not extra details below other ones. */
+  isWholeForm?: boolean;
 }) {
   if (isError) {
     return (
@@ -26,8 +28,8 @@ export function CrmCustomFieldInputs({ fields, draft, isLoading, isError, onRetr
   if (isLoading) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading more details</p>;
   if (fields.length === 0) return null;
   return (
-    <fieldset className="border-t pt-4">
-      <legend className="float-left mb-3 w-full text-sm font-semibold">More details</legend>
+    <fieldset className={isWholeForm ? undefined : "border-t pt-4"}>
+      <legend className={isWholeForm ? "sr-only" : "float-left mb-3 w-full text-sm font-semibold"}>{isWholeForm ? "Details" : "More details"}</legend>
       <div className="clear-both grid gap-4 sm:grid-cols-2">
         {fields.map((field) => {
           const id = `crm-custom-${field.field_key}`;

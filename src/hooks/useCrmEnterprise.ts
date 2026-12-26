@@ -53,6 +53,8 @@ export type CrmRecordLink = {
   contactId?: string | null;
   customerId?: string | null;
   dealId?: string | null;
+  /** A record in one of the company's own modules. */
+  customRecordId?: string | null;
 };
 
 export function useCrmFacetCounts(moduleKey: CrmModuleKey, enabled = true) {
@@ -377,9 +379,9 @@ export function useCrmAnalyticsReport(params: {
 // ---------------------------------------------------------------------------
 export function useCrmNotes(link: CrmRecordLink, enabled = true) {
   const { companyId, user } = useAuth();
-  const hasLink = Boolean(link.leadId || link.contactId || link.customerId || link.dealId);
+  const hasLink = Boolean(link.leadId || link.contactId || link.customerId || link.dealId || link.customRecordId);
   return useQuery({
-    queryKey: ["crm-notes", companyId, link.leadId ?? null, link.contactId ?? null, link.customerId ?? null, link.dealId ?? null],
+    queryKey: ["crm-notes", companyId, link.leadId ?? null, link.contactId ?? null, link.customerId ?? null, link.dealId ?? null, link.customRecordId ?? null],
     enabled: Boolean(companyId && user && enabled && hasLink),
     retry: false,
     queryFn: async (): Promise<{ rows: CrmNote[]; migrationPending: boolean }> => {
@@ -389,6 +391,7 @@ export function useCrmNotes(link: CrmRecordLink, enabled = true) {
       if (link.contactId) q = q.eq("contact_id", link.contactId);
       if (link.customerId) q = q.eq("customer_id", link.customerId);
       if (link.dealId) q = q.eq("deal_id", link.dealId);
+      if (link.customRecordId) q = q.eq("custom_record_id", link.customRecordId);
       const { data, error } = await q.order("is_pinned", { ascending: false }).order("created_at", { ascending: false });
       if (error) {
         if (isMigrationMissingError(error)) return { rows: [], migrationPending: true };
@@ -415,6 +418,8 @@ export function useCreateCrmNote(link: CrmRecordLink) {
           contact_id: link.contactId ?? null,
           customer_id: link.customerId ?? null,
           deal_id: link.dealId ?? null,
+          // Left out for other records, so their notes work before the column exists.
+          ...(link.customRecordId ? { custom_record_id: link.customRecordId } : {}),
           title: input.title?.trim() || null,
           body,
           created_by: user.id,
@@ -837,6 +842,7 @@ export function useRestoreCrmRecycleBinItem() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["crm-recycle-bin", companyId] });
       qc.invalidateQueries({ queryKey: ["crm-notes", companyId] });
+      qc.invalidateQueries({ queryKey: ["crm-module-records", companyId] });
     },
   });
 }

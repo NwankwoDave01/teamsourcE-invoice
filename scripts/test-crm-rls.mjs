@@ -733,6 +733,76 @@ try {
     refused(await crmAdminA.client.from("crm_record_custom_values").insert({ company_id: companyA, module_key: "leads", record_id: own, values: {} }), "Writing the values table directly");
   });
 
+  await test("custom modules search, filter, assign, annotate, delete and restore within each person's access", async () => {
+    const moduleKey = `work_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    const noteCustomer = await createCustomer(companyA);
+    const args = { _company_id: companyA, _module_key: moduleKey };
+    const query = async (user, extra = {}) => fine(await user.client.rpc("crm_query_custom_records", { ...args, _limit: 100, ...extra }), "Querying records");
+    const titles = (page) => page.rows.map((row) => row.values.title);
+    const where = (field, op, value) => ({ _filters: { match: "all", conditions: [{ field, op, value }] } });
+
+    refused(await salesRepA.client.from("crm_custom_modules").insert({ company_id: companyA, module_key: `${moduleKey.slice(0, 30)}_x`, label: "Blocked", icon: "truck" }), "A module created by a sales rep");
+    refused(await crmAdminA.client.from("crm_custom_modules").insert({ company_id: companyA, module_key: moduleKey, label: "Jobs", icon: "<svg>" }), "An unsafe icon name");
+    fine(await crmAdminA.client.from("crm_custom_modules").insert({ company_id: companyA, module_key: moduleKey, label: "Jobs", singular_label: "Job", icon: "truck", position: 2 }), "Creating a module");
+    fine(await recordFields.add(crmAdminA, moduleKey, "stage", "select", { options: ["Open", "Done"] }), "Adding a pick list");
+    fine(await recordFields.add(crmAdminA, moduleKey, "cost", "number"), "Adding a number");
+    fine(await recordFields.add(crmAdminA, moduleKey, "due_on", "date"), "Adding a date");
+    const save = async (user, values, id = null) => fine(await user.client.rpc("crm_save_custom_record", { ...args, _record_id: id, _values: values }), "Saving a record");
+    const mine = await save(salesRepA, { title: "Alpha site", stage: "Open", cost: 9, due_on: "2026-12-01" });
+    const theirs = await save(crmAdminA, { title: "beta depot", stage: "Done", cost: 100, due_on: "2026-12-20" });
+    await save(crmAdminA, { title: "Gamma yard" });
+
+    const all = await query(crmAdminA, { _sort_field: "title", _sort_desc: false, _count_by: "stage" });
+    assert(all.total === 3 && titles(all).join() === "Alpha site,beta depot,Gamma yard", `Records were not sorted by title: ${titles(all)}`);
+    assert(all.groups.Open === 1 && all.groups.Done === 1 && all.groups[""] === 1, "Counts by pick list were wrong.");
+    assert(titles(await query(crmAdminA, { _sort_field: "cost", _sort_desc: true })).join() === "beta depot,Alpha site,Gamma yard", "Numbers were not sorted as numbers with empty values last.");
+    const second = await query(crmAdminA, { _sort_field: "title", _sort_desc: false, _limit: 1, _offset: 1 });
+    assert(second.total === 3 && titles(second).join() === "beta depot", "Paging returned the wrong record.");
+    for (const [name, extra, expected] of [
+      ["search", { _search: "DEPOT" }, 1], ["pick list", where("stage", "eq", "Open"), 1], ["pick list set", where("stage", "in", ["Open", "Done"]), 2],
+      ["not equal", where("stage", "neq", "Open"), 2], ["empty", where("cost", "empty"), 1], ["number", where("cost", "gt", 10), 1],
+      ["date", where("due_on", "lte", "2026-12-01"), 1], ["owner", where("@owner_id", "eq", salesRepA.id), 1], ["created", where("@created_at", "gte", "2020-01-01T00:00:00.000Z"), 3],
+      ["nested any", { _filters: { match: "any", conditions: [{ field: "stage", op: "eq", value: "Done" }], groups: [{ match: "all", conditions: [{ field: "title", op: "starts", value: "gam" }, { field: "cost", op: "empty" }] }] } }, 2],
+    ]) assert((await query(crmAdminA, extra)).total === expected, `The ${name} filter returned the wrong number of records.`);
+    refused(await crmAdminA.client.rpc("crm_query_custom_records", { ...args, ...where("title", "regex", "x") }), "An unknown filter operator");
+
+    const repView = await query(salesRepA);
+    assert(repView.total === 1 && repView.rows[0].id === mine && repView.rows[0].can_write === true, "A sales rep saw records they do not own.");
+    assert((await query(salesRepA, { _record_id: theirs })).total === 0, "A sales rep opened someone else's record by its id.");
+    fine(await crmAdminA.client.from("crm_custom_field_permissions").insert({ company_id: companyA, module_key: moduleKey, field_key: "cost", profile: "sales_rep", can_read: false, can_write: false }), "Hiding a field");
+    assert(!("cost" in (await query(salesRepA)).rows[0].values), "A hidden field was returned.");
+    assert((await query(salesRepA, where("cost", "gt", 1))).total === 0 && (await query(salesRepA, { _search: "9" })).total === 0, "A hidden field could be found by filtering or searching.");
+    assert(!("9" in (await query(salesRepA, { _count_by: "cost" })).groups), "A hidden field leaked through counts.");
+    refused(await staffB.client.rpc("crm_query_custom_records", args), "Another company's query");
+    refused(await userClient().rpc("crm_query_custom_records", args), "A signed-out query");
+
+    const targets = fine(await crmAdminA.client.rpc("crm_list_custom_record_owners", args), "Listing owners");
+    assert(targets.some((row) => row.user_id === salesRepA.id) && !targets.some((row) => row.user_id === staffB.id), "The list of possible owners was wrong.");
+    refused(await salesRepA.client.rpc("crm_assign_custom_records", { ...args, _record_ids: [theirs], _owner_id: salesRepA.id }), "Taking over someone else's record");
+    refused(await crmAdminA.client.rpc("crm_assign_custom_records", { ...args, _record_ids: [theirs], _owner_id: staffB.id }), "Assigning to another company");
+    fine(await crmAdminA.client.rpc("crm_assign_custom_records", { ...args, _record_ids: [theirs], _owner_id: salesRepA.id }), "Assigning a record");
+    assert((await query(salesRepA)).total === 2, "The new owner could not see the record.");
+
+    const note = (user, recordId, companyId = companyA) => user.client.from("crm_notes").insert({ company_id: companyId, custom_record_id: recordId, body: "Call the site manager", created_by: user.id }).select("id").single();
+    const noteId = fine(await note(salesRepA, mine), "Adding a note").id;
+    refused(await note(crmViewerA, mine), "A viewer's note");
+    refused(await note(staffB, mine), "Another company's note");
+    refused(await salesRepA.client.from("crm_notes").insert({ company_id: companyA, custom_record_id: mine, customer_id: noteCustomer, body: "Mixed link", created_by: salesRepA.id }), "A note linked to two kinds of record");
+    const outsiderNotes = await staffB.client.from("crm_notes").select("id").eq("id", noteId);
+    assert(outsiderNotes.error || outsiderNotes.data.length === 0, "Another company read a note.");
+
+    refused(await salesRepA.client.rpc("crm_delete_custom_records", { ...args, _record_ids: [mine] }), "A sales rep's delete");
+    assert(fine(await crmAdminA.client.rpc("crm_delete_custom_records", { ...args, _record_ids: [mine] }), "Deleting a record") === 1, "The record was not deleted.");
+    assert((await query(crmAdminA)).total === 2, "A deleted record was still listed.");
+    const binned = fine(await crmAdminA.client.from("crm_recycle_bin").select("id,label,module_key").eq("company_id", companyA).in("original_id", [mine, noteId]), "Reading the recycle bin");
+    assert(binned.length === 1 && binned[0].module_key === "custom_records" && binned[0].label === "Alpha site", "The recycle bin did not hold exactly the deleted record.");
+    refused(await salesRepA.client.rpc("crm_restore_recycle_bin_item", { _item_id: binned[0].id }), "A sales rep's restore");
+    fine(await crmAdminA.client.rpc("crm_restore_recycle_bin_item", { _item_id: binned[0].id }), "Restoring a record");
+    const back = await query(salesRepA, { _record_id: mine });
+    assert(back.total === 1 && back.rows[0].values.due_on === "2026-12-01", "The restored record was not the same.");
+    assert(fine(await salesRepA.client.from("crm_notes").select("id").eq("custom_record_id", mine), "Reading restored notes").length === 1, "The record's note was not restored.");
+  });
+
   await test("Sales Support uses contact fields without custom-module access", async () => {
     const customer = await createCustomer(companyA);
     const contact = fine(await admin.from("crm_contacts").insert({ company_id: companyA, customer_id: customer, full_name: "Support contact", assigned_user_id: salesSupportA.id, created_by: salesSupportA.id }).select("id").single(), "Contact fixture");

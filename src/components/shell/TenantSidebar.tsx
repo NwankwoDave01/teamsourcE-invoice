@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BarChart3, BookOpen, BookOpenCheck, Building2, CalendarCheck2, ChevronDown, ChevronsLeft, ContactRound, FileText,
   GitBranch, Handshake, Home, Landmark, LayoutDashboard, LineChart, Package, PieChart, ScrollText, Search, UserCog,
@@ -17,6 +17,9 @@ import { BrandMark } from "@/components/shared/BrandMark";
 import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
+import { modulePath } from "@/lib/crm/customModules";
+import { moduleIcon } from "@/lib/crm/moduleIcons";
 import { cn } from "@/lib/utils";
 
 type Item = { title: string; url: string; icon: LucideIcon; tone: string; end?: boolean };
@@ -39,6 +42,7 @@ export function TenantSidebar() {
   const closeMobileMenu = () => setOpenMobile(false);
   const { roles, crmProfiles = [] } = useAuth();
   const { data: crmAccess } = useCrmAccess();
+  const { visibleModules } = useCrmCustomModules();
   const collapsed = state === "collapsed" && !isMobile;
   const { pathname } = useLocation();
   const [search, setSearch] = useState("");
@@ -70,6 +74,7 @@ export function TenantSidebar() {
         { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, tone: "text-emerald-300" },
         { title: "Accounts", url: "/app/crm/accounts", icon: Building2, tone: "text-violet-300" },
         { title: "Deals", url: "/app/crm/deals", icon: Handshake, tone: "text-rose-300" },
+        ...visibleModules.map((module) => ({ title: module.label, url: modulePath(module.module_key), icon: moduleIcon(module.icon), tone: "text-lime-300" })),
         { title: "Sales Reports", url: "/app/crm/reports", icon: BarChart3, tone: "text-cyan-300" },
         ...(crmAccess?.canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, tone: "text-orange-300" }] : []),
         // Administrators reach these from Setup; everyone else still needs a way in.
@@ -95,6 +100,10 @@ export function TenantSidebar() {
       ],
     }] : []),
   ];
+
+  // Custom modules can sit below the fold, so bring the open page's item into sight.
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { menuRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: "nearest" }); }, [pathname, visibleModules.length]);
 
   const isActive = (item: Item) => pathname === item.url || (!item.end && pathname.startsWith(`${item.url}/`));
   const term = search.trim().toLowerCase();
@@ -151,7 +160,7 @@ export function TenantSidebar() {
         )}
       </SidebarHeader>
 
-      <SidebarContent className="gap-0 bg-sidebar px-2 pb-4 group-data-[collapsible=icon]:px-0">
+      <SidebarContent ref={menuRef} className="gap-0 bg-sidebar px-2 pb-4 group-data-[collapsible=icon]:px-0">
         <SidebarGroup className="py-1"><SidebarMenu className="gap-0.5">{globalItems.map(renderItem)}</SidebarMenu></SidebarGroup>
         <SidebarSeparator className="my-2" />
 

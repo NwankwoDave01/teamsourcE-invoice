@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -24,10 +24,9 @@ import {
   Webhook,
   Workflow,
 } from "lucide-react";
+import { CrmModulesManager } from "@/components/crm/CrmModulesManager";
 import { CrmRecordFieldsManager } from "@/components/crm/CrmRecordFieldsManager";
-import { CRM_FIELD_MODULES, toFieldValue, type CrmFieldModule } from "@/lib/crm/customFields";
 import { CrmSetupGrid, CrmSetupHeader, CrmSetupMenu } from "@/components/crm/CrmSetupHub";
-import { saveCrmFieldAccess } from "@/hooks/useCrmCustomFields";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { findSetupItem, getSetupCategories, searchSetup, SETUP_SECTION_TITLES } from "@/lib/crm/setupCatalog";
 import { Badge } from "@/components/ui/badge";
@@ -38,24 +37,6 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { validateWebhookTargetUrl } from "@/lib/crm/webhookUrl";
 import { defaultCsvMapping, mapCsvRows, MAX_IMPORT_ROWS, parseCsv } from "@/lib/crm/csvImport";
@@ -97,19 +78,7 @@ type SetupTab =
 type Member = { user_id: string; display_name: string | null; company_role: string | null; crm_profiles: string[] };
 type Module = { id: string; module_key: string; label: string; description: string | null };
 type Field = { id: string; module_key: string; field_key: string; label: string; field_type: string; is_required: boolean; is_archived: boolean; options: unknown; position: number };
-type Layout = { id: string; module_key: string; name: string; field_order: string[] };
 type AuditRow = { id: number; action: string; entity_type: string; entity_id: string; actor_id: string | null; occurred_at: string; before_state: unknown; after_state: unknown };
-
-const FIELD_KEY_REGEX = /^[a-z][a-z0-9_]{1,39}$/;
-
-export function normalizeFieldKey(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 40);
-}
 
 const VALID_SECTIONS = new Set<SetupTab>(["home", "users", "profiles", "channels", "webforms", "modules", "process", "data", "developer", "audit"]);
 
@@ -179,39 +148,20 @@ function CrmSetupContent() {
   const visibleCategories = searchSetup(setupCategories, settingsSearch);
   const activeItem = findSetupItem(tab, panel);
 
-  const openSection = (section: SetupTab, nextPanel?: string) => {
+  // Module pages link straight to their own fields.
+  const fieldsModule = searchParams.get("module") ?? "leads";
+
+  const openSection = (section: SetupTab, nextPanel?: string, moduleKey?: string) => {
     setSettingsSearch("");
-    setSearchParams(section === "home" ? {} : { section, ...(nextPanel ? { panel: nextPanel } : {}) });
+    setSearchParams(section === "home" ? {} : { section, ...(nextPanel ? { panel: nextPanel } : {}), ...(moduleKey ? { module: moduleKey } : {}) });
   };
 
   // Phase 4 state (users / profiles / modules / fields / layouts / audit)
   const [selectedMember, setSelectedMember] = useState("");
   const [selectedProfile, setSelectedProfile] = useState<Profile>("sales_rep");
-  const [moduleLabel, setModuleLabel] = useState("");
-  const [fieldModule, setFieldModule] = useState("");
-  const [recordFieldsModule, setRecordFieldsModule] = useState<CrmFieldModule>("leads");
-  const [fieldLabel, setFieldLabel] = useState("");
-  const [fieldKey, setFieldKey] = useState("");
-  const [fieldType, setFieldType] = useState("text");
-  const [fieldRequired, setFieldRequired] = useState(false);
-  const [fieldOptions, setFieldOptions] = useState("");
-  const [layoutName, setLayoutName] = useState("Default");
-  const [recordModule, setRecordModule] = useState("");
-  const [recordValues, setRecordValues] = useState<Record<string, string>>({});
-  const [recordTitle, setRecordTitle] = useState("");
-  const [fieldOrder, setFieldOrder] = useState<string[]>([]);
-  const [layoutId, setLayoutId] = useState("");
-  const [fieldPermissionProfile, setFieldPermissionProfile] = useState<Profile>("sales_rep");
-  const [fieldPermissionRead, setFieldPermissionRead] = useState(true);
-  const [fieldPermissionWrite, setFieldPermissionWrite] = useState(false);
   const [teamName, setTeamName] = useState("");
   const [teamId, setTeamId] = useState("");
   const [teamMemberId, setTeamMemberId] = useState("");
-
-  // D6 Radix dialogs replacing native browser prompts/confirms
-  const [renameTarget, setRenameTarget] = useState<Module | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [archiveTarget, setArchiveTarget] = useState<Field | null>(null);
 
   // Webforms state
   const [wfName, setWfName] = useState("");
@@ -310,33 +260,6 @@ function CrmSetupContent() {
       return data as Field[];
     },
   });
-  const customRecords = useQuery({
-    queryKey: ["crm-custom-records", companyId, recordModule],
-    enabled: !!companyId && !!recordModule,
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc("crm_list_custom_records", { _company_id: companyId!, _module_key: recordModule });
-      if (error) throw error;
-      return data;
-    },
-  });
-  const layouts = useQuery({
-    queryKey: ["crm-layouts", companyId, fieldModule],
-    enabled: !!companyId && !!fieldModule,
-    queryFn: async () => {
-      const { data, error } = await supabase.from("crm_layouts").select("id,module_key,name,field_order").eq("company_id", companyId!).eq("module_key", fieldModule).order("name");
-      if (error) throw error;
-      return (data ?? []).map((row) => ({ ...row, field_order: Array.isArray(row.field_order) ? row.field_order.map(String) : [] })) as Layout[];
-    },
-  });
-  const fieldPermissions = useQuery({
-    queryKey: ["crm-field-permissions", companyId, fieldModule],
-    enabled: !!companyId && !!fieldModule,
-    queryFn: async () => {
-      const { data, error } = await supabase.from("crm_custom_field_permissions").select("field_key,profile,can_read,can_write").eq("company_id", companyId!).eq("module_key", fieldModule);
-      if (error) throw error;
-      return data;
-    },
-  });
   const audit = useQuery({
     queryKey: ["crm-settings-audit", companyId],
     enabled: !!companyId && (tab === "audit" || settingsSearch.trim().length > 0),
@@ -362,9 +285,6 @@ function CrmSetupContent() {
   const apiTokensQuery = useCrmApiTokens(tab === "developer");
   const orgVarsQuery = useCrmOrgVariables(tab === "developer");
 
-  // Leads, contacts and deals have their own screen; these controls are for custom modules.
-  const usesCustomModules = (modules.data ?? []).length > 0;
-
   const profileRows = useMemo(() => catalogue.data ?? [], [catalogue.data]);
 
   const setupSearchResults = useMemo(() => {
@@ -376,42 +296,9 @@ function CrmSetupContent() {
     for (const row of profileRows) if (`${row.profile} ${row.module_key} ${row.permission_key} ${row.scope}`.toLowerCase().includes(term)) results.push({ kind: "profiles", label: row.permission_key, detail: `${row.profile.replace(/_/g, " ")} · ${row.module_key} · ${row.scope}` });
     for (const module of modules.data ?? []) if (`${module.label} ${module.module_key} ${module.description ?? ""}`.toLowerCase().includes(term)) results.push({ kind: "modules", panel: "modules", label: module.label, detail: `Module · ${module.module_key}`, moduleKey: module.module_key });
     for (const field of fields.data ?? []) if (`${field.label} ${field.field_key} ${field.module_key} ${field.field_type}`.toLowerCase().includes(term)) results.push({ kind: "modules", panel: "fields", label: field.label, detail: `Field · ${field.module_key} · ${field.field_key}`, moduleKey: field.module_key });
-    for (const layout of layouts.data ?? []) if (`${layout.name} ${layout.module_key}`.toLowerCase().includes(term)) results.push({ kind: "modules", panel: "fields", label: layout.name, detail: `Layout · ${layout.module_key}`, moduleKey: layout.module_key });
     for (const row of audit.data ?? []) if (`${row.action} ${row.entity_type} ${row.entity_id} ${JSON.stringify(row.after_state ?? row.before_state ?? {})}`.toLowerCase().includes(term)) results.push({ kind: "audit", label: `${row.action} · ${row.entity_type}`, detail: new Date(row.occurred_at).toLocaleString() });
     return results.slice(0, 30);
-  }, [audit.data, fields.data, layouts.data, members.data, modules.data, profileRows, settingsSearch, teams.data]);
-
-  // Fixed D6 indexOf(-1) sort bug
-  const orderIndex = (order: string[], key: string) => {
-    const idx = order.indexOf(key);
-    return idx < 0 ? Number.MAX_SAFE_INTEGER : idx;
-  };
-
-  const orderedModuleFields = useMemo(() => {
-    const rows = (fields.data ?? []).filter((field) => field.module_key === fieldModule && !field.is_archived);
-    return [...rows].sort((a, b) => {
-      const diff = orderIndex(fieldOrder, a.field_key) - orderIndex(fieldOrder, b.field_key);
-      return diff !== 0 ? diff : a.position - b.position;
-    });
-  }, [fields.data, fieldModule, fieldOrder]);
-
-  const selectedFields = useMemo(() => {
-    const rows = (fields.data ?? []).filter((field) => field.module_key === recordModule && !field.is_archived);
-    const savedOrder = recordModule === fieldModule ? fieldOrder : [];
-    return [...rows].sort((a, b) => {
-      if (!savedOrder.length) return a.position - b.position;
-      const diff = orderIndex(savedOrder, a.field_key) - orderIndex(savedOrder, b.field_key);
-      return diff !== 0 ? diff : a.position - b.position;
-    });
-  }, [fields.data, recordModule, fieldModule, fieldOrder]);
-
-  useEffect(() => {
-    const saved = layouts.data?.find((layout) => layout.id === layoutId) ?? layouts.data?.find((layout) => layout.name === "Default");
-    const actual = (fields.data ?? []).filter((field) => field.module_key === fieldModule).sort((a, b) => a.position - b.position).map((field) => field.field_key);
-    const requested = saved?.field_order ?? [];
-    setFieldOrder([...requested.filter((key) => actual.includes(key)), ...actual.filter((key) => !requested.includes(key))]);
-    if (!layoutId && saved) setLayoutId(saved.id);
-  }, [fields.data, fieldModule, layouts.data, layoutId]);
+  }, [audit.data, fields.data, members.data, modules.data, profileRows, settingsSearch, teams.data]);
 
   const refresh = async () => {
     await Promise.all([
@@ -421,9 +308,6 @@ function CrmSetupContent() {
       qc.invalidateQueries({ queryKey: ["crm-team-members", companyId] }),
       qc.invalidateQueries({ queryKey: ["crm-custom-modules", companyId] }),
       qc.invalidateQueries({ queryKey: ["crm-custom-fields", companyId] }),
-      qc.invalidateQueries({ queryKey: ["crm-custom-records", companyId] }),
-      qc.invalidateQueries({ queryKey: ["crm-layouts", companyId] }),
-      qc.invalidateQueries({ queryKey: ["crm-field-permissions", companyId] }),
       qc.invalidateQueries({ queryKey: ["crm-settings-audit", companyId] }),
     ]);
   };
@@ -465,122 +349,6 @@ function CrmSetupContent() {
     onSuccess: async () => { setTeamMemberId(""); await refresh(); toast.success("Member added to CRM team."); },
     onError: (error) => toast.error(error.message),
   });
-  const createModule = useMutation({
-    mutationFn: async () => {
-      if (!companyId) throw new Error("No active company.");
-      const label = moduleLabel.trim();
-      const key = normalizeFieldKey(label);
-      if (!FIELD_KEY_REGEX.test(key)) throw new Error("Use a module name starting with a letter that produces a 2 to 40 character key.");
-      const { error } = await supabase.from("crm_custom_modules").insert({ company_id: companyId, module_key: key, label });
-      if (error) throw error;
-    },
-    onSuccess: async () => { setModuleLabel(""); await refresh(); toast.success("Custom module created."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const updateModule = useMutation({
-    mutationFn: async ({ id, label }: { id: string; label: string }) => {
-      const { error } = await supabase.from("crm_custom_modules").update({ label }).eq("id", id);
-      if (error) throw error;
-    },
-    onSuccess: async () => { setRenameTarget(null); await refresh(); toast.success("Module updated."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const createField = useMutation({
-    mutationFn: async () => {
-      if (!companyId || !fieldModule) throw new Error("Choose a custom module.");
-      const normalizedKey = normalizeFieldKey(fieldKey);
-      if (!FIELD_KEY_REGEX.test(normalizedKey)) {
-        throw new Error("Field key must start with a letter and contain 2–40 lowercase letters, numbers, or underscores.");
-      }
-      const options = fieldType === "select" ? fieldOptions.split(",").map((option) => option.trim()).filter(Boolean) : [];
-      if (fieldType === "select" && (!options.length || options.length > 100)) throw new Error("Select fields need between 1 and 100 comma-separated options.");
-      const { error } = await supabase.from("crm_custom_fields").insert({
-        company_id: companyId,
-        module_key: fieldModule,
-        field_key: normalizedKey,
-        label: fieldLabel.trim(),
-        field_type: fieldType,
-        is_required: fieldRequired,
-        options,
-        position: (fields.data ?? []).filter((f) => f.module_key === fieldModule && !f.is_archived).length,
-      });
-      if (error) throw error;
-    },
-    onSuccess: async () => { setFieldLabel(""); setFieldKey(""); setFieldOptions(""); setFieldRequired(false); await refresh(); toast.success("Custom field created."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const saveLayout = useMutation({
-    mutationFn: async () => {
-      if (!companyId || !fieldModule) throw new Error("Choose a custom module.");
-      const name = layoutName.trim() || "Default";
-      // The database lets the browser change only some layout columns, so a plain upsert is refused.
-      const { data, error } = await supabase.from("crm_layouts").update({ field_order: fieldOrder })
-        .eq("company_id", companyId).eq("module_key", fieldModule).eq("name", name).select("id");
-      if (error) throw error;
-      if (data?.length) return;
-      const { error: insertError } = await supabase.from("crm_layouts").insert({ company_id: companyId, module_key: fieldModule, name, field_order: fieldOrder });
-      if (insertError) throw insertError;
-    },
-    onSuccess: async () => { await refresh(); toast.success("Layout saved."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const updateField = useMutation({
-    mutationFn: async ({ id, patch }: { id: string; patch: { label?: string; is_required?: boolean } }) => {
-      const { error } = await supabase.from("crm_custom_fields").update(patch).eq("id", id);
-      if (error) throw error;
-    },
-    onSuccess: async () => { await refresh(); toast.success("Field updated."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const deleteField = useMutation({
-    mutationFn: async (field: Field) => {
-      if (!companyId) throw new Error("No active company.");
-      const { error } = await supabase.rpc("crm_delete_custom_field", { _company_id: companyId, _module_key: field.module_key, _field_key: field.field_key });
-      if (error) throw error;
-    },
-    onSuccess: async () => { setArchiveTarget(null); await refresh(); toast.success("Field archived."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const restoreField = useMutation({
-    mutationFn: async (field: Field) => {
-      if (!companyId) throw new Error("No active company.");
-      const { error } = await supabase.rpc("crm_restore_custom_field", { _company_id: companyId, _module_key: field.module_key, _field_key: field.field_key });
-      if (error) throw error;
-    },
-    onSuccess: async () => { await refresh(); toast.success("Custom field restored."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const saveRecord = useMutation({
-    mutationFn: async () => {
-      if (!companyId || !recordModule) throw new Error("Choose a custom module.");
-      const values = {
-        title: recordTitle.trim(),
-        ...Object.fromEntries(
-          selectedFields.map((field) => {
-            const raw = recordValues[field.field_key] ?? "";
-            return [field.field_key, toFieldValue(field.field_type, raw)];
-          }),
-        ),
-      };
-      if (!values.title) throw new Error("Enter a record title.");
-      const { error } = await supabase.rpc("crm_save_custom_record", { _company_id: companyId, _module_key: recordModule, _record_id: null, _values: values });
-      if (error) throw error;
-    },
-    onSuccess: async () => { setRecordTitle(""); setRecordValues({}); await refresh(); toast.success("Record saved."); },
-    onError: (error) => toast.error(error.message),
-  });
-  const saveFieldPermission = useMutation({
-    mutationFn: async (field: Field) => {
-      if (!companyId) throw new Error("No active company.");
-      await saveCrmFieldAccess(
-        { company_id: companyId, module_key: field.module_key, field_key: field.field_key, profile: fieldPermissionProfile },
-        { can_read: fieldPermissionRead || fieldPermissionWrite, can_write: fieldPermissionWrite },
-      );
-    },
-    onSuccess: async () => { await refresh(); toast.success("Field permissions saved."); },
-    onError: (error) => toast.error(error.message),
-  });
-
   // Phase 7 mutations
   const createWebform = useMutation({
     mutationFn: async () => {
@@ -856,15 +624,7 @@ function CrmSetupContent() {
   };
 
   const openResult = (result: (typeof setupSearchResults)[number]) => {
-    openSection(result.kind, result.panel);
-    if (result.moduleKey) {
-      const standard = CRM_FIELD_MODULES.find((module) => module.key === result.moduleKey);
-      if (standard) setRecordFieldsModule(standard.key);
-      else {
-        setFieldModule(result.moduleKey);
-        setRecordModule(result.moduleKey);
-      }
-    }
+    openSection(result.kind, result.panel, result.panel === "fields" ? result.moduleKey : undefined);
     if (result.memberId) setSelectedMember(result.memberId);
   };
 
@@ -1150,228 +910,11 @@ function CrmSetupContent() {
           </div>
         )}
 
-        {/* CUSTOMIZATION: MODULES, FIELDS & LAYOUTS (D6 FIXED) */}
+        {/* CUSTOMIZATION: MODULES AND FIELDS */}
         {tab === "modules" && shows("fields") && (
-          <CrmRecordFieldsManager key={recordFieldsModule} initialModule={recordFieldsModule} />
+          <CrmRecordFieldsManager key={fieldsModule} initialModule={fieldsModule} />
         )}
-
-        {tab === "modules" && shows("fields") && usesCustomModules && fieldModule && (
-          <Card className="space-y-4 p-5">
-            <h2 className="font-semibold">Saved layout and field access</h2>
-            <div className="max-w-sm space-y-2">
-              <Label>Selected saved layout</Label>
-              <Select value={layoutId} onValueChange={setLayoutId}>
-                <SelectTrigger><SelectValue placeholder="Choose a layout" /></SelectTrigger>
-                <SelectContent>{(layouts.data ?? []).map((layout) => <SelectItem key={layout.id} value={layout.id}>{layout.name}</SelectItem>)}</SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">The selected layout is applied on the Custom Modules page. New fields are appended safely until saved again.</p>
-            </div>
-            <p className="text-sm text-muted-foreground">An explicit profile override replaces inherited module-level access; edit access always includes read access.</p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Select value={fieldPermissionProfile} onValueChange={(value) => setFieldPermissionProfile(value as Profile)}>
-                <SelectTrigger aria-label="Profile for field access"><SelectValue /></SelectTrigger>
-                <SelectContent>{profiles.map((profile) => <SelectItem key={profile} value={profile}>{profile.replace(/_/g, " ")}</SelectItem>)}</SelectContent>
-              </Select>
-              <Select value={fieldKey} onValueChange={setFieldKey}>
-                <SelectTrigger aria-label="Field to secure"><SelectValue placeholder="Choose field" /></SelectTrigger>
-                <SelectContent>{orderedModuleFields.map((field) => <SelectItem key={field.id} value={field.field_key}>{field.label}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-wrap items-center gap-4 text-sm">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={fieldPermissionRead || fieldPermissionWrite} onChange={(event) => { setFieldPermissionRead(event.target.checked); if (!event.target.checked) setFieldPermissionWrite(false); }} />
-                Can read
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={fieldPermissionWrite} onChange={(event) => { setFieldPermissionWrite(event.target.checked); if (event.target.checked) setFieldPermissionRead(true); }} />
-                Can edit
-              </label>
-              <Button disabled={!fieldKey || saveFieldPermission.isPending} onClick={() => { const field = orderedModuleFields.find((row) => row.field_key === fieldKey); if (field) saveFieldPermission.mutate(field); }}>
-                Save field access
-              </Button>
-            </div>
-            {(fieldPermissions.data ?? []).map((permission) => (
-              <p key={`${permission.profile}-${permission.field_key}`} className="text-xs text-muted-foreground">
-                {permission.profile.replace(/_/g, " ")} · {permission.field_key}: {permission.can_read ? "read" : "hidden"}{permission.can_write ? ", edit" : ""}
-              </p>
-            ))}
-          </Card>
-        )}
-
-        {tab === "modules" && (
-          <div className="space-y-5">
-            {shows("fields") && usesCustomModules && (fields.data ?? []).some((field) => field.module_key === fieldModule && field.is_archived) && (
-              <Card className="space-y-3 p-5">
-                <h2 className="font-semibold">Archived fields</h2>
-                <p className="text-sm text-muted-foreground">Archived fields are hidden from record forms. Existing values remain stored and can be restored.</p>
-                {(fields.data ?? []).filter((field) => field.module_key === fieldModule && field.is_archived).map((field) => (
-                  <div key={field.id} className="flex items-center justify-between gap-3 rounded border p-3 text-sm">
-                    <span>{field.label} <span className="text-muted-foreground">({field.field_key})</span></span>
-                    <Button size="sm" variant="outline" disabled={restoreField.isPending} onClick={() => restoreField.mutate(field)}>Restore</Button>
-                  </div>
-                ))}
-              </Card>
-            )}
-
-            {shows("modules") && (<Card className="space-y-4 p-5">
-              <h2 className="font-semibold">Custom modules</h2>
-              <div className="flex flex-wrap gap-3">
-                <Input aria-label="Custom module name" placeholder="Module name" value={moduleLabel} onChange={(e) => setModuleLabel(e.target.value)} className="max-w-sm" />
-                <Button disabled={!moduleLabel.trim() || createModule.isPending} onClick={() => createModule.mutate()}>Create module</Button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {(modules.data ?? []).map((module) => (
-                  <span className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm" key={module.id}>
-                    {module.label} <span className="text-muted-foreground">({module.module_key})</span>
-                    <Button size="sm" variant="ghost" onClick={() => { setRenameTarget(module); setRenameValue(module.label); }}>
-                      Rename
-                    </Button>
-                  </span>
-                ))}
-              </div>
-            </Card>)}
-
-            {shows("fields") && usesCustomModules && (<Card className="space-y-4 p-5">
-              <h2 className="font-semibold">Fields in your custom modules</h2>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <Label>Module</Label>
-                  <Select value={fieldModule} onValueChange={(value) => { setFieldModule(value); setRecordModule(value); }}>
-                    <SelectTrigger><SelectValue placeholder="Choose module" /></SelectTrigger>
-                    <SelectContent>{(modules.data ?? []).map((module) => <SelectItem key={module.id} value={module.module_key}>{module.label}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Layout name</Label>
-                  <Input value={layoutName} onChange={(e) => setLayoutName(e.target.value)} />
-                </div>
-                <Input
-                  aria-label="Field label"
-                  placeholder="Field label"
-                  value={fieldLabel}
-                  onChange={(e) => {
-                    setFieldLabel(e.target.value);
-                    if (!fieldKey) setFieldKey(normalizeFieldKey(e.target.value));
-                  }}
-                />
-                <div className="space-y-1">
-                  <Input
-                    aria-label="Field key"
-                    placeholder="field_key (e.g. account_code)"
-                    value={fieldKey}
-                    onChange={(e) => setFieldKey(e.target.value)}
-                  />
-                  {fieldKey && !FIELD_KEY_REGEX.test(normalizeFieldKey(fieldKey)) && (
-                    <p className="text-xs text-destructive">Must start with a letter and be 2–40 lowercase letters, numbers, or underscores.</p>
-                  )}
-                </div>
-                <Select value={fieldType} onValueChange={setFieldType}>
-                  <SelectTrigger aria-label="Field type"><SelectValue /></SelectTrigger>
-                  <SelectContent>{["text", "number", "date", "boolean", "select"].map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectContent>
-                </Select>
-                {fieldType === "select" && <Input aria-label="Select options" placeholder="Option A, Option B" value={fieldOptions} onChange={(e) => setFieldOptions(e.target.value)} />}
-              </div>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={fieldRequired} onChange={(e) => setFieldRequired(e.target.checked)} />
-                Required field
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <Button disabled={!fieldModule || !fieldLabel.trim() || !FIELD_KEY_REGEX.test(normalizeFieldKey(fieldKey)) || createField.isPending} onClick={() => createField.mutate()}>
-                  Add field
-                </Button>
-                <Button variant="outline" disabled={!fieldModule || saveLayout.isPending} onClick={() => saveLayout.mutate()}>
-                  Save layout in field order
-                </Button>
-              </div>
-              <div className="space-y-2">
-                {(fields.data ?? []).filter((field) => field.module_key === fieldModule && !field.is_archived).map((field, index) => (
-                  <div className="flex items-center justify-between rounded border px-3 py-2 text-sm" key={field.id}>
-                    <span>{index + 1}. {field.label} <span className="text-muted-foreground">{field.field_key} · {field.field_type}{field.is_required ? " · required" : ""}</span></span>
-                  </div>
-                ))}
-              </div>
-            </Card>)}
-
-            {shows("fields") && usesCustomModules && (<Card className="space-y-4 p-5">
-              <h2 className="font-semibold">Edit fields and arrange layout</h2>
-              {orderedModuleFields.length === 0 && <p className="text-sm text-muted-foreground">{fieldModule ? "This module has no fields yet. Add one above." : "Choose a module above to see its fields."}</p>}
-              {orderedModuleFields.map((field, index) => (
-                <div key={field.id} className="flex flex-wrap items-center gap-2 rounded border p-2">
-                  <Input
-                    aria-label={`Label for ${field.field_key}`}
-                    defaultValue={field.label}
-                    className="max-w-xs"
-                    onBlur={(event) => {
-                      if (event.target.value.trim() && event.target.value.trim() !== field.label) {
-                        updateField.mutate({ id: field.id, patch: { label: event.target.value.trim() } });
-                      }
-                    }}
-                  />
-                  <span className="text-xs text-muted-foreground">{field.field_key} · {field.field_type}</span>
-                  <Button size="sm" variant="outline" disabled={index === 0} onClick={() => setFieldOrder((order) => { const next = [...order]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>Move up</Button>
-                  <Button size="sm" variant="outline" disabled={index === orderedModuleFields.length - 1} onClick={() => setFieldOrder((order) => { const next = [...order]; [next[index], next[index + 1]] = [next[index + 1], next[index]]; return next; })}>Move down</Button>
-                  <Button size="sm" variant="outline" onClick={() => updateField.mutate({ id: field.id, patch: { is_required: !field.is_required } })}>
-                    {field.is_required ? "Make optional" : "Make required"}
-                  </Button>
-                  <Button size="sm" variant="destructive" onClick={() => setArchiveTarget(field)}>
-                    Archive
-                  </Button>
-                </div>
-              ))}
-            </Card>)}
-
-            {shows("modules") && (<Card className="space-y-4 p-5">
-              <h2 className="font-semibold">Create and use module records</h2>
-              <div className="max-w-sm space-y-2">
-                <Label>Module</Label>
-                <Select value={recordModule} onValueChange={(value) => { setRecordModule(value); setRecordValues({}); }}>
-                  <SelectTrigger><SelectValue placeholder="Choose module" /></SelectTrigger>
-                  <SelectContent>{(modules.data ?? []).map((module) => <SelectItem key={module.id} value={module.module_key}>{module.label}</SelectItem>)}</SelectContent>
-                </Select>
-              </div>
-              {recordModule && (
-                <>
-                  <Input aria-label="Record title" placeholder="Record title" value={recordTitle} onChange={(e) => setRecordTitle(e.target.value)} />
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {selectedFields.map((field) => (
-                      <div className="space-y-1" key={field.id}>
-                        <Label>{field.label}{field.is_required ? " *" : ""}</Label>
-                        {field.field_type === "select" ? (
-                          <Select value={recordValues[field.field_key] ?? ""} onValueChange={(value) => setRecordValues((current) => ({ ...current, [field.field_key]: value }))}>
-                            <SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger>
-                            <SelectContent>{(Array.isArray(field.options) ? field.options : []).map((option) => <SelectItem key={String(option)} value={String(option)}>{String(option)}</SelectItem>)}</SelectContent>
-                          </Select>
-                        ) : field.field_type === "boolean" ? (
-                          <Select value={recordValues[field.field_key] ?? ""} onValueChange={(value) => setRecordValues((current) => ({ ...current, [field.field_key]: value }))}>
-                            <SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger>
-                            <SelectContent><SelectItem value="true">Yes</SelectItem><SelectItem value="false">No</SelectItem></SelectContent>
-                          </Select>
-                        ) : (
-                          <Input
-                            type={field.field_type === "number" ? "number" : field.field_type === "date" ? "date" : "text"}
-                            required={field.is_required}
-                            value={recordValues[field.field_key] ?? ""}
-                            onChange={(e) => setRecordValues((current) => ({ ...current, [field.field_key]: e.target.value }))}
-                          />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  <Button disabled={saveRecord.isPending || !recordTitle.trim()} onClick={() => saveRecord.mutate()}>Save record</Button>
-                  <div className="space-y-2">
-                    <h3 className="text-sm font-medium">Recent records</h3>
-                    {(customRecords.data ?? []).map((record) => (
-                      <div key={record.id} className="rounded border px-3 py-2 text-sm">
-                        {String((record.values as Record<string, unknown>)?.title ?? "Untitled record")} <span className="text-muted-foreground">· {new Date(record.created_at).toLocaleDateString()}</span>
-                      </div>
-                    ))}
-                    {customRecords.data?.length === 0 && <p className="text-sm text-muted-foreground">No records yet.</p>}
-                  </div>
-                </>
-              )}
-            </Card>)}
-          </div>
-        )}
+        {tab === "modules" && shows("modules") && <CrmModulesManager />}
 
         {/* PROCESS MANAGEMENT (APPROVALS) */}
         {tab === "process" && (
@@ -1563,11 +1106,11 @@ function CrmSetupContent() {
                   {(recycleBinQuery.data?.rows ?? []).map((row) => (
                     <tr key={row.id} className="border-b last:border-0">
                       <td className="px-4 py-2 font-medium">{row.label}</td>
-                      <td className="px-4 py-2 capitalize">{row.module_key}</td>
+                      <td className="px-4 py-2 capitalize">{row.module_key === "custom_records" ? modules.data?.find((module) => module.module_key === (row.snapshot as { module_key?: string } | null)?.module_key)?.label ?? "Custom module" : row.module_key}</td>
                       <td className="px-4 py-2">{new Date(row.deleted_at).toLocaleDateString()}</td>
                       <td className="px-4 py-2">
                         {row.restored_at ? "Restored" : (
-                          <Button size="sm" variant="outline" disabled={restoreItem.isPending} onClick={() => restoreItem.mutate(row.id, { onSuccess: () => toast.success("Note restored."), onError: (e) => toast.error((e as Error).message) })}>Restore</Button>
+                          <Button size="sm" variant="outline" disabled={restoreItem.isPending} onClick={() => restoreItem.mutate(row.id, { onSuccess: () => toast.success(`${row.label} restored`), onError: (e) => toast.error((e as Error).message) })}>Restore</Button>
                         )}
                       </td>
                     </tr>
@@ -1806,52 +1349,6 @@ function CrmSetupContent() {
         </div>
       </div>
       )}
-
-      {/* D6: Rename Module Radix Dialog */}
-      <Dialog open={Boolean(renameTarget)} onOpenChange={(open) => !open && setRenameTarget(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Rename custom module</DialogTitle>
-            <DialogDescription>Update the display label for {renameTarget?.module_key}. The underlying module key remains unchanged.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label htmlFor="rename-module-input">Module label</Label>
-            <Input
-              id="rename-module-input"
-              value={renameValue}
-              onChange={(e) => setRenameValue(e.target.value)}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRenameTarget(null)}>Cancel</Button>
-            <Button
-              disabled={updateModule.isPending || !renameValue.trim() || renameValue.trim() === renameTarget?.label}
-              onClick={() => renameTarget && updateModule.mutate({ id: renameTarget.id, label: renameValue.trim() })}
-            >
-              Save label
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* D6: Archive Field Radix AlertDialog */}
-      <AlertDialog open={Boolean(archiveTarget)} onOpenChange={(open) => !open && setArchiveTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Archive {archiveTarget?.label}?</AlertDialogTitle>
-            <AlertDialogDescription>Existing record values will be retained. You can restore this field at any time from Archived fields.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => archiveTarget && deleteField.mutate(archiveTarget)}
-            >
-              Archive field
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

@@ -5,6 +5,12 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
+import { CrmBoardView } from "@/components/crm/views/CrmBoardView";
+import { CrmChartView } from "@/components/crm/views/CrmChartView";
+import { CrmSortHeader } from "@/components/crm/views/CrmSortHeader";
+import { CrmSplitView } from "@/components/crm/views/CrmSplitView";
+import { CrmTableView, type CrmTableColumn } from "@/components/crm/views/CrmTableView";
+import { CrmViewSwitcher } from "@/components/crm/views/CrmViewSwitcher";
 import { isRowClick } from "@/lib/crm/rowClick";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { AccountPreview } from "@/components/crm/CrmRecordPreviews";
@@ -20,7 +26,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCustomers, useCreateCustomer, useTeam } from "@/hooks/useCompanyData";
 import { useCrmAccountProfiles, useUpsertCrmAccountProfile } from "@/hooks/useCrmEnterprise";
+import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
 import type { CrmAccountProfile } from "@/integrations/supabase/appSchema";
+import type { CrmSortConfig } from "@/lib/crm/filterEngine";
+import { OWNER_UNASSIGNED, ownerGroups, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
 
 const CLASSIFICATION_COLORS: Record<string, string> = {
   Enterprise: "bg-primary/15 text-primary",
@@ -30,6 +39,9 @@ const CLASSIFICATION_COLORS: Record<string, string> = {
   Government: "bg-emerald-500/15 text-emerald-700",
   Standard: "bg-muted text-muted-foreground",
 };
+
+const CLASSIFICATIONS: Array<CrmAccountProfile["classification"]> = ["Enterprise", "Mid-Market", "SMB", "Partner", "Government", "Standard"];
+const noun = { one: "account", many: "accounts" };
 
 export default function CrmAccounts() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -45,7 +57,9 @@ export default function CrmAccounts() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [createOpen, setCreateOpen] = useState(false);
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [openId, setPreviewId] = useState<string | null>(null);
+  const [view, setView] = useCrmListView("accounts");
+  const [sort, setSort] = useState<CrmSortConfig>({ field: "name", direction: "asc" });
 
   const [draft, setDraft] = useState({
     name: "",
@@ -79,29 +93,74 @@ export default function CrmAccounts() {
     [teamQuery.data],
   );
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return customers.filter((c) => {
-      const p = profileByCustomer.get(c.id);
-      if (statusFilter !== "all" && c.status !== statusFilter) return false;
-      if (classificationFilter !== "all" && (p?.classification ?? "Standard") !== classificationFilter) return false;
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q)
-        || (c.email?.toLowerCase().includes(q) ?? false)
-        || (c.city?.toLowerCase().includes(q) ?? false)
-        || (c.tin?.toLowerCase().includes(q) ?? false)
-        || (p?.industry?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [customers, profileByCustomer, search, classificationFilter, statusFilter]);
+  const ownerName = (id: string | null | undefined) => id ? memberNames.get(id) ?? "Assigned" : "Unassigned";
+  const classificationOf = (id: string) => profileByCustomer.get(id)?.classification ?? "Standard";
+
+  type Account = (typeof customers)[number];
+  /** What each column sorts by; an empty text sorts last either way. */
+  const sortText = (account: Account): string => {
+    switch (sort.field) {
+      case "email": return account.email || account.phone || "";
+      case "phone": return account.phone ?? "";
+      case "tin": return account.tin ?? "";
+      case "location": return [account.city, account.state].filter(Boolean).join(", ");
+      case "classification": return classificationOf(account.id);
+      case "industry": return profileByCustomer.get(account.id)?.industry ?? "";
+      case "website": return profileByCustomer.get(account.id)?.website ?? "";
+      case "owner": return memberNames.get(profileByCustomer.get(account.id)?.account_owner_id ?? "") ?? "";
+      case "status": return account.status;
+      default: return account.name;
+    }
+  };
+  const term = search.trim().toLowerCase();
+  const filtered = customers.filter((account) => {
+    if (statusFilter !== "all" && account.status !== statusFilter) return false;
+    if (classificationFilter !== "all" && classificationOf(account.id) !== classificationFilter) return false;
+    return !term || [account.name, account.email, account.city, account.tin, profileByCustomer.get(account.id)?.industry]
+      .some((value) => value?.toLowerCase().includes(term));
+  }).map((account) => ({ account, key: sortText(account) })).sort((a, b) => {
+    if (!a.key || !b.key) return Number(!a.key) - Number(!b.key);
+    return a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: "base" }) * (sort.direction === "asc" ? 1 : -1);
+  }).map(({ account }) => account);
 
   const pagedRows = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   const clearFilters = () => { setSearch(""); setClassificationFilter("all"); setStatusFilter("all"); setPage(1); };
-  const ownerName = (id: string | null | undefined) => id ? memberNames.get(id) ?? "Assigned" : "Unassigned";
-  const previewAccount = customers.find((account) => account.id === previewId);
+  const previewAccount = customers.find((account) => account.id === openId) ?? (view === "split" ? pagedRows[0] : undefined);
+  const previewId = previewAccount?.id ?? null;
   const previewProfile = previewId ? profileByCustomer.get(previewId) : undefined;
+
+  const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
+
+  const groupings: CrmGrouping[] = [
+    // New accounts start as Standard, so that column comes first.
+    { key: "classification", label: "Classification", groups: ["Standard", ...CLASSIFICATIONS.filter((name) => name !== "Standard")].map((name) => ({ value: name, label: name })) },
+    { key: "owner", label: "Owner", groups: [OWNER_UNASSIGNED, ...ownerGroups((teamQuery.data?.members ?? []).filter((member) => member.status === "Active").map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Member" })))] },
+    { key: "status", label: "Status", groups: ["Active", "Invited", "Disabled"].map((status) => ({ value: status, label: status })) },
+  ];
+  const { grouping, setGrouping } = useCrmGrouping("accounts", groupings);
+  const groupValue = (account: Account) => grouping.key === "classification" ? classificationOf(account.id)
+    : grouping.key === "status" ? account.status
+      : profileByCustomer.get(account.id)?.account_owner_id ?? null;
+  const counts: Record<string, number> = {};
+  for (const account of filtered) counts[groupValue(account) ?? ""] = (counts[groupValue(account) ?? ""] ?? 0) + 1;
+  // Every account is already here, so a column only picks out its own.
+  const useAccountGroup = (group: CrmGroup, limit: number) => {
+    const rows = filtered.filter((account) => groupValue(account) === group.value);
+    return { data: { rows: rows.slice(0, limit), totalCount: rows.length }, isLoading: false, isFetching: false, isError: false };
+  };
+  // Status belongs to the Customers list, so it is changed there.
+  const canMove = grouping.key !== "status" && Boolean(profilesQuery.data) && !profilesQuery.data?.migrationPending;
+  const moveAccount = async (account: Account, group: CrmGroup) => {
+    try {
+      await upsertProfile.mutateAsync(grouping.key === "owner"
+        ? { customer_id: account.id, account_owner_id: group.value }
+        : { customer_id: account.id, classification: group.value as CrmAccountProfile["classification"] });
+      toast.success(`${account.name} moved to ${group.label}`);
+    } catch (error) {
+      toast.error("The account could not be moved", { description: error instanceof Error ? error.message : "Check your access and try again." });
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,6 +191,39 @@ export default function CrmAccounts() {
       toast.error("Could not create account", { description: err instanceof Error ? err.message : "Check permissions and try again." });
     }
   };
+
+  const empty = (
+    <CrmListEmpty
+      icon={Building2}
+      noun="accounts"
+      filtered={customers.length > 0}
+      description="Add a company, or convert a qualified lead to create its account."
+      onClear={clearFilters}
+      action={<Button size="sm" onClick={() => setCreateOpen(true)}><Plus className="mr-1.5 h-4 w-4" />Add your first account</Button>}
+    />
+  );
+  const classificationBadge = (account: Account) => <Badge variant="secondary" className={CLASSIFICATION_COLORS[classificationOf(account.id)]}>{classificationOf(account.id)}</Badge>;
+  const tableColumns: Array<CrmTableColumn<Account>> = [
+    { key: "email", label: "Email", sortField: "email", cell: (account) => account.email },
+    { key: "phone", label: "Phone", sortField: "phone", cell: (account) => account.phone },
+    { key: "location", label: "Location", sortField: "location", cell: (account) => [account.city, account.state].filter(Boolean).join(", ") },
+    { key: "classification", label: "Classification", sortField: "classification", cell: classificationBadge },
+    { key: "industry", label: "Industry", sortField: "industry", cell: (account) => profileByCustomer.get(account.id)?.industry },
+    { key: "website", label: "Website", sortField: "website", cell: (account) => profileByCustomer.get(account.id)?.website },
+    { key: "owner", label: "Owner", sortField: "owner", cell: (account) => ownerName(profileByCustomer.get(account.id)?.account_owner_id) },
+    { key: "tin", label: "TIN", sortField: "tin", cell: (account) => account.tin },
+    { key: "status", label: "Status", sortField: "status", cell: (account) => <Badge variant={account.status === "Active" ? "secondary" : "outline"}>{account.status}</Badge> },
+  ];
+  const preview = previewAccount && (
+    <AccountPreview
+      key={previewAccount.id}
+      account={previewAccount}
+      classification={previewProfile?.classification ?? "Standard"}
+      industry={previewProfile?.industry}
+      ownerName={ownerName(previewProfile?.account_owner_id)}
+      onClose={() => setPreviewId(null)}
+    />
+  );
 
   const createAction = (
     <Button size="sm" onClick={() => setCreateOpen(true)}>
@@ -181,13 +273,51 @@ export default function CrmAccounts() {
             <SelectTrigger className="h-9 w-[170px]" aria-label="Account classification"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All classifications</SelectItem>
-              {["Enterprise", "Mid-Market", "SMB", "Partner", "Government", "Standard"].map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+              {CLASSIFICATIONS.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
             </SelectContent>
           </Select>
+          <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setPreviewId(null); }} />
           {(search.trim() || classificationFilter !== "all") && <Button type="button" variant="ghost" size="sm" className="h-9 px-2" onClick={clearFilters}>Clear</Button>}
         </div>
 
-        <Card className="overflow-hidden">
+        {customersQuery.data && view === "kanban" ? (
+          <CrmBoardView<Account>
+            noun={noun}
+            grouping={grouping}
+            groupings={groupings}
+            onGroupingChange={setGrouping}
+            useRows={useAccountGroup}
+            resetKey={JSON.stringify([search, statusFilter, classificationFilter, sort])}
+            card={(account) => ({
+              title: account.name,
+              href: `/app/crm/accounts/${account.id}`,
+              lines: [account.email || account.phone, [account.city, account.state].filter(Boolean).join(", "), grouping.key === "owner" ? classificationOf(account.id) : ownerName(profileByCustomer.get(account.id)?.account_owner_id)],
+            })}
+            canMove={() => canMove}
+            onMove={moveAccount}
+            selected={previewAccount ?? null}
+            onOpen={(account) => setPreviewId(account.id)}
+            onSelectedRefresh={() => undefined}
+            note={grouping.key === "status" && <p className="text-sm text-muted-foreground">Status is changed in your Customers list.</p>}
+          />
+        ) : customersQuery.data && view === "chart" ? (
+          <CrmChartView
+            noun={noun}
+            grouping={grouping}
+            groupings={groupings}
+            onGroupingChange={setGrouping}
+            query={{ ...customersQuery, data: { counts, total: filtered.length } }}
+            sortBars={grouping.key === "owner"}
+            canOpen={() => grouping.key !== "owner"}
+            onOpen={(group) => {
+              if (grouping.key === "status") setStatusFilter(group.value ?? "all");
+              else setClassificationFilter(group.value ?? "all");
+              setPage(1);
+              setView("list");
+            }}
+            empty={empty}
+          />
+        ) : <Card className="overflow-hidden">
           {customersQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading accounts…
@@ -195,26 +325,30 @@ export default function CrmAccounts() {
           ) : customersQuery.isError && !customersQuery.data ? (
             <LoadError subject="accounts" onRetry={() => void customersQuery.refetch()} retrying={customersQuery.isFetching} />
           ) : filtered.length === 0 ? (
-            <CrmListEmpty
-              icon={Building2}
-              noun="accounts"
-              filtered={customers.length > 0}
-              description="Add a company, or convert a qualified lead to create its account."
-              onClear={clearFilters}
-              action={<Button size="sm" onClick={() => setCreateOpen(true)}><Plus className="mr-1.5 h-4 w-4" />Add your first account</Button>}
-            />
+            empty
           ) : (
             <>
-              <div className="relative overflow-x-auto">
+              {view === "table" ? (
+                <CrmTableView<Account> label="Accounts table" nameLabel="Account" nameSortField="name" name={(account) => account.name} href={(account) => `/app/crm/accounts/${account.id}`} rows={pagedRows} columns={tableColumns} sort={sort} onSort={onSort} selectedId={previewId} onOpen={(account) => setPreviewId(account.id)} />
+              ) : view === "split" ? (
+                <CrmSplitView
+                  label="Accounts"
+                  items={pagedRows.map((account) => ({ id: account.id, title: account.name, subtitle: account.email || account.phone, badge: classificationBadge(account) }))}
+                  selectedId={previewId}
+                  onSelect={setPreviewId}
+                >
+                  {preview}
+                </CrmSplitView>
+              ) : <div className="relative overflow-x-auto">
                 <table className="w-full min-w-[820px] text-sm">
                   <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <tr>
-                      <th className="px-4 py-2 font-medium">Account</th>
-                      <th className="px-4 py-2 font-medium">Contact</th>
-                      <th className="px-4 py-2 font-medium">Location</th>
-                      <th className="px-4 py-2 font-medium">Classification</th>
-                      <th className="px-4 py-2 font-medium">Owner</th>
-                      <th className="px-4 py-2 font-medium">Status</th>
+                      <CrmSortHeader field="name" sort={sort} onSort={onSort} className="px-4 py-2">Account</CrmSortHeader>
+                      <CrmSortHeader field="email" sort={sort} onSort={onSort} className="px-4 py-2">Contact</CrmSortHeader>
+                      <CrmSortHeader field="location" sort={sort} onSort={onSort} className="px-4 py-2">Location</CrmSortHeader>
+                      <CrmSortHeader field="classification" sort={sort} onSort={onSort} className="px-4 py-2">Classification</CrmSortHeader>
+                      <CrmSortHeader field="owner" sort={sort} onSort={onSort} className="px-4 py-2">Owner</CrmSortHeader>
+                      <CrmSortHeader field="status" sort={sort} onSort={onSort} className="px-4 py-2">Status</CrmSortHeader>
                       <th className="px-4 py-2 font-medium"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
@@ -262,7 +396,7 @@ export default function CrmAccounts() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </div>}
               <CrmPagination
                 page={page}
                 pageSize={pageSize}
@@ -272,19 +406,10 @@ export default function CrmAccounts() {
               />
             </>
           )}
-        </Card>
+        </Card>}
       </main>
 
-      {previewAccount && (
-        <AccountPreview
-          key={previewAccount.id}
-          account={previewAccount}
-          classification={previewProfile?.classification ?? "Standard"}
-          industry={previewProfile?.industry}
-          ownerName={ownerName(previewProfile?.account_owner_id)}
-          onClose={() => setPreviewId(null)}
-        />
-      )}
+      {view !== "split" && preview}
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-lg">

@@ -10,6 +10,13 @@ import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { CrmActivityMarker } from "@/components/crm/CrmActivityMarker";
 import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
+import { CrmBoardNote } from "@/components/crm/views/CrmBoardNote";
+import { CrmBoardView } from "@/components/crm/views/CrmBoardView";
+import { CrmChartView } from "@/components/crm/views/CrmChartView";
+import { CrmSortHeader } from "@/components/crm/views/CrmSortHeader";
+import { CrmSplitView } from "@/components/crm/views/CrmSplitView";
+import { CrmTableView, type CrmTableColumn } from "@/components/crm/views/CrmTableView";
+import { CrmViewSwitcher } from "@/components/crm/views/CrmViewSwitcher";
 import { isRowClick } from "@/lib/crm/rowClick";
 import { LeadPreview } from "@/components/crm/CrmRecordPreviews";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
@@ -24,7 +31,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useTeam } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmLead, useUpdateCrmLead } from "@/hooks/useCrm";
 import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
-import { useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
+import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
+import { useCrmGroupCounts, useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
 import { useBulkUpdateCrmLeads } from "@/hooks/useCrmBulkActions";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
@@ -34,9 +42,16 @@ import type { CrmLeadInput } from "@/hooks/useCrm";
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
+import { OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
 
 const emptyLeads: CrmLeadSearchRow[] = [];
 const emptyMembers: TeamMember[] = [];
+const noun = { one: "lead", many: "leads" };
+const STATUS_GROUPING: CrmGrouping = {
+  key: "status",
+  label: "Status",
+  groups: (["New", "Contacted", "Qualified", "Unqualified", "Converted"] as CrmLeadStatus[]).map((status) => ({ value: status, label: status })),
+};
 // The conversion flow now checks matching customers through a bounded, company-scoped lookup.
 
 function dateLabel(value: string | null) {
@@ -66,7 +81,8 @@ export default function CrmLeads() {
   const [pageSize, setPageSize] = useState(25);
   const [searchParams, setSearchParams] = useSearchParams();
   const [formOpen, setFormOpen] = useState(false);
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [view, setView] = useCrmListView("leads");
+  const [previewRow, setPreviewRow] = useState<CrmLeadSearchRow | null>(null);
   const [editingLead, setEditingLead] = useState<CrmLead | null>(null);
   const [convertingLead, setConvertingLead] = useState<CrmLead | null>(null);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
@@ -82,7 +98,8 @@ export default function CrmLeads() {
     }
   }, [searchParams, setSearchParams]);
 
-  const leadsQuery = useCrmLeadsPage({ search, filters, sort, page, pageSize });
+  const showsPage = view === "list" || view === "table" || view === "split";
+  const leadsQuery = useCrmLeadsPage({ search, filters, sort, page, pageSize, enabled: showsPage });
   const teamQuery = useTeam();
   const createLead = useCreateCrmLead();
   const updateLead = useUpdateCrmLead();
@@ -91,7 +108,7 @@ export default function CrmLeads() {
 
   const leads = leadsQuery.data?.rows ?? emptyLeads;
   const leadIds = useMemo(() => leads.map((lead) => lead.id), [leads]);
-  const customColumns = useCrmCustomColumns("leads", leadIds, visibleColumns);
+  const customColumns = useCrmCustomColumns("leads", leadIds, visibleColumns, view === "table");
   const totalCount = leadsQuery.data?.totalCount ?? 0;
   const pageCount = leadsQuery.data?.pageCount ?? 1;
   useEffect(() => {
@@ -117,11 +134,37 @@ export default function CrmLeads() {
   }), [members, canAssign, user]);
 
   const currentPage = page;
-  const previewLead = leads.find((lead) => lead.id === previewId);
+  const openLead = leads.find((lead) => lead.id === previewRow?.id);
+  // Split view always has a record open; the board keeps its own rows, so it hands over the one clicked.
+  const previewLead = view === "split" ? openLead ?? leads[0] : view === "kanban" ? previewRow : openLead;
+  const previewId = previewLead?.id ?? null;
   const pageLeads = leads;
   const selectableLeadIds = pageLeads.filter((lead) => lead.status !== "Converted" && canEditLead(lead)).slice(0, 50).map((lead) => lead.id);
   const allSelectableLeadsSelected = selectableLeadIds.length > 0 && selectableLeadIds.every((id) => selectedLeadIds.includes(id));
-  useEffect(() => { setSelectedLeadIds([]); }, [page, pageSize, search, filters, sort]);
+  useEffect(() => { setSelectedLeadIds([]); }, [page, pageSize, search, filters, sort, view]);
+
+  const groupings: CrmGrouping[] = [
+    STATUS_GROUPING,
+    { key: "assigned_user_id", label: "Owner", groups: [OWNER_UNASSIGNED, ...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), assignmentTargets.map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" })))] },
+  ];
+  const { grouping, setGrouping } = useCrmGrouping("leads", groupings);
+  const groupsByOwner = grouping.key === "assigned_user_id";
+  const groupCounts = useCrmGroupCounts("leads", {
+    search, filters, column: grouping.key, values: grouping.groups.map((group) => group.value),
+    enabled: view === "chart" || (view === "kanban" && groupsByOwner),
+  });
+  const useLeadGroup = (group: CrmGroup, limit: number) =>
+    useCrmLeadsPage({ search, filters, sort, page: 1, pageSize: limit, group: { column: grouping.key, value: group.value } });
+  const moveLead = async (lead: CrmLead, group: CrmGroup) => {
+    try {
+      await bulkUpdateLeads.mutateAsync(groupsByOwner
+        ? { leadIds: [lead.id], status: null, updateAssignee: true, assignedUserId: group.value }
+        : { leadIds: [lead.id], status: group.value as CrmLeadStatus, updateAssignee: false, assignedUserId: null });
+      toast.success(`${lead.business_name || lead.full_name} moved to ${group.label}`);
+    } catch (error) {
+      toast.error("The lead could not be moved", { description: error instanceof Error ? error.message : "Check your access and try again." });
+    }
+  };
 
   const openCreate = () => { setEditingLead(null); setFormOpen(true); };
   const openEdit = (lead: CrmLead) => { setEditingLead(lead); setFormOpen(true); };
@@ -171,13 +214,53 @@ export default function CrmLeads() {
     setConvertingLead(null);
   };
 
+  const isFiltered = search.trim().length > 0 || countFilterConditions(filters) > 0;
+  const empty = (
+    <CrmListEmpty
+      icon={UsersRound}
+      noun="leads"
+      filtered={isFiltered}
+      description="Add a prospect to begin tracking conversations and follow-ups."
+      onClear={() => { setSearch(""); setFilters(createEmptyFilterConfig()); setPage(1); }}
+      action={canCreateLead ? <Button onClick={openCreate} size="sm"><Plus data-icon="inline-start" />Add your first lead</Button> : undefined}
+    />
+  );
+  const editItem = (lead: CrmLead) => lead.status !== "Converted" && canEditLead(lead) && <DropdownMenuItem onClick={() => openEdit(lead)}>Edit</DropdownMenuItem>;
+  const tableColumns: Array<CrmTableColumn<CrmLeadSearchRow>> = [
+    { key: "full_name", label: "Contact name", sortField: "full_name", cell: (lead) => lead.full_name },
+    { key: "email", label: "Email", sortField: "email", cell: (lead) => lead.email },
+    { key: "phone", label: "Phone", sortField: "phone", cell: (lead) => lead.phone },
+    { key: "status", label: "Status", sortField: "status", cell: (lead) => <Badge variant={statusVariant(lead.status)}>{lead.status}</Badge> },
+    { key: "assigned_user_id", label: "Owner", cell: (lead) => ownerName(lead.assigned_user_id) },
+    { key: "source", label: "Source", sortField: "source", cell: (lead) => lead.source },
+    { key: "next", label: "Next activity", cell: (lead) => lead.status === "Converted" ? null : <CrmActivityMarker summary={lead} /> },
+    { key: "follow_up_at", label: "Follow-up", sortField: "follow_up_at", cell: (lead) => lead.follow_up_at && dateLabel(lead.follow_up_at) },
+    { key: "tin", label: "TIN", sortField: "tin", cell: (lead) => lead.tin },
+    { key: "created_at", label: "Created", sortField: "created_at", cell: (lead) => dayLabel(lead.created_at) },
+    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, cell: (lead: CrmLeadSearchRow) => customColumns.cell(lead.id, field) })),
+  ];
+  const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
+  const preview = previewLead && (
+    <LeadPreview
+      key={previewLead.id}
+      lead={previewLead}
+      ownerName={ownerName(previewLead.assigned_user_id)}
+      canComplete={previewLead.status !== "Converted" && canEditLead(previewLead)}
+      onClose={() => setPreviewRow(null)}
+      actions={<>
+        {previewLead.status !== "Converted" && canEditLead(previewLead) && <Button size="sm" variant="outline" className="h-8" onClick={() => openEdit(previewLead)}>Edit</Button>}
+        {canConvertLead(previewLead) && previewLead.status !== "Converted" && previewLead.status !== "Unqualified" && <Button size="sm" variant="outline" className="h-8" onClick={() => setConvertingLead(previewLead)}>Convert</Button>}
+      </>}
+    />
+  );
+
   const createAction = canCreateLead ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add lead</Button> : undefined;
 
   return (
     <div>
       <PageHeader title="Leads" description="Capture prospects, assign ownership and move qualified opportunities forward." actionsInToolbar actions={createAction} />
       <CrmNavigation />
-      <CrmListMain listKey="leads"
+      <CrmListMain listKey={view === "list" ? "leads" : `leads-${view}`} openFrom={view === "list" ? undefined : Infinity}
         before={leadsQuery.isError && leadsQuery.data && <RefreshFailedNotice subject="leads" onRetry={() => void leadsQuery.refetch()} retrying={leadsQuery.isFetching} />}
         toolbar={
         <CrmSavedViewsToolbar
@@ -193,8 +276,12 @@ export default function CrmLeads() {
           onVisibleColumnsChange={setVisibleColumns}
           customColumns={customColumns.columns}
           dynamicOptions={dynamicOptions}
+          showColumnSelector={view === "list"}
+          showSort={view !== "chart"}
           action={createAction}
-        />
+        >
+          <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setPreviewRow(null); }} />
+        </CrmSavedViewsToolbar>
         }
       >
         {selectedLeadIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
@@ -217,41 +304,86 @@ export default function CrmLeads() {
           </>}
           <Button size="sm" variant="ghost" onClick={() => setSelectedLeadIds([])}>Clear selection</Button>
         </Card>}
-        <Card className="overflow-hidden">
+        {view === "kanban" ? (
+          <CrmBoardView<CrmLeadSearchRow>
+            noun={noun}
+            grouping={grouping}
+            groupings={groupings}
+            onGroupingChange={setGrouping}
+            useRows={useLeadGroup}
+            resetKey={JSON.stringify([search, filters, sort])}
+            card={(lead) => ({
+              title: lead.business_name || lead.full_name,
+              href: `/app/crm/leads/${lead.id}`,
+              lines: [lead.business_name ? lead.full_name : null, lead.email || lead.phone, groupsByOwner ? `${lead.status} · ${lead.source}` : `${ownerName(lead.assigned_user_id)} · ${lead.source}`],
+              footer: lead.status !== "Converted" && <CrmActivityMarker summary={lead} />,
+              menu: editItem(lead),
+            })}
+            canMove={(lead) => lead.status !== "Converted" && (groupsByOwner ? canAssign : canEditLead(lead))}
+            canReceive={(group) => group.value !== "Converted"}
+            onMove={moveLead}
+            selected={previewRow}
+            onOpen={setPreviewRow}
+            onSelectedRefresh={setPreviewRow}
+            note={<CrmBoardNote counts={groupsByOwner ? groupCounts.data : undefined} grouping={grouping} noun={noun} />}
+          />
+        ) : view === "chart" ? (
+          <CrmChartView
+            noun={noun}
+            grouping={grouping}
+            groupings={groupings}
+            onGroupingChange={setGrouping}
+            query={groupCounts}
+            sortBars={groupsByOwner}
+            canOpen={(group) => group.value !== null}
+            onOpen={(group) => {
+              const field = CRM_MODULE_REGISTRY.leads.fields.find((item) => item.key === grouping.key);
+              if (!field || group.value === null) return;
+              setFilters(withGroupFilter(filters, field, group.value));
+              setPage(1);
+              setView("list");
+            }}
+            empty={empty}
+          />
+        ) : <Card className="overflow-hidden">
           {leadsQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading leads</div>
           ) : leadsQuery.isError && !leadsQuery.data ? (
             <LoadError subject="leads" onRetry={() => void leadsQuery.refetch()} retrying={leadsQuery.isFetching} />
           ) : pageLeads.length === 0 ? (
-            <CrmListEmpty
-              icon={UsersRound}
-              noun="leads"
-              filtered={search.trim().length > 0 || countFilterConditions(filters) > 0}
-              description="Add a prospect to begin tracking conversations and follow-ups."
-              onClear={() => { setSearch(""); setFilters(createEmptyFilterConfig()); setPage(1); }}
-              action={canCreateLead ? <Button onClick={openCreate} size="sm"><Plus data-icon="inline-start" />Add your first lead</Button> : undefined}
-            />
+            empty
           ) : (
             <>
-              <div className="relative overflow-x-auto">
+              {view === "table" ? (
+                <CrmTableView<CrmLeadSearchRow> label="Leads table" nameLabel="Lead" nameSortField="business_name" name={(lead) => lead.business_name || lead.full_name} href={(lead) => `/app/crm/leads/${lead.id}`} rows={pageLeads} columns={tableColumns} sort={sort} onSort={onSort} selectedId={previewId} onOpen={setPreviewRow} />
+              ) : view === "split" ? (
+                <CrmSplitView
+                  label="Leads"
+                  items={pageLeads.map((lead) => ({ id: lead.id, title: lead.business_name || lead.full_name, subtitle: [lead.full_name, lead.email || lead.phone].filter(Boolean).join(" · "), badge: <Badge variant={statusVariant(lead.status)}>{lead.status}</Badge> }))}
+                  selectedId={previewId}
+                  onSelect={(id) => setPreviewRow(leads.find((lead) => lead.id === id) ?? null)}
+                >
+                  {preview}
+                </CrmSplitView>
+              ) : <div className="relative overflow-x-auto">
                 <table className="w-full min-w-[820px] text-sm">
                   <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <tr>
                       <th scope="col" className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={allSelectableLeadsSelected} onCheckedChange={(checked) => setSelectedLeadIds(checked ? [...selectableLeadIds] : [])} aria-label="Select up to 50 editable leads on this page" /></th>
-                      <th scope="col" className="px-4 py-2 font-medium">Lead</th>
-                      {visibleColumns.includes("source") && <th scope="col" className="px-4 py-2 font-medium">Source</th>}
-                      {visibleColumns.includes("created_at") && <th scope="col" className="px-4 py-2 font-medium">Created</th>}
+                      <CrmSortHeader field={visibleColumns.includes("business_name") ? "business_name" : "full_name"} sort={sort} onSort={onSort} className="px-4 py-2">Lead</CrmSortHeader>
+                      {visibleColumns.includes("source") && <CrmSortHeader field="source" sort={sort} onSort={onSort} className="px-4 py-2">Source</CrmSortHeader>}
+                      {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-4 py-2">Created</CrmSortHeader>}
                       {visibleColumns.includes("assigned_user_id") && <th scope="col" className="px-4 py-2 font-medium">Owner</th>}
                       <th scope="col" className="px-4 py-2 whitespace-nowrap font-medium">Next activity</th>
-                      {visibleColumns.includes("follow_up_at") && <th scope="col" className="px-4 py-2 font-medium">Follow-up</th>}
-                      {visibleColumns.includes("status") && <th scope="col" className="px-4 py-2 font-medium">Status</th>}
+                      {visibleColumns.includes("follow_up_at") && <CrmSortHeader field="follow_up_at" sort={sort} onSort={onSort} className="px-4 py-2">Follow-up</CrmSortHeader>}
+                      {visibleColumns.includes("status") && <CrmSortHeader field="status" sort={sort} onSort={onSort} className="px-4 py-2">Status</CrmSortHeader>}
                       {customColumns.visible.map((field) => <th key={field.id} scope="col" className="max-w-52 truncate px-4 py-2 font-medium" title={field.label}>{field.label}</th>)}
                       <th scope="col" className="px-4 py-2 font-medium"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
                     {pageLeads.map((lead) => (
-                      <tr key={lead.id} onClick={(event) => { if (isRowClick(event)) setPreviewId(lead.id); }} data-state={previewId === lead.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
+                      <tr key={lead.id} onClick={(event) => { if (isRowClick(event)) setPreviewRow(lead); }} data-state={previewId === lead.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
                         <td className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={selectedLeadIds.includes(lead.id)} disabled={lead.status === "Converted" || !canEditLead(lead) || (selectedLeadIds.length >= 50 && !selectedLeadIds.includes(lead.id))} onCheckedChange={(checked) => setSelectedLeadIds((current) => checked ? [...current, lead.id] : current.filter((id) => id !== lead.id))} aria-label={`Select ${lead.business_name || lead.full_name}`} /></td>
                         <td className="max-w-64 px-4 py-2">
                           <Link to={`/app/crm/leads/${lead.id}`} className="block truncate font-medium text-primary hover:underline">
@@ -271,7 +403,7 @@ export default function CrmLeads() {
                         <td className="px-4 py-2">
                           <div className="flex justify-end">
                             <CrmRowMenu label={lead.business_name || lead.full_name}>
-                              <DropdownMenuItem onClick={() => setPreviewId(lead.id)}>Preview</DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => setPreviewRow(lead)}>Preview</DropdownMenuItem>
                               <DropdownMenuItem asChild><Link to={`/app/crm/leads/${lead.id}`}>Open full record</Link></DropdownMenuItem>
                               {lead.status !== "Converted" && canEditLead(lead) && <DropdownMenuItem onClick={() => openEdit(lead)}>Edit</DropdownMenuItem>}
                               {canConvertLead(lead) && lead.status !== "Converted" && lead.status !== "Unqualified" && <DropdownMenuItem onClick={() => setConvertingLead(lead)}>Convert to customer</DropdownMenuItem>}
@@ -283,25 +415,13 @@ export default function CrmLeads() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div>}
               <CrmPagination page={currentPage} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
             </>
           )}
-        </Card>
+        </Card>}
       </CrmListMain>
-      {previewLead && (
-        <LeadPreview
-          key={previewLead.id}
-          lead={previewLead}
-          ownerName={ownerName(previewLead.assigned_user_id)}
-          canComplete={previewLead.status !== "Converted" && canEditLead(previewLead)}
-          onClose={() => setPreviewId(null)}
-          actions={<>
-            {previewLead.status !== "Converted" && canEditLead(previewLead) && <Button size="sm" variant="outline" className="h-8" onClick={() => openEdit(previewLead)}>Edit</Button>}
-            {canConvertLead(previewLead) && previewLead.status !== "Converted" && previewLead.status !== "Unqualified" && <Button size="sm" variant="outline" className="h-8" onClick={() => setConvertingLead(previewLead)}>Convert</Button>}
-          </>}
-        />
-      )}
+      {view !== "split" && preview}
       <CrmLeadFormDialog
         open={formOpen}
         onOpenChange={setFormOpen}
