@@ -53,6 +53,55 @@ describe("Home page", () => {
     expect(screen.getByRole("button", { name: "Sign invoice" })).toBeDisabled();
   });
 
+  describe("while in view", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.stubGlobal("IntersectionObserver", class {
+        constructor(private tell: IntersectionObserverCallback) {}
+        observe(target: Element) { this.tell([{ target, isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+        unobserve() {} disconnect() {}
+      });
+    });
+    const wait = (steps: number, ms = 400) => { for (let i = 0; i < steps; i += 1) act(() => { vi.advanceTimersByTime(ms); }); };
+
+    it("plays the sample invoice by itself, then hands it over on the first click", () => {
+      show(<TryInvoice />);
+      wait(18);
+      expect(screen.getByText("Signed")).toBeInTheDocument();
+      expect(screen.getAllByText("₦956,750").length).toBeGreaterThan(0);
+      fireEvent.click(screen.getByRole("button", { name: "Add one Office chair" }));
+      expect(screen.getByLabelText("5 of Office chair")).toBeInTheDocument();
+      expect(screen.queryByText("Signed")).not.toBeInTheDocument();
+      wait(30);
+      expect(screen.getByLabelText("5 of Office chair")).toBeInTheDocument();
+    });
+
+    it("lets a visitor take over with the button and replay the example", () => {
+      show(<TryInvoice />);
+      wait(18);
+      fireEvent.click(screen.getByRole("button", { name: "Try it yourself" }));
+      expect(screen.queryByText("Signed")).not.toBeInTheDocument();
+      wait(30);
+      expect(screen.queryByText("Signed")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Watch the example" }));
+      expect(screen.getByText("₦623,500")).toBeInTheDocument();
+    });
+
+    it("moves the product screens until they are paused", () => {
+      const { container } = show(<ProductTour />);
+      const board = () => container.querySelector(".deals")!.getAttribute("data-at");
+      expect(board()).toBe("1");
+      wait(2, 700);
+      expect(board()).toBe("2");
+      fireEvent.click(screen.getAllByRole("button", { name: "Pause the product examples" })[0]);
+      wait(8, 700);
+      expect(board()).toBe("2");
+      fireEvent.click(screen.getAllByRole("button", { name: "Play the product examples" })[0]);
+      wait(4, 700);
+      expect(board()).toBe("3");
+    });
+  });
+
   it("gives every on-page link a section to land on", () => {
     const { container } = show(<><HomeHeader /><Hero360 /><ProductTour /><TryInvoice /><Modules /><Compliance /><section id="resources" /><HomeFooter /></>);
     const targets = [...container.querySelectorAll('a[href^="#"]')].map((link) => link.getAttribute("href")!.slice(1));
