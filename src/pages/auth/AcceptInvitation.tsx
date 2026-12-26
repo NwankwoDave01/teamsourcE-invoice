@@ -199,7 +199,7 @@ export default function AcceptInvitation() {
           setMfaFactorId(verifiedFactor.id);
           setMfaChallengeId(await mfaChallenge(verifiedFactor.id));
         } else {
-          const enrollment = await mfaEnroll("TS-Flow authenticator");
+          const enrollment = await mfaEnroll("TS360 authenticator");
           setMfaFactorId(enrollment.factor.id);
           setMfaChallengeId(enrollment.challengeId);
           setMfaQrCode(enrollment.qrCode);

@@ -51,7 +51,7 @@ export function InsightsSection({ view = "home" }: InsightsSectionProps) {
         <div className="editorial-heading">
           <div>
             <p className="eyebrow">
-              {isArchive ? "TS-Flow journal" : "Insights & blog"}
+              {isArchive ? "TS360 journal" : "Insights & blog"}
             </p>
             <h2 id="insights-title">
               {isArchive
@@ -143,7 +143,7 @@ export function InsightsSection({ view = "home" }: InsightsSectionProps) {
           </>
         ) : (
           <p className="blog-state" role="status">
-            No articles have been published in the TS-Flow Insights
+            No articles have been published in the TS360 Insights
             category yet. New articles published through TeamSource
             WordPress will appear here.
           </p>

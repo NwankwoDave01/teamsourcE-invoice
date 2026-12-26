@@ -39,7 +39,7 @@ function restoreMetadata(snapshot: ReturnType<typeof snapshotMetadata>) {
 }
 
 function updateArticleMetadata(article: BlogArticle) {
-  document.title = `${article.title} | TS-Flow Insights`;
+  document.title = `${article.title} | TS360 Insights`;
   const description = article.seo?.description || article.excerpt;
   const canonical = article.seo?.canonicalUrl || `${window.location.origin}/insights/${article.slug}`;
   const absoluteImage = (value: string) => {

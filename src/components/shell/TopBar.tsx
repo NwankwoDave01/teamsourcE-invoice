@@ -90,7 +90,7 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
             : <span className="min-w-0 truncate text-sm font-semibold">{company?.name ?? "Workspace"}</span>}
         </>
       ) : inSetup ? (
-        <Link to="/app/dashboard" aria-label="Go to dashboard" className="[&_span]:!text-foreground [&_.bg-primary_span]:!text-primary-foreground"><BrandMark variant="tenant" size="sm" /></Link>
+        <Link to="/app/dashboard" aria-label="Go to dashboard"><BrandMark variant="auth" size="sm" /></Link>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
           {fromSetup && (

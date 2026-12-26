@@ -89,15 +89,15 @@ export default function CrmReports() {
     if (tab === "sales" || tab === "performance") {
       const headers = ["Owner", "Won Deals", "Won Amount", "Open Amount"];
       const rows = data.sales_by_owner.map((r) => [r.display_name, r.won_count, r.won_amount, r.open_amount]);
-      downloadCsv(generateCsv(headers, rows), `tsflow-crm-${tab}-report.csv`);
+      downloadCsv(generateCsv(headers, rows), `ts360-crm-${tab}-report.csv`);
     } else if (tab === "leads") {
       const headers = ["Source", "Leads", "Converted"];
       const rows = data.leads_by_source.map((r) => [r.source, r.count, r.converted]);
-      downloadCsv(generateCsv(headers, rows), "tsflow-crm-leads-report.csv");
+      downloadCsv(generateCsv(headers, rows), "ts360-crm-leads-report.csv");
     } else {
       const headers = ["Activity Type", "Total", "Completed", "Overdue"];
       const rows = data.activities_by_type.map((r) => [r.activity_type, r.total, r.completed, r.overdue]);
-      downloadCsv(generateCsv(headers, rows), "tsflow-crm-activities-report.csv");
+      downloadCsv(generateCsv(headers, rows), "ts360-crm-activities-report.csv");
     }
     toast.success("CSV exported");
   };
@@ -106,14 +106,14 @@ export default function CrmReports() {
     if (!data) return;
     const doc = new jsPDF();
     doc.setFontSize(16);
-    doc.text(`TS-Flow CRM — ${tab.toUpperCase()} Report`, 14, 20);
+    doc.text(`TS360 CRM — ${tab.toUpperCase()} Report`, 14, 20);
     doc.setFontSize(10);
     doc.text(`Total Revenue: ${formatNGN(data.summary.total_revenue)}`, 14, 34);
     doc.text(`Won Deals: ${data.summary.won_deals}  |  Open Deals: ${data.summary.open_deals}  |  Win Rate: ${data.summary.win_rate}%`, 14, 42);
     doc.text(`Avg Deal Size: ${formatNGN(data.summary.avg_deal_size)}`, 14, 50);
     doc.text(`Total Leads: ${data.summary.total_leads}  |  Converted: ${data.summary.converted_leads} (${data.summary.conversion_rate}%)`, 14, 58);
     doc.text(`Activities Completed: ${data.summary.completed_activities}  |  Overdue: ${data.summary.overdue_activities}`, 14, 66);
-    doc.save(`tsflow-crm-${tab}-report.pdf`);
+    doc.save(`ts360-crm-${tab}-report.pdf`);
     toast.success("PDF exported");
   };
 

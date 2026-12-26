@@ -1,0 +1,245 @@
+/* TS360 home page. Colours come from the logo; white space does the rest. */
+.t360 { --ink: #17181c; --soft: #565a66; --line: #dfe3ec; --blue: #003fca; --cyan: #03dcfe; --sky: #eaf3ff; color: var(--ink); background: #fff; font: 400 17px/1.55 "Geologica Variable", system-ui, sans-serif; overflow-x: clip }
+.t360 *, .t360 ::before, .t360 ::after { box-sizing: border-box }
+.t360 :is(h1, h2) { font-weight: 640; letter-spacing: -.045em; line-height: 1; text-wrap: balance }
+.t360 h2 { font-size: clamp(38px, 5vw, 72px) }
+.t360 h3 { font-weight: 600; letter-spacing: -.025em; line-height: 1.12 }
+.t360 :is(a, button, select, summary):focus-visible { outline: 3px solid var(--blue); outline-offset: 3px }
+.t360 section[id], .t360 [id] { scroll-margin-top: 88px }
+.t-shell { width: min(1280px, 100% - 80px); margin-inline: auto }
+.t-skip { position: fixed; top: 10px; left: 10px; z-index: 60; padding: 10px 16px; background: #fff; transform: translateY(-80px) }
+.t-skip:focus { transform: none }
+.t-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 24px; border: 0; border-radius: 8px; background: var(--blue); color: #fff; font-weight: 550; font-size: 16px; white-space: nowrap; cursor: pointer; transition: background .2s }
+.t-btn:hover { background: #0057ff }
+.t-btn:disabled { opacity: .5; cursor: default }
+.t-btn svg { width: 18px; transition: transform .2s }
+.t-btn:hover svg { transform: translateX(4px) }
+.t-link { font-weight: 550; text-decoration: underline; text-decoration-color: var(--cyan); text-decoration-thickness: 3px; text-underline-offset: 6px }
+.t-link:hover { text-decoration-color: var(--blue) }
+.t-note { color: var(--soft); font-size: 14px }
+
+.t-header { position: sticky; top: 0; z-index: 50; background: #fff; border-bottom: 1px solid transparent; transition: border-color .2s }
+.t-header[data-scrolled="true"] { border-color: var(--line) }
+.t-header > .t-shell { display: flex; align-items: center; gap: 36px; height: 76px }
+.t-logo { display: block; width: auto; height: 36px }
+.t-header nav { display: flex; gap: 28px }
+.t-header nav a, .t-account > a:first-child { font-size: 15px; font-weight: 480 }
+.t-header nav a:hover, .t-account > a:first-child:hover { color: var(--blue) }
+.t-account { display: flex; align-items: center; gap: 22px; margin-left: auto }
+.t-account .t-btn { min-height: 44px; padding: 0 18px; font-size: 15px }
+.t-toggle { display: none; place-items: center; width: 44px; height: 44px; margin: 0 -10px 0 auto }
+
+.h360 { padding: 44px 0 72px }
+.h360-top { display: grid; grid-template-columns: 1fr 440px; gap: 40px; align-items: end }
+.h360 h1 { font-size: clamp(44px, 6.5vw, 96px) }
+.h360-top p { max-width: 30em; font-size: 19px; color: var(--soft) }
+.t-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px; margin-top: 22px }
+/* Shrinks on short screens so the whole 360 shows at once. */
+.h360-stage { position: relative; width: min(100%, max(760px, (100svh - 370px) * 2.09)) }
+.h360-main { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 36px; align-items: end; margin-top: 40px }
+.h360-art { position: relative }
+.h360-art > svg { display: block; width: 100%; height: auto }
+.h360-track { fill: #e6eefb }
+.h360-chip { position: absolute; left: 7%; top: 10%; display: grid; place-items: center; min-width: 116px; padding: 10px 18px; border-radius: 6px; background: #fff; box-shadow: 0 1px 2px rgb(0 20 80 / .2), 0 14px 30px -8px rgb(0 20 80 / .45); font-weight: 600; font-size: 17px; line-height: 1.2; white-space: nowrap; overflow: hidden; translate: -50% -50% }
+.h360-detail { position: absolute; left: 75.45%; top: 50.5%; width: 30%; aspect-ratio: 1; translate: -50% -50%; display: grid; place-items: center; container-type: inline-size; text-align: center }
+.h360-detail > div { display: grid; justify-items: center; gap: 2cqw; width: 84cqw; font-size: 5cqw; line-height: 1.3 }
+.h360-detail :is(small, span) { font-size: 5cqw; color: var(--soft) }
+.h360-detail strong { font-size: 13.5cqw; font-weight: 650; letter-spacing: -.05em; line-height: 1.1 }
+.h360-detail li { display: flex; align-items: center; gap: 3cqw; padding: 1.6cqw 0; font-size: 6.2cqw; font-weight: 550 }
+.h360-detail li svg { width: 6.5cqw; height: 6.5cqw; color: var(--blue) }
+.h360-qr { width: 46cqw; margin-bottom: 2cqw }
+.h360-detail dl { width: 72cqw; font-size: 5.2cqw; font-variant-numeric: tabular-nums }
+.h360-detail dl div { display: flex; justify-content: space-between; padding: 1.8cqw 0; border-bottom: 1px solid var(--line) }
+.h360-detail dd { font-weight: 600 }
+.h360-detail dl p { margin-top: 3cqw; color: #08734a; font-weight: 600 }
+.h360-steps ol { display: grid }
+.h360-steps button { min-height: 44px; font-size: 16px; font-weight: 520; color: var(--soft); text-align: left }
+.h360-steps button:hover { color: var(--ink) }
+.h360-steps li button { width: 100%; min-height: 50px; padding-left: 18px; border-left: 4px solid var(--line); transition: border-color .3s, color .3s }
+.h360-steps li [aria-current] { color: var(--ink); border-color: var(--cyan) }
+.h360-pause { display: inline-flex; align-items: center; gap: 8px; margin: 10px 0 0 22px }
+.h360-pause svg { width: 15px }
+.h360 .t-note { margin-top: 20px }
+
+.trusted { border-block: 1px solid var(--line) }
+.trusted .t-shell { display: flex; align-items: center; justify-content: space-between; gap: 24px 56px; min-height: 116px; flex-wrap: wrap }
+.trusted p { color: var(--soft) }
+.trusted .brand-image-slot { display: grid; place-items: center; width: 170px; height: 56px; padding: 0; border: 0; background: none }
+.trusted .is-padded img { scale: 2.6 }
+.trusted img { max-width: 100%; max-height: 52px; object-fit: contain }
+
+.tour { padding: 128px 0 120px }
+.tour h2 { max-width: 11em }
+.tour-stack { display: grid; gap: 28px; margin: 64px 0 24px }
+.tour-card { position: sticky; top: calc(96px + var(--i) * 14px); display: grid; grid-template-columns: 1fr 2.2fr; gap: 40px; height: min(640px, 76vh); min-height: 480px; padding: 48px 0 0 48px; border-radius: 20px; overflow: hidden; background: #dcebff }
+.tour-card[data-tone="1"] { background: #03dcfe }
+.tour-card[data-tone="2"] { background: #003fca; color: #fff }
+.tour-card[data-tone="3"] { background: #e9ebef }
+.tour-card h3 { font-size: clamp(30px, 3.1vw, 44px); letter-spacing: -.04em; line-height: 1.04 }
+.tour-card p { margin-top: 20px; font-size: 18px }
+.tour-card img { width: 100%; height: 100%; object-fit: cover; object-position: left top; border-radius: 12px 0 0; background: #fff; box-shadow: 0 20px 50px -20px rgb(0 20 80 / .5) }
+
+.try { padding: 120px 0; background: var(--sky) }
+.try-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 88px; align-items: start }
+.try-copy > p { max-width: 26em; margin-top: 24px; font-size: 19px; color: var(--soft) }
+.try-checks { display: grid; gap: 14px; margin-top: 36px; font-weight: 550 }
+.try-checks li { display: flex; align-items: center; gap: 14px; color: var(--soft); transition: color .2s }
+.try-checks li span { display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid #a9bbd9; border-radius: 50%; color: #fff; transition: background .2s, border-color .2s }
+.try-checks li svg { width: 14px }
+.try-checks [data-done="true"] { color: var(--ink) }
+.try-checks [data-done="true"] span { background: var(--blue); border-color: var(--blue) }
+.try-books { margin-top: 40px }
+.try-books h3 { font-size: 24px }
+.try-books table { width: 100%; margin: 14px 0 26px; font-size: 16px; font-variant-numeric: tabular-nums }
+.try-books :is(th, td) { padding: 11px 0; text-align: right; border-bottom: 1px solid #c3d3ec }
+.try-books :is(th, td):first-child { text-align: left }
+.try-books th { color: var(--soft); font-weight: 450; font-size: 14px }
+.paper { padding: 40px; background: #fff; border-radius: 4px; box-shadow: 0 1px 2px rgb(0 20 80 / .12), 0 40px 70px -40px rgb(0 40 140 / .45) }
+.paper header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 28px }
+.paper header strong { font-size: 32px; letter-spacing: -.04em }
+.paper header span, .paper label, .paper small { color: var(--soft); font-size: 14px }
+.paper label { display: grid; gap: 4px }
+.paper select { height: 48px; padding: 0 10px 0 0; border: 0; border-bottom: 2px solid var(--ink); background: #fff; color: var(--ink); font: inherit; font-size: 18px; font-weight: 550; opacity: 1 }
+.paper ul { margin-top: 14px }
+.paper li { display: grid; grid-template-columns: 1fr auto 120px; gap: 18px; align-items: center; padding: 15px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums }
+.paper li > span:first-child { display: grid; font-weight: 520 }
+.paper li > span:last-child { text-align: right }
+.paper li[data-empty="true"] > span:not(.paper-qty) { opacity: .62 }
+.paper-qty { display: flex; align-items: center }
+.paper-qty b { width: 30px; text-align: center; font-weight: 600 }
+.paper-qty button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--blue) }
+.paper-qty button:hover:enabled { background: var(--sky) }
+.paper-qty button:disabled { color: #a4abba }
+.paper-qty svg { width: 18px }
+.paper dl { margin-top: 18px; font-variant-numeric: tabular-nums }
+.paper dl div { display: flex; justify-content: space-between; padding: 4px 0 }
+.paper dt { color: var(--soft) }
+.paper-total { align-items: baseline; font-size: 30px; font-weight: 650; letter-spacing: -.04em }
+.paper-total dt { font-size: 17px; font-weight: 450; letter-spacing: 0 }
+.paper-total span { display: inline-block }
+.paper footer { display: flex; align-items: center; gap: 28px; min-height: 104px; margin-top: 24px }
+.paper footer > .t-btn { width: 100% }
+.paper-qr { width: 104px; height: 104px }
+.paper-stamp { padding: 6px 16px; border: 4px solid var(--blue); border-radius: 6px; color: var(--blue); font-size: 26px; font-weight: 700; letter-spacing: -.02em }
+.paper-again { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-left: auto; font-size: 15px; font-weight: 520 }
+.paper-again:hover { color: var(--blue) }
+.paper-again svg { width: 16px }
+
+.modules { padding: 136px 0 }
+.modules h2 { max-width: 13em }
+.modules ul { margin-top: 56px; border-top: 2px solid var(--ink) }
+.modules li { position: relative; display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: baseline; padding: 24px 0; border-bottom: 1px solid var(--line) }
+.modules li::after { content: ""; position: absolute; left: 0; bottom: -2px; width: 100%; height: 4px; background: linear-gradient(90deg, var(--blue), var(--cyan)); scale: 0 1; transform-origin: left; transition: scale .5s cubic-bezier(.22, 1, .36, 1) }
+.modules li:hover::after { scale: 1 1 }
+.modules li h3 { font-size: clamp(28px, 3.6vw, 50px); letter-spacing: -.045em }
+.modules li p { color: var(--soft); font-size: 18px }
+.modules .modules-next { margin-top: 80px; font-size: 26px; letter-spacing: -.03em }
+.modules [data-next] { margin-top: 20px; border-top-width: 1px; border-color: var(--line) }
+.modules [data-next] li { padding: 14px 0 }
+.modules [data-next] h3 { font-size: 22px; letter-spacing: -.025em; color: var(--soft) }
+.modules [data-next] li::after { display: none }
+
+.security { padding-bottom: 128px }
+.security dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 48px; margin-top: 52px }
+.security dt { font-size: 22px; font-weight: 600; letter-spacing: -.025em }
+.security dd { margin-top: 10px; color: var(--soft) }
+.security ul { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 28px 40px; margin-top: 64px; padding: 32px 0; border-block: 1px solid var(--line) }
+.security li { display: flex; align-items: center; gap: 16px; font-size: 14px; color: var(--soft) }
+.security li strong { display: block; font-size: 16px; color: var(--ink) }
+.security .brand-image-slot { display: grid; place-items: center; flex: none; width: 60px; height: 52px; padding: 0; border: 0; background: none }
+.security img { max-width: 100%; max-height: 100%; object-fit: contain }
+
+.t360 .t-insights { min-height: 0; font-family: inherit; background: var(--sky) }
+.t360 .t-insights .eyebrow { display: none }
+.t360 .t-insights .shell { width: min(1280px, 100% - 80px) }
+.t360 .t-insights h2 { color: var(--ink); font: 640 clamp(38px, 5vw, 72px)/1 "Geologica Variable", system-ui, sans-serif; letter-spacing: -.045em }
+/* No articles to show, so no empty box on the home page. */
+.t-insights:has(.blog-state) { display: none }
+
+.questions { padding: 128px 0 }
+.questions .t-shell { display: grid; grid-template-columns: 1fr 1.6fr; gap: 64px; align-items: start }
+.questions details { border-bottom: 1px solid var(--line) }
+.questions summary { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 24px 0; font-size: 20px; font-weight: 540; letter-spacing: -.02em; cursor: pointer; list-style: none }
+.questions summary::-webkit-details-marker { display: none }
+.questions summary svg { flex: none; width: 22px; color: var(--blue); transition: rotate .25s }
+.questions [open] summary svg { rotate: 45deg }
+.questions details p { max-width: 38em; padding: 0 40px 28px 0; color: var(--soft) }
+
+.closing { padding-top: 112px; background: var(--cyan); overflow: hidden }
+.closing .t-shell { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 32px }
+.closing h2 { max-width: 9em; font-size: clamp(44px, 7vw, 98px) }
+.closing > svg { display: block; width: min(1280px, 100% - 80px); margin: 72px auto 0; fill: var(--blue) }
+
+.t-footer { padding: 72px 0 36px }
+.t-footer .t-shell { display: grid; grid-template-columns: 1.8fr 1fr 1fr 1fr; gap: 48px }
+.t-footer p { margin-top: 18px; color: var(--soft); font-size: 15px }
+.t-footer nav { display: grid; align-content: start; font-size: 15px }
+.t-footer h3 { margin-bottom: 8px; font-size: 15px; letter-spacing: 0 }
+.t-footer nav a { padding: 6px 0; color: var(--soft) }
+.t-footer nav a:hover { color: var(--blue) }
+.t-footer small { grid-column: 1 / -1; padding-top: 28px; border-top: 1px solid var(--line); color: var(--soft); font-size: 14px }
+
+@media (max-width: 1040px) {
+  .t-header > .t-shell > :is(nav, .t-account) { display: none }
+  .t-toggle { display: grid }
+  #mobile-nav { display: grid; gap: 0; padding: 8px 24px 24px; border-top: 1px solid var(--line) }
+  #mobile-nav > a { padding: 14px 0; font-size: 20px; font-weight: 550; border-bottom: 1px solid var(--line) }
+  #mobile-nav .t-account { justify-content: space-between; margin: 20px 0 0 }
+  .h360-top { grid-template-columns: 1fr; gap: 24px }
+  .h360-stage { width: 100% }
+  .h360-main { grid-template-columns: minmax(0, 1fr); gap: 20px }
+  .h360-steps { display: flex; justify-content: space-between; align-items: end; gap: 20px }
+  .h360-steps ol { display: flex; flex-wrap: wrap; gap: 0 24px }
+  .h360-steps li button { width: auto; min-height: 44px; padding: 0; border-left: 0; border-bottom: 3px solid transparent }
+  .h360-pause { margin: 0 }
+  .h360 h1 { font-size: clamp(42px, 9.5vw, 88px) }
+  .h360-chip { min-width: 96px; padding: 7px 12px; font-size: 14px }
+  .try-grid { grid-template-columns: 1fr; gap: 56px }
+  .tour-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 32px; height: auto; padding: 36px 0 0 36px }
+  .tour-card > div { padding-right: 36px }
+  .tour-card img { height: 380px }
+}
+@media (max-width: 760px) {
+  .t-shell, .t360 .t-insights .shell { width: calc(100% - 40px) }
+  .h360 { padding: 24px 0 48px }
+  .h360-top p { font-size: 17px }
+  .h360-main { margin-top: 32px }
+  .h360-chip { min-width: 0; padding: 5px 9px; font-size: 12px }
+  .h360-detail { position: static; width: 100%; aspect-ratio: auto; height: 176px; translate: none; margin-top: 22px; border-radius: 12px; background: var(--sky) }
+  .h360-detail > div { width: 88%; gap: 4px }
+  .h360-detail :is(small, span) { font-size: 15px }
+  .h360-detail strong { font-size: 40px }
+  .h360-detail li { gap: 10px; padding: 5px 0; font-size: 17px }
+  .h360-detail li svg { width: 18px; height: 18px }
+  .h360-qr { width: 104px; margin: 0 }
+  .h360-detail dl { width: 100%; font-size: 15px }
+  .h360-detail dl div { padding: 5px 0; border-color: #c3d3ec }
+  .h360-detail dl p { margin-top: 6px }
+  .h360-steps ol { gap: 0 20px }
+  .h360-steps button { font-size: 15px }
+  .trusted .t-shell { padding: 24px 0; justify-content: flex-start }
+  .trusted p { width: 100% }
+  .trusted .brand-image-slot { width: 92px; height: 40px }
+  .trusted .t-shell { gap: 14px 24px }
+  .tour, .try, .modules, .questions { padding-block: 80px }
+  .tour-stack { margin-top: 36px }
+  .tour-card { position: relative; top: 0; min-height: 0; padding: 26px 0 0 26px; border-radius: 14px }
+  .tour-card img { height: 270px; width: 560px; max-width: none }
+  .tour-card p { font-size: 16px }
+  .paper { padding: 24px 20px }
+  .paper li { grid-template-columns: 1fr auto; gap: 0 8px }
+  .paper li > span:last-child { grid-column: 1 / -1; text-align: right; font-weight: 550 }
+  .paper footer { flex-wrap: wrap; gap: 16px 24px }
+  .modules li { grid-template-columns: 1fr; gap: 8px }
+  .security { padding-bottom: 80px }
+  .security dl { grid-template-columns: 1fr; gap: 28px }
+  .security li { width: 100% }
+  .questions .t-shell { grid-template-columns: 1fr; gap: 24px }
+  .questions summary { font-size: 18px }
+  .closing { padding-top: 72px }
+  .closing > svg { width: calc(100% - 40px); margin-top: 48px }
+  .t-footer .t-shell { grid-template-columns: 1fr 1fr; gap: 36px 24px }
+  .t-footer .t-shell > div { grid-column: 1 / -1 }
+}
+@media (max-height: 700px) { .tour-card { position: relative; top: 0; height: auto } .tour-card img { height: 460px } }
+@media (prefers-reduced-motion: reduce) { .t360 *, .t360 ::before, .t360 ::after { transition: none !important } }

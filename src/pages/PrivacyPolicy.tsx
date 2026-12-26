@@ -10,7 +10,7 @@ export default function PrivacyPolicy() {
               TS
             </div>
             <div>
-              <div className="text-lg font-semibold leading-tight">TS-Flow</div>
+              <div className="text-lg font-semibold leading-tight">TS360</div>
               <div className="text-xs text-muted-foreground">by TeamSource</div>
             </div>
           </Link>

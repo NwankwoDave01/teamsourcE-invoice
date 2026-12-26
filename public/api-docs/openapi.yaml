@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: TS-Flow NRS Invoice API Reference
+  title: TS360 NRS Invoice API Reference
   version: 1.3.0
-  summary: Complete TS-Flow NRS invoice reference for IRN validation, invoice validation/signing, payment updates, confirmation, downloads and reference data.
+  summary: Complete TS360 NRS invoice reference for IRN validation, invoice validation/signing, payment updates, confirmation, downloads and reference data.
   description: |
     ## Scope
 
@@ -11,24 +11,24 @@ info:
     and Download Invoice. NRS documents some operations under its Access Point Provider (APP)
     interface; they are included here so integrators can consult one complete endpoint reference.
 
-    TS-Flow currently performs invoice validation and signing through its NRS System Integrator
+    TS360 currently performs invoice validation and signing through its NRS System Integrator
     workflow. The additional operations are documented as direct NRS upstream endpoints; their
-    inclusion does not mean TS-Flow exposes a local proxy route for each operation. TS-Flow
+    inclusion does not mean TS360 exposes a local proxy route for each operation. TS360
     creates invoice records in its ERP. No separate NRS invoice-create endpoint is introduced
     by this reference.
 
-    After successful NRS signing, TS-Flow generates and stores the taxpayer QR image and
+    After successful NRS signing, TS360 generates and stores the taxpayer QR image and
     produces its own downloadable PDF. The NRS Download operation returns encrypted invoice
-    data and is not the same thing as TS-Flow's locally generated PDF.
+    data and is not the same thing as TS360's locally generated PDF.
 
-    ## Verified TS-Flow invoice example
+    ## Verified TS360 invoice example
 
-    The invoice request example is the actual TS-Flow ERP invoice INV-2026-000105, issued 17 December 2026, with IRN INV2026000105-A66F5328-20261217. It is the mapped payload for the signed Sandbox invoice recorded by TS-Flow.
+    The invoice request example is the actual TS360 ERP invoice INV-2026-000105, issued 17 December 2026, with IRN INV2026000105-A66F5328-20261217. It is the mapped payload for the signed Sandbox invoice recorded by TS360.
 
     ## Source and version basis
 
     NRS Developer Documentation v1.1, the NRS API changelog, the NRS/FIRS technical description
-    for Validate IRN, and the current TS-Flow implementation. Resource examples are
+    for Validate IRN, and the current TS360 implementation. Resource examples are
     non-exhaustive excerpts; retrieve the current full catalogues from NRS.
 
     ## Environments
@@ -55,7 +55,7 @@ paths:
       tags:
       - Invoice operations
       summary: Validate an IRN
-      description: Validates the integrity of the computed IRN using the invoice reference, NRS business ID, and IRN. The request example uses the NRS Business ID associated with the documented TS-Flow Sandbox invoice. This is
+      description: Validates the integrity of the computed IRN using the invoice reference, NRS business ID, and IRN. The request example uses the NRS Business ID associated with the documented TS360 Sandbox invoice. This is
         separate from POST /api/v1/invoice/validate, which validates the full invoice payload.
       security:
       - NRSApiKey: []
@@ -93,7 +93,7 @@ paths:
       tags:
       - Invoice operations
       summary: Validate an invoice
-      description: Validates the invoice JSON against the NRS schema and business rules. TS-Flow calls this operation
+      description: Validates the invoice JSON against the NRS schema and business rules. TS360 calls this operation
         before signing. The same mapped invoice body is then sent to the signing operation.
       security:
       - NRSApiKey: []
@@ -131,7 +131,7 @@ paths:
       tags:
       - Invoice operations
       summary: Sign a validated invoice
-      description: Submits the same invoice JSON object that passed validation for NRS cryptographic signing. TS-Flow
+      description: Submits the same invoice JSON object that passed validation for NRS cryptographic signing. TS360
         generates the taxpayer QR image and downloadable PDF locally after NRS confirms signing.
       security:
       - NRSApiKey: []
@@ -541,7 +541,7 @@ paths:
       - Reference data
       summary: Get payment means (NRS published path)
       description: This underscore form is the path currently shown in the NRS public documentation. The current
-        TS-Flow nrs-sync source uses the hyphenated path shown in the following compatibility operation. Confirm
+        TS360 nrs-sync source uses the hyphenated path shown in the following compatibility operation. Confirm
         the accepted path with NRS before changing the ERP integration.
       security:
       - NRSApiKey: []
@@ -585,8 +585,8 @@ paths:
       operationId: getPaymentMeansHyphenPath
       tags:
       - Reference data
-      summary: Get payment means (current TS-Flow path)
-      description: This is the exact path currently called by the deployed TS-Flow reference synchronizer. NRS public
+      summary: Get payment means (current TS360 path)
+      description: This is the exact path currently called by the deployed TS360 reference synchronizer. NRS public
         documentation displays the underscore variant.
       security:
       - NRSApiKey: []
@@ -760,7 +760,7 @@ paths:
       summary: Get invoice quantity codes
       description: Official NRS resource introduced in the April 2026 changelog to standardize price_unit values
         (for example EA, KGM and LTR). This endpoint is documented for completeness; it is not included in the current
-        TS-Flow nrs-sync endpoint list.
+        TS360 nrs-sync endpoint list.
       security:
       - NRSApiKey: []
         NRSApiSecret: []
@@ -822,10 +822,10 @@ components:
       type: object
       additionalProperties: false
       description: >
-        TS-Flow outbound NRS System Integrator invoice request.
+        TS360 outbound NRS System Integrator invoice request.
         This schema documents the fields currently emitted by the
         nrs-submit Edge Function. Property order follows the NRS
-        System Integrator invoice schema v1.1 for the fields TS-Flow emits.
+        System Integrator invoice schema v1.1 for the fields TS360 emits.
         ERP-only fields are excluded.
       required:
       - business_id
@@ -873,7 +873,7 @@ components:
         payment_status:
           type: string
           enum: [PENDING, PAID, REJECTED]
-          description: Payment status values emitted by the TS-Flow validate/sign mapper. PARTIAL updates use the separate NRS Update operation.
+          description: Payment status values emitted by the TS360 validate/sign mapper. PARTIAL updates use the separate NRS Update operation.
         note:
           type: string
         tax_point_date:
