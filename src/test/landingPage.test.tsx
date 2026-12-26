@@ -26,6 +26,7 @@ describe("Home page", () => {
     expect(screen.getByRole("button", { name: "See it in the books" })).toHaveAttribute("aria-current", "step");
     expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
     expect(screen.getByText("Example using sample data.")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Nigeria Revenue Service" })).toBeInTheDocument();
   });
 
   it("works out VAT, signs the sample invoice and shows balanced entries", () => {
@@ -62,6 +63,9 @@ describe("Home page", () => {
   it("names Teamsource as the certificate holder and explains each certificate", () => {
     show(<Compliance />);
     expect(screen.getByRole("img", { name: "Teamsource" })).toBeInTheDocument();
+    expect(certifications[0].name).toBe("NRS");
+    fireEvent.click(screen.getByRole("button", { name: "NRS e-invoicing" }));
+    expect(screen.getByRole("button", { name: "NRS e-invoicing" })).toHaveAttribute("aria-pressed", "true");
     for (const [name, detail] of [["Accredited by NITDA", /System Integrator/], ["ISO 27001 certified", /information security/], ["NDPC compliant", /Data Protection Commission/]] as const) {
       const button = screen.getByRole("button", { name });
       fireEvent.click(button);

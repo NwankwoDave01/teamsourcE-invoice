@@ -3,9 +3,9 @@ import { AnimatePresence, motion, useInView, useMotionValueEvent, useReducedMoti
 import { Check } from "lucide-react";
 import { certifications } from "@/data/certifications";
 
-// The ribbon passes under, over and under the three certificates, like the 360 in the logo.
-const RIBBON = "M50 0V190A150 150 0 0 0 350 190A150 150 0 0 1 650 190A150 150 0 0 0 950 190V70";
-const REACHED_AT = [0.3, 0.56, 0.84];
+// The ribbon passes under and over each badge in turn, like the 360 in the logo.
+const RIBBON = "M50 0V190A150 150 0 0 0 350 190A150 150 0 0 1 650 190A150 150 0 0 0 950 190A150 150 0 0 1 1250 190V310";
+const REACHED_AT = [0.2, 0.42, 0.64, 0.86];
 
 function Certificates() {
   const still = !!useReducedMotion();
@@ -25,9 +25,9 @@ function Certificates() {
   return (
     <div className="certs" ref={area}>
       <div className="certs-art">
-        <svg viewBox="0 0 1000 380" aria-hidden>
+        <svg viewBox="0 0 1300 380" aria-hidden>
           <defs>
-            <linearGradient id="certs-ribbon" gradientUnits="userSpaceOnUse" x1="50" y1="0" x2="950" y2="0">
+            <linearGradient id="certs-ribbon" gradientUnits="userSpaceOnUse" x1="50" y1="0" x2="1250" y2="0">
               <stop offset="0" stopColor="#003fca" /><stop offset=".5" stopColor="#0398fe" /><stop offset="1" stopColor="#03dcfe" />
             </linearGradient>
           </defs>
@@ -36,9 +36,9 @@ function Certificates() {
           {reached === certifications.length && !still && <path className="certs-glint" d={RIBBON} fill="none" stroke="#fff" strokeWidth="36" pathLength={1} />}
         </svg>
         {certifications.map((item, index) => (
-          <button key={item.name} type="button" className="cert" aria-pressed={index === shown} aria-label={item.title} style={{ left: `${20 + index * 30}%` }} onClick={() => setPicked(index)}>
+          <button key={item.name} type="button" className="cert" aria-pressed={index === shown} aria-label={item.title} style={{ left: `${((200 + index * 300) / 1300) * 100}%` }} onClick={() => setPicked(index)}>
             <motion.span initial={still ? false : { scale: 1.7, opacity: 0, rotate: -16 }} animate={index < reached ? { scale: 1, opacity: 1, rotate: 0 } : undefined} transition={{ type: "spring", stiffness: 300, damping: 17 }}>
-              <img src={item.image} alt="" data-round={item.name === "ISO 27001"} />
+              <img src={item.image} alt="" data-badge={item.name} />
             </motion.span>
           </button>
         ))}
@@ -113,7 +113,7 @@ export function Compliance() {
       <div className="t-shell">
         <div className="comply-top">
           <h2>Built by Teamsource. Certified to handle your records.</h2>
-          <p>Teamsource is the company behind TS-360 Suite, and it holds each of these certifications. Choose one to see what it means for you.</p>
+          <p>Teamsource started with NRS e-invoicing and is accredited, certified and compliant. Choose a badge to see what it means for you.</p>
         </div>
         <img className="comply-maker" src="/images/companies/TEAMSOURCE%20LOGO.svg" alt="Teamsource" />
         <Certificates />

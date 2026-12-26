@@ -7,8 +7,16 @@ export interface Certification {
   alt: string;
 }
 
-/** Held by Teamsource, the company, rather than by the product. */
+/** NRS leads: the product began as an NRS e-invoicing platform. The rest are held by Teamsource, the company. */
 export const certifications: Certification[] = [
+  {
+    name: "NRS",
+    title: "NRS e-invoicing",
+    detail: "TS-360 Suite began as Teamsource's platform for Nigeria Revenue Service e-invoicing. Sales and accounting were built around it.",
+    benefit: "Your invoices are checked and signed the way NRS asks for.",
+    image: "/images/trust/nrs-official-wide.webp",
+    alt: "Nigeria Revenue Service logo",
+  },
   {
     name: "NITDA",
     title: "Accredited by NITDA",

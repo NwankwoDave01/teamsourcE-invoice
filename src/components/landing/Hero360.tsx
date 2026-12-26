@@ -83,6 +83,7 @@ export function Hero360() {
         </div>
 
         <div className="h360-main">
+        <p className="h360-nrs">E-invoicing for<img src="/images/trust/nrs-official-wide.webp" width={542} height={152} alt="Nigeria Revenue Service" /></p>
         <div className="h360-stage" ref={stage}>
           <div className="h360-art">
           <svg viewBox={`${VIEW.x} ${VIEW.y} ${VIEW.w} ${VIEW.h}`} aria-hidden>
