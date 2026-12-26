@@ -66,6 +66,8 @@ export interface CrmFieldDefinition {
   isTimestamp?: boolean;
   supportsOverdue?: boolean;
   overdueExclusionColumn?: string;
+  /** Kept inside a JSON column: an unset field has no value, and yes/no is stored as text. */
+  json?: boolean;
   optionsSource?: "static" | "users" | "customers" | "pipelines" | "stages" | "leads" | "contacts";
   options?: CrmSelectOption[];
 }
@@ -613,7 +615,15 @@ export function resolveDateRange(
   }
 }
 
-function buildPostgrestOrExpression(
+const NEGATIVE_OPERATORS = new Set<CrmFilterOperator>(["is_not", "does_not_contain", "not_equals", "is_none_of"]);
+
+function buildPostgrestOrExpression(condition: CrmFilterCondition, field: CrmFieldDefinition, now: Date, timeZone: string): string[] {
+  const expressions = buildFieldExpression(condition, field, now, timeZone);
+  // Most records leave a company's own field empty, and empty is also "not Lagos".
+  return field.json && NEGATIVE_OPERATORS.has(condition.operator) ? [`${field.column}.is.null`, ...expressions] : expressions;
+}
+
+function buildFieldExpression(
   condition: CrmFilterCondition,
   field: CrmFieldDefinition,
   now: Date,
@@ -719,7 +729,7 @@ function buildPostgrestOrExpression(
   }
 
   if (field.type === "boolean") {
-    return [`${col}.is.${condition.operator === "is_true"}`];
+    return [`${col}.${field.json ? "eq" : "is"}.${condition.operator === "is_true"}`];
   }
 
   return [];
@@ -755,7 +765,7 @@ export type FilterableQuery = any;
 
 export function applyCrmFilterQuery<T>(
   query: T,
-  definition: CrmModuleDefinition,
+  definition: Pick<CrmModuleDefinition, "fields" | "searchColumns" | "defaultSort">,
   options?: {
     filters?: CrmFilterConfig;
     search?: string;
@@ -808,6 +818,10 @@ export function applyCrmFilterQuery<T>(
         for (const cond of filters.conditions) {
           const field = definition.fields.find((f) => f.key === cond.field);
           if (!field) throw new Error(`Unknown field "${cond.field}".`);
+          if (field.json) {
+            q = q.or(buildPostgrestOrExpression(cond, field, now, timeZone).join(","));
+            continue;
+          }
           const col = field.column;
           const val = cond.value;
           let compiled = false;
@@ -907,7 +921,8 @@ export function applyCrmFilterQuery<T>(
   const sortField = validSortField?.column ?? definition.defaultSort.field;
   const ascending = (requestedSort && validSortField ? requestedSort.direction : definition.defaultSort.direction) === "asc";
 
-  q = q.order(sortField, { ascending });
+  // Records without a value come last either way, so sorting never starts with a page of blanks.
+  q = q.order(sortField, validSortField?.json || (!ascending && validSortField?.nullable) ? { ascending, nullsFirst: false } : { ascending });
   if (sortField !== "id") {
     q = q.order("id", { ascending: true });
   }

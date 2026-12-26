@@ -55,8 +55,8 @@ import {
   useDecideCrmApprovalRequest,
   useRestoreCrmRecycleBinItem,
 } from "@/hooks/useCrmEnterprise";
+import { useCrmExport } from "@/hooks/useCrmExport";
 import { supabase } from "@/integrations/supabase/client";
-import { downloadCsv, generateCsv } from "@/lib/csvExport";
 import type { CrmChannelConnection, CrmImportJob, CrmRetentionPolicy } from "@/integrations/supabase/appSchema";
 import type { Json } from "@/integrations/supabase/types";
 import { toast } from "sonner";
@@ -277,6 +277,7 @@ function CrmSetupContent() {
   const approvalRequestsQuery = useCrmApprovalRequests(tab === "process");
   const decideApproval = useDecideCrmApprovalRequest();
   const restoreItem = useRestoreCrmRecycleBinItem();
+  const exporter = useCrmExport();
   const importJobsQuery = useCrmImportJobs(tab === "data");
   const recycleBinQuery = useCrmRecycleBin(tab === "data");
   const retentionQuery = useCrmRetentionPolicies(tab === "data");
@@ -596,31 +597,6 @@ function CrmSetupContent() {
     setCsvHeaders(parsed.headers);
     setCsvRows(parsed.rows);
     setCsvMapping(defaultCsvMapping(parsed.headers));
-  };
-
-  const handleExportModule = async (moduleKey: "leads" | "contacts" | "deals") => {
-    if (!companyId) return;
-    try {
-      if (moduleKey === "leads") {
-        const { data, error } = await supabase.from("crm_leads").select("full_name,business_name,email,phone,source,status,created_at").eq("company_id", companyId).limit(500);
-        if (error) throw error;
-        const rows = (data ?? []).map((r) => [r.full_name, r.business_name ?? "", r.email ?? "", r.phone ?? "", r.source, r.status, r.created_at]);
-        downloadCsv(generateCsv(["Full Name", "Business", "Email", "Phone", "Source", "Status", "Created At"], rows), "ts360-crm-leads.csv");
-      } else if (moduleKey === "contacts") {
-        const { data, error } = await supabase.from("crm_contacts").select("full_name,job_title,email,phone,is_active,created_at").eq("company_id", companyId).limit(500);
-        if (error) throw error;
-        const rows = (data ?? []).map((r) => [r.full_name, r.job_title ?? "", r.email ?? "", r.phone ?? "", r.is_active ? "Active" : "Inactive", r.created_at]);
-        downloadCsv(generateCsv(["Full Name", "Job Title", "Email", "Phone", "Status", "Created At"], rows), "ts360-crm-contacts.csv");
-      } else {
-        const { data, error } = await supabase.from("crm_deals").select("title,amount,currency,expected_close_date,created_at").eq("company_id", companyId).limit(500);
-        if (error) throw error;
-        const rows = (data ?? []).map((r) => [r.title, String(r.amount), r.currency, r.expected_close_date ?? "", r.created_at]);
-        downloadCsv(generateCsv(["Title", "Amount", "Currency", "Expected Close", "Created At"], rows), "ts360-crm-deals.csv");
-      }
-      toast.success(`Exported ${moduleKey} CSV.`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Export failed.");
-    }
   };
 
   const openResult = (result: (typeof setupSearchResults)[number]) => {
@@ -1082,17 +1058,17 @@ function CrmSetupContent() {
             {/* Export Records */}
             {shows("export") && (<Card className="space-y-3 p-5">
               <h2 className="flex items-center gap-2 font-semibold"><Download className="h-4 w-4 text-primary" /> Export CRM Data</h2>
-              <p className="text-xs text-muted-foreground">Exports are scoped strictly by your authenticated tenant permissions (up to 500 records per download).</p>
+              <p className="text-xs text-muted-foreground">Every record you can see, with all its details and your own fields, as a CSV file for Excel. To export part of a list, filter it first, then use the ⋯ menu above it.</p>
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" onClick={() => void handleExportModule("leads")}>Export Leads CSV</Button>
-                <Button variant="outline" size="sm" onClick={() => void handleExportModule("contacts")}>Export Contacts CSV</Button>
-                <Button variant="outline" size="sm" onClick={() => void handleExportModule("deals")}>Export Deals CSV</Button>
+                {(["leads", "contacts", "deals", "accounts"] as const).map((moduleKey) => (
+                  <Button key={moduleKey} variant="outline" size="sm" className="capitalize" disabled={exporter.isPending} onClick={() => exporter.mutate({ moduleKey })}>{moduleKey}</Button>
+                ))}
               </div>
             </Card>)}
 
             {/* Recycle Bin */}
             {shows("recycle") && (<Card className="overflow-x-auto">
-              <div className="p-4"><h2 className="flex items-center gap-2 font-semibold"><RotateCcw className="h-4 w-4 text-primary" /> Recycle Bin</h2></div>
+              <div className="p-4"><h2 className="flex items-center gap-2 font-semibold"><RotateCcw className="h-4 w-4 text-primary" /> Recycle Bin</h2><p className="mt-1 text-xs text-muted-foreground">Restoring a lead, contact or deal also brings back its notes, files and activities.</p></div>
               <table className="w-full text-sm">
                 <thead className="border-y bg-muted/30 text-left text-xs uppercase text-muted-foreground">
                   <tr>
@@ -1106,11 +1082,11 @@ function CrmSetupContent() {
                   {(recycleBinQuery.data?.rows ?? []).map((row) => (
                     <tr key={row.id} className="border-b last:border-0">
                       <td className="px-4 py-2 font-medium">{row.label}</td>
-                      <td className="px-4 py-2 capitalize">{row.module_key === "custom_records" ? modules.data?.find((module) => module.module_key === (row.snapshot as { module_key?: string } | null)?.module_key)?.label ?? "Custom module" : row.module_key}</td>
+                      <td className="px-4 py-2 capitalize">{row.module_key === "custom_records" ? modules.data?.find((module) => module.module_key === row.custom_module_key)?.label ?? "Custom module" : row.module_key}</td>
                       <td className="px-4 py-2">{new Date(row.deleted_at).toLocaleDateString()}</td>
                       <td className="px-4 py-2">
                         {row.restored_at ? "Restored" : (
-                          <Button size="sm" variant="outline" disabled={restoreItem.isPending} onClick={() => restoreItem.mutate(row.id, { onSuccess: () => toast.success(`${row.label} restored`), onError: (e) => toast.error((e as Error).message) })}>Restore</Button>
+                          <Button size="sm" variant="outline" disabled={restoreItem.isPending} onClick={() => restoreItem.mutate(row.id, { onSuccess: () => toast.success(`${row.label} restored`), onError: (e) => toast.error(`${row.label} was not restored`, { description: (e as Error).message }) })}>Restore</Button>
                         )}
                       </td>
                     </tr>

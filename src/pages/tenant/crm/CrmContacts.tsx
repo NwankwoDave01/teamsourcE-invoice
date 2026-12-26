@@ -3,6 +3,8 @@ import { Loader2, Plus, UserRound } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { CrmDeleteRecordsDialog } from "@/components/crm/CrmDeleteRecordsDialog";
+import { CrmMergeDialog } from "@/components/crm/CrmMergeDialog";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmContactFormDialog } from "@/components/crm/CrmContactFormDialog";
@@ -24,7 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCanCompleteCrmActivity } from "@/hooks/useCanCompleteCrmActivity";
@@ -34,6 +36,7 @@ import { useBulkUpdateCrmContacts } from "@/hooks/useCrmBulkActions";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
+import { customColumnKey } from "@/lib/crm/customFields";
 import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
 import { useCrmContactsPage, useCrmGroupCounts } from "@/hooks/useCrmPagedLists";
 import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
@@ -70,6 +73,8 @@ export default function CrmContacts() {
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState<"__none__" | "active" | "inactive">("__none__");
   const [bulkOwner, setBulkOwner] = useState<string>("__unchanged__");
+  const [deleting, setDeleting] = useState<{ ids: string[]; name: string } | null>(null);
+  const [mergeIds, setMergeIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (searchParams.get("create") === "1") {
@@ -98,6 +103,7 @@ export default function CrmContacts() {
   const members = teamQuery.data?.members ?? emptyMembers;
   const crmProfiles = crmAccess.data?.profiles ?? [];
   const canManage = roles.includes("company_admin") || roles.includes("staff_user") || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
+  const canDelete = Boolean(crmAccess.data?.canCustomize);
   const canAssign = (assignmentTargets.data?.length ?? 0) > 0;
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
   const ownerName = (id: string | null) => id === user?.id ? "Me" : id ? memberNames.get(id) ?? "Team member" : "Unassigned";
@@ -210,6 +216,10 @@ export default function CrmContacts() {
       action={canManage ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add your first contact</Button> : undefined}
     />
   );
+  const deleteItem = (contact: CrmContact) => canDelete && <>
+    <DropdownMenuSeparator />
+    <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDeleting({ ids: [contact.id], name: contact.full_name })}>Delete</DropdownMenuItem>
+  </>;
   const tableColumns: Array<CrmTableColumn<CrmContactSearchRow>> = [
     { key: "account", label: "Account", sortField: "account_name", cell: (contact) => contact.account_name },
     { key: "job_title", label: "Job title", sortField: "job_title", cell: (contact) => contact.job_title },
@@ -221,7 +231,7 @@ export default function CrmContacts() {
     { key: "is_primary", label: "Primary", sortField: "is_primary", cell: (contact) => contact.is_primary ? "Yes" : "No" },
     { key: "is_active", label: "Status", sortField: "is_active", cell: (contact) => <Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge> },
     { key: "created_at", label: "Created", sortField: "created_at", cell: (contact) => contact.created_at.slice(0, 10) },
-    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, cell: (contact: CrmContactSearchRow) => customColumns.cell(contact.id, field) })),
+    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), cell: (contact: CrmContactSearchRow) => customColumns.cell(contact.id, field) })),
   ];
   const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
   const preview = previewContact && (
@@ -258,6 +268,7 @@ export default function CrmContacts() {
           customColumns={customColumns.columns}
           dynamicOptions={dynamicOptions}
           showColumnSelector={view === "list"}
+          exportWhere={limitToActive ? { is_active: true } : undefined}
           showSort={view !== "chart"}
           action={createAction}
         >
@@ -295,6 +306,8 @@ export default function CrmContacts() {
                 <Button size="sm" variant="outline" disabled={bulkOwner === "__unchanged__" || bulkUpdateContacts.isPending} onClick={() => void runBulkContactsOwner()}>Update owner</Button>
               </>
             )}
+            {canDelete && selectedContactIds.length >= 2 && selectedContactIds.length <= 5 && <Button size="sm" variant="outline" onClick={() => setMergeIds(selectedContactIds)}>Merge</Button>}
+            {canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting({ ids: selectedContactIds, name: selectedContactIds.length === 1 ? "1 contact" : `${selectedContactIds.length} contacts` })}>Delete</Button>}
             <Button size="sm" variant="ghost" onClick={() => setSelectedContactIds([])}>Clear</Button>
           </Card>
         )}
@@ -311,7 +324,7 @@ export default function CrmContacts() {
               href: `/app/crm/contacts/${contact.id}`,
               lines: [[contact.job_title, contact.account_name].filter(Boolean).join(" · "), contact.email || contact.phone, groupsByOwner ? null : ownerName(contact.assigned_user_id)],
               footer: <CrmActivityMarker summary={contact} />,
-              menu: canEditContact(contact) && <DropdownMenuItem onClick={() => openEdit(contact)}>Edit</DropdownMenuItem>,
+              menu: canEditContact(contact) && <><DropdownMenuItem onClick={() => openEdit(contact)}>Edit</DropdownMenuItem>{deleteItem(contact)}</>,
             })}
             canMove={(contact) => groupsByOwner ? canAssign : canEditContact(contact)}
             onMove={moveContact}
@@ -375,7 +388,7 @@ export default function CrmContacts() {
                     {visibleColumns.includes("assigned_user_id") && <th className="px-3 py-2 font-medium">Owner</th>}
                     {visibleColumns.includes("is_active") && <CrmSortHeader field="is_active" sort={sort} onSort={onSort} className="px-3 py-2">Status</CrmSortHeader>}
                     {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-3 py-2">Created</CrmSortHeader>}
-                    {customColumns.visible.map((field) => <th key={field.id} className="max-w-52 truncate px-3 py-2 font-medium" title={field.label}>{field.label}</th>)}
+                    {customColumns.visible.map((field) => <CrmSortHeader key={field.id} field={customColumnKey(field.field_key)} sort={sort} onSort={onSort} className="px-3 py-2">{field.label}</CrmSortHeader>)}
                     <th className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
@@ -412,6 +425,7 @@ export default function CrmContacts() {
                             <DropdownMenuItem onClick={() => setPreviewRow(contact)}>Preview</DropdownMenuItem>
                             <DropdownMenuItem asChild><Link to={`/app/crm/contacts/${contact.id}`}>Open full record</Link></DropdownMenuItem>
                             {canEditContact(contact) && <DropdownMenuItem onClick={() => openEdit(contact)}>Edit</DropdownMenuItem>}
+                            {deleteItem(contact)}
                           </CrmRowMenu>
                         </div>
                       </td>
@@ -425,6 +439,8 @@ export default function CrmContacts() {
         </Card>}
       </CrmListMain>
       {view !== "split" && preview}
+      <CrmDeleteRecordsDialog moduleKey="contacts" ids={deleting?.ids ?? []} name={deleting?.name ?? ""} onClose={() => setDeleting(null)} onDeleted={() => { setSelectedContactIds([]); setPreviewRow(null); }} />
+      <CrmMergeDialog moduleKey="contacts" ids={mergeIds} ownerName={ownerName} onClose={() => setMergeIds([])} onMerged={() => { setSelectedContactIds([]); setPreviewRow(null); }} />
       <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={editingContact} members={assignmentTargets.data ?? []} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={createContact.isPending || updateContact.isPending} onSave={saveContact} />
     </div>
   );

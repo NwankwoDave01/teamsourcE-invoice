@@ -3,6 +3,8 @@ import { CalendarClock, Loader2, Plus, UsersRound } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { CrmDeleteRecordsDialog } from "@/components/crm/CrmDeleteRecordsDialog";
+import { CrmMergeDialog } from "@/components/crm/CrmMergeDialog";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
@@ -26,11 +28,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmLead, useUpdateCrmLead } from "@/hooks/useCrm";
 import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
+import { customColumnKey } from "@/lib/crm/customFields";
 import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
 import { useCrmGroupCounts, useCrmLeadsPage } from "@/hooks/useCrmPagedLists";
 import { useBulkUpdateCrmLeads } from "@/hooks/useCrmBulkActions";
@@ -88,6 +91,8 @@ export default function CrmLeads() {
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [bulkLeadStatus, setBulkLeadStatus] = useState<CrmLeadStatus | "__none__">("__none__");
   const [bulkLeadOwner, setBulkLeadOwner] = useState<string>("__unchanged__");
+  const [deleting, setDeleting] = useState<{ ids: string[]; name: string } | null>(null);
+  const [mergeIds, setMergeIds] = useState<string[]>([]);
   useEffect(() => {
     if (searchParams.get("create") === "1") {
       setEditingLead(null);
@@ -120,6 +125,7 @@ export default function CrmLeads() {
   const crmAdmin = crmAccess.data?.profiles.includes("crm_admin") ?? false;
   const salesManager = crmAccess.data?.profiles.includes("sales_manager") ?? false;
   const salesRep = crmAccess.data?.profiles.includes("sales_rep") ?? false;
+  const canDelete = Boolean(crmAccess.data?.canCustomize);
   const isFinanceOfficer = roles.includes("finance_officer");
   const canCreateLead = canAssign || roles.includes("staff_user") || crmAdmin || salesManager || salesRep;
   const canEditLead = (lead: CrmLead) => canAssign || crmAdmin || salesManager || ((roles.includes("staff_user") || salesRep) && lead.assigned_user_id === user?.id);
@@ -226,6 +232,10 @@ export default function CrmLeads() {
     />
   );
   const editItem = (lead: CrmLead) => lead.status !== "Converted" && canEditLead(lead) && <DropdownMenuItem onClick={() => openEdit(lead)}>Edit</DropdownMenuItem>;
+  const deleteItem = (lead: CrmLead) => canDelete && lead.status !== "Converted" && <>
+    <DropdownMenuSeparator />
+    <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDeleting({ ids: [lead.id], name: lead.business_name || lead.full_name })}>Delete</DropdownMenuItem>
+  </>;
   const tableColumns: Array<CrmTableColumn<CrmLeadSearchRow>> = [
     { key: "full_name", label: "Contact name", sortField: "full_name", cell: (lead) => lead.full_name },
     { key: "email", label: "Email", sortField: "email", cell: (lead) => lead.email },
@@ -237,7 +247,7 @@ export default function CrmLeads() {
     { key: "follow_up_at", label: "Follow-up", sortField: "follow_up_at", cell: (lead) => lead.follow_up_at && dateLabel(lead.follow_up_at) },
     { key: "tin", label: "TIN", sortField: "tin", cell: (lead) => lead.tin },
     { key: "created_at", label: "Created", sortField: "created_at", cell: (lead) => dayLabel(lead.created_at) },
-    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, cell: (lead: CrmLeadSearchRow) => customColumns.cell(lead.id, field) })),
+    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), cell: (lead: CrmLeadSearchRow) => customColumns.cell(lead.id, field) })),
   ];
   const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
   const preview = previewLead && (
@@ -302,6 +312,8 @@ export default function CrmLeads() {
             </Select>
             <Button size="sm" variant="outline" disabled={bulkLeadOwner === "__unchanged__" || bulkUpdateLeads.isPending} onClick={() => void runBulkLeadOwner()}>Update owner</Button>
           </>}
+          {canDelete && selectedLeadIds.length >= 2 && selectedLeadIds.length <= 5 && <Button size="sm" variant="outline" onClick={() => setMergeIds(selectedLeadIds)}>Merge</Button>}
+          {canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting({ ids: selectedLeadIds, name: selectedLeadIds.length === 1 ? "1 lead" : `${selectedLeadIds.length} leads` })}>Delete</Button>}
           <Button size="sm" variant="ghost" onClick={() => setSelectedLeadIds([])}>Clear selection</Button>
         </Card>}
         {view === "kanban" ? (
@@ -317,7 +329,7 @@ export default function CrmLeads() {
               href: `/app/crm/leads/${lead.id}`,
               lines: [lead.business_name ? lead.full_name : null, lead.email || lead.phone, groupsByOwner ? `${lead.status} · ${lead.source}` : `${ownerName(lead.assigned_user_id)} · ${lead.source}`],
               footer: lead.status !== "Converted" && <CrmActivityMarker summary={lead} />,
-              menu: editItem(lead),
+              menu: lead.status !== "Converted" && <>{editItem(lead)}{deleteItem(lead)}</>,
             })}
             canMove={(lead) => lead.status !== "Converted" && (groupsByOwner ? canAssign : canEditLead(lead))}
             canReceive={(group) => group.value !== "Converted"}
@@ -377,7 +389,7 @@ export default function CrmLeads() {
                       <th scope="col" className="px-4 py-2 whitespace-nowrap font-medium">Next activity</th>
                       {visibleColumns.includes("follow_up_at") && <CrmSortHeader field="follow_up_at" sort={sort} onSort={onSort} className="px-4 py-2">Follow-up</CrmSortHeader>}
                       {visibleColumns.includes("status") && <CrmSortHeader field="status" sort={sort} onSort={onSort} className="px-4 py-2">Status</CrmSortHeader>}
-                      {customColumns.visible.map((field) => <th key={field.id} scope="col" className="max-w-52 truncate px-4 py-2 font-medium" title={field.label}>{field.label}</th>)}
+                      {customColumns.visible.map((field) => <CrmSortHeader key={field.id} field={customColumnKey(field.field_key)} sort={sort} onSort={onSort} className="px-4 py-2">{field.label}</CrmSortHeader>)}
                       <th scope="col" className="px-4 py-2 font-medium"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
@@ -408,6 +420,7 @@ export default function CrmLeads() {
                               {lead.status !== "Converted" && canEditLead(lead) && <DropdownMenuItem onClick={() => openEdit(lead)}>Edit</DropdownMenuItem>}
                               {canConvertLead(lead) && lead.status !== "Converted" && lead.status !== "Unqualified" && <DropdownMenuItem onClick={() => setConvertingLead(lead)}>Convert to customer</DropdownMenuItem>}
                               <DropdownMenuItem asChild><Link to={`/app/crm/activities?lead=${encodeURIComponent(lead.id)}`}>Log activity</Link></DropdownMenuItem>
+                              {deleteItem(lead)}
                             </CrmRowMenu>
                           </div>
                         </td>
@@ -432,6 +445,8 @@ export default function CrmLeads() {
         isPending={createLead.isPending || updateLead.isPending}
         onSave={saveLead}
       />
+      <CrmDeleteRecordsDialog moduleKey="leads" ids={deleting?.ids ?? []} name={deleting?.name ?? ""} onClose={() => setDeleting(null)} onDeleted={() => { setSelectedLeadIds([]); setPreviewRow(null); }} />
+      <CrmMergeDialog moduleKey="leads" ids={mergeIds} ownerName={ownerName} onClose={() => setMergeIds([])} onMerged={() => { setSelectedLeadIds([]); setPreviewRow(null); }} />
       <LeadConversionDialog
         open={!!convertingLead}
         onOpenChange={(open) => !open && setConvertingLead(null)}

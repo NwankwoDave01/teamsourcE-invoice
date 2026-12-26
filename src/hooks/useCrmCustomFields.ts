@@ -4,7 +4,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import type { CrmFact } from "@/components/crm/CrmRecordLayout";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
-import type { CrmColumnDefinition } from "@/lib/crm/filterEngine";
+import type { CrmModuleKey } from "@/integrations/supabase/appSchema";
+import type { CrmColumnDefinition, CrmModuleDefinition } from "@/lib/crm/filterEngine";
+import { withCustomFields } from "@/lib/crm/filterRegistry";
 import {
   customColumnKey,
   formatFieldValue,
@@ -22,24 +24,34 @@ const noValues = new Map<string, CrmCustomFieldValues>();
 /** The database function is missing until the phase 9 migration is applied. */
 const isNotInstalled = (error: { code?: string }) => error.code === "PGRST202" || error.code === "42883";
 
-export function useCrmRecordFields(moduleKey: CrmFieldModule) {
+export async function loadCrmRecordFields(companyId: string, moduleKey: CrmFieldModule): Promise<{ installed: boolean; fields: CrmRecordField[] }> {
+  const { data, error } = await supabase.rpc("crm_list_record_fields", { _company_id: companyId, _module_key: moduleKey });
+  if (error) {
+    if (isNotInstalled(error)) return { installed: false, fields: noFields };
+    throw error;
+  }
+  return {
+    installed: true,
+    fields: (data ?? []).map((row) => ({ ...row, field_type: row.field_type as CrmCustomFieldType, options: parseOptions(row.options) })),
+  };
+}
+
+export function useCrmRecordFields(moduleKey: CrmFieldModule, enabled = true) {
   const { companyId, user } = useAuth();
   return useQuery({
     queryKey: ["crm-record-fields", companyId, user?.id, moduleKey],
-    enabled: Boolean(companyId && user),
+    enabled: Boolean(companyId && user && enabled),
     staleTime: 60_000,
-    queryFn: async (): Promise<{ installed: boolean; fields: CrmRecordField[] }> => {
-      const { data, error } = await supabase.rpc("crm_list_record_fields", { _company_id: companyId!, _module_key: moduleKey });
-      if (error) {
-        if (isNotInstalled(error)) return { installed: false, fields: noFields };
-        throw error;
-      }
-      return {
-        installed: true,
-        fields: (data ?? []).map((row) => ({ ...row, field_type: row.field_type as CrmCustomFieldType, options: parseOptions(row.options) })),
-      };
-    },
+    queryFn: () => loadCrmRecordFields(companyId!, moduleKey),
   });
+}
+
+/** What a list can be filtered and sorted by, the company's own fields included. */
+export function useCrmListDefinition(moduleKey: CrmModuleKey): CrmModuleDefinition {
+  const holdsFields = moduleKey !== "activities";
+  const { data } = useCrmRecordFields(holdsFields ? moduleKey : "leads", holdsFields);
+  const fields = holdsFields && data ? data.fields : noFields;
+  return useMemo(() => withCustomFields(moduleKey, fields), [moduleKey, fields]);
 }
 
 /** Values for up to 100 records, which is the largest list page. */

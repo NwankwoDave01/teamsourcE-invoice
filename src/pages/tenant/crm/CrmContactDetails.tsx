@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout } from "@/components/crm/CrmRecordLayout";
+import { CrmRecordMoreMenu } from "@/components/crm/CrmRecordMoreMenu";
 import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
 import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { CrmTimeline } from "@/components/crm/CrmTimeline";
@@ -102,6 +103,7 @@ export default function CrmContactDetails() {
         actions={<>
           {canLogActivity && <Button asChild variant="outline" size="sm"><Link to={logActivityPath}><Plus data-icon="inline-start" />Log activity</Link></Button>}
           {canEdit && <Button size="sm" onClick={() => setFormOpen(true)}><Pencil data-icon="inline-start" />Edit contact</Button>}
+          <CrmRecordMoreMenu moduleKey="contacts" id={contact.id} name={contact.full_name} />
         </>}
         facts={[
           { label: "Account", value: account ? <Link className="text-primary hover:underline" to={`/app/crm/accounts/${account.id}`}>{account.name}</Link> : null },

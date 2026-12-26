@@ -2373,6 +2373,163 @@ try {
     denied(await ent.admin.client.rpc("crm_restore_recycle_bin_item", { _item_id: binned.id }), "Restoring twice");
   });
 
+  await test("deleting leads, contacts and deals is for CRM administrators and restores everything attached", async () => {
+    const remove = (user, module, ids, company = ent.a) => user.client.rpc("crm_delete_records", { _company_id: company, _module_key: module, _record_ids: ids });
+    const restore = async (originalId, user = ent.admin) => {
+      const items = must(await ent.admin.client.from("crm_recycle_bin").select("id").eq("original_id", originalId).is("restored_at", null), "bin");
+      assert(items.length === 1, `Expected one recycle bin item, found ${items.length}.`);
+      return user.client.rpc("crm_restore_recycle_bin_item", { _item_id: items[0].id });
+    };
+    const rows = async (table, column, id) => must(await admin.from(table).select("*").eq(column, id), table);
+    const attach = async (link) => {
+      must(await admin.from("crm_notes").insert({ company_id: ent.a, body: "kept", created_by: ent.staff.id, ...link }).select("id"), "note");
+      must(await admin.from("crm_attachments").insert({ company_id: ent.a, file_name: "a.pdf", storage_path: `${ent.a}/${randomUUID()}.pdf`, mime_type: "application/pdf", size_bytes: 5, uploaded_by: ent.staff.id, ...link }).select("id"), "file");
+    };
+
+    must(await ent.admin.client.from("crm_custom_fields").insert({ company_id: ent.a, module_key: "leads", field_key: "phase11_region", label: "Region", field_type: "text" }).select("id").single(), "field");
+    const email = `${randomUUID()}@crm-security.invalid`;
+    const lead = await createLead(ent.a, ent.staff.id, { email });
+    await attach({ lead_id: lead });
+    must(await admin.from("crm_activities").insert({ company_id: ent.a, lead_id: lead, activity_type: "Call", subject: "Called", created_by: ent.staff.id }).select("id"), "activity");
+    must(await ent.admin.client.rpc("crm_save_record_custom_values", { _company_id: ent.a, _module_key: "leads", _record_id: lead, _values: { phase11_region: "Lagos" } }), "values");
+    for (const user of [ent.staff, ent.manager, ent.finance, ent.viewer, ent.outsider, ent.adminB]) denied(await remove(user, "leads", [lead]), "Deleting a lead without administrator rights");
+    denied(await remove(ent.adminB, "leads", [lead], ent.b), "Deleting another company's lead through your own company");
+    denied(await remove(ent.admin, "customers", [lead]), "Deleting through an unknown module");
+    denied(await remove(ent.admin, "leads", [lead, randomUUID()]), "Deleting a batch with a missing record");
+    assert((await rows("crm_leads", "id", lead)).length === 1, "A refused deletion removed the lead.");
+
+    must(await remove(ent.admin, "leads", [lead]), "delete lead");
+    assert((await rows("crm_leads", "id", lead)).length === 0, "The lead was not deleted.");
+    for (const table of ["crm_notes", "crm_attachments", "crm_activities"]) assert((await rows(table, "lead_id", lead)).length === 0, `${table} outlived the lead.`);
+    assert(must(await admin.from("crm_recycle_bin").select("id").eq("company_id", ent.a).eq("module_key", "notes").eq("snapshot->>lead_id", lead), "bin").length === 0, "The lead's note was listed on its own.");
+    denied(await restore(lead, ent.staff), "Restoring without administrator rights");
+    denied(await restore(lead, ent.adminB), "Restoring from another company");
+    const blocker = await createLead(ent.a, ent.staff.id, { email });
+    const conflict = await restore(lead);
+    assert(/another lead now uses this email/i.test(conflict.error?.message ?? ""), "A clashing email was not explained.");
+    must(await admin.from("crm_leads").update({ email: null }).eq("id", blocker).select("id"), "clear email");
+    const back = await restore(lead);
+    assert(!back.error && back.data === lead, `Restore failed: ${back.error?.message}`);
+    for (const table of ["crm_notes", "crm_attachments", "crm_activities"]) assert((await rows(table, "lead_id", lead)).length === 1, `${table} did not come back.`);
+    assert((await rows("crm_record_custom_values", "record_id", lead))[0]?.values.phase11_region === "Lagos", "Custom values did not come back.");
+    assert((await rows("crm_leads", "id", lead))[0].assigned_user_id === ent.staff.id, "The owner changed on restore.");
+
+    // A contact's deal survives without it and is linked again on restore.
+    const account = await createCustomer(ent.a);
+    const contact = must(await admin.from("crm_contacts").insert({ company_id: ent.a, customer_id: account, full_name: "Ada Obi", is_primary: true, assigned_user_id: ent.staff.id }).select("id").single(), "contact").id;
+    const stages = must(await admin.from("crm_pipeline_stages").select("id,pipeline_id").eq("company_id", ent.a).eq("is_won", false).eq("is_lost", false).order("position"), "stages");
+    const deal = must(await admin.from("crm_deals").insert({ company_id: ent.a, pipeline_id: stages[0].pipeline_id, stage_id: stages[0].id, account_id: account, contact_id: contact, title: "Phase 11 deal", amount: 5, currency: "NGN", owner_id: ent.staff.id }).select("id").single(), "deal").id;
+    must(await admin.from("crm_deals").update({ stage_id: stages[1].id }).eq("id", deal).select("id"), "move");
+    must(await admin.from("crm_activities").insert([
+      { company_id: ent.a, customer_id: account, contact_id: contact, deal_id: deal, activity_type: "Call", subject: "On the deal", created_by: ent.staff.id },
+      { company_id: ent.a, customer_id: account, contact_id: contact, activity_type: "Call", subject: "On the contact", created_by: ent.staff.id },
+    ]).select("id"), "activities");
+    await attach({ deal_id: deal });
+    must(await remove(ent.admin, "contacts", [contact]), "delete contact");
+    assert((await rows("crm_deals", "id", deal))[0]?.contact_id === null, "The deal did not survive its contact.");
+    assert((await rows("crm_activities", "deal_id", deal)).length === 1, "The deal lost its activity.");
+    const contactBack = await restore(contact);
+    assert(!contactBack.error, `Contact restore failed: ${contactBack.error?.message}`);
+    assert((await rows("crm_deals", "id", deal))[0].contact_id === contact, "The deal was not linked again.");
+    assert((await rows("crm_activities", "contact_id", contact)).length === 2, "The contact's activities did not come back.");
+    assert((await rows("crm_contacts", "id", contact))[0].is_primary, "The primary contact lost its place.");
+
+    const history = (await rows("crm_deal_stage_history", "deal_id", deal)).length;
+    must(await remove(ent.admin, "deals", [deal]), "delete deal");
+    assert((await rows("crm_deals", "id", deal)).length === 0, "The deal was not deleted.");
+    must(await remove(ent.admin, "contacts", [contact]), "delete contact after its deal");
+    const dealBack = await restore(deal);
+    assert(!dealBack.error, `Deal restore failed: ${dealBack.error?.message}`);
+    assert((await rows("crm_deal_stage_history", "deal_id", deal)).length === history, "Stage history changed on restore.");
+    assert((await rows("crm_deals", "id", deal))[0].contact_id === null, "A missing contact was linked.");
+    assert((await rows("crm_notes", "deal_id", deal)).length === 1 && (await rows("crm_activities", "deal_id", deal)).length === 1, "The deal's note or activity did not come back.");
+
+    // Converted leads and the contacts they made are the record of where a customer came from.
+    const converting = await createLead(ent.a, ent.staff.id);
+    const converted = must(await ent.admin.client.rpc("crm_convert_lead", { p_lead_id: converting, p_existing_customer_id: null }), "convert");
+    denied(await remove(ent.admin, "leads", [converting]), "Deleting a converted lead");
+    denied(await remove(ent.admin, "contacts", [converted.contact_id]), "Deleting a converted lead's contact");
+  });
+
+  await test("duplicates are found and merged without losing anything, by CRM administrators only", async () => {
+    const merge = (user, module, keep, ids, choices = {}, company = ent.a) => user.client.rpc("crm_merge_records", { _company_id: company, _module_key: module, _keep_id: keep, _merge_ids: ids, _choices: choices });
+    const find = (user, module, company = ent.a) => user.client.rpc("crm_find_duplicate_records", { _company_id: company, _module_key: module });
+    const together = (result, ids) => must(result, "duplicates").groups.find((group) => ids.every((id) => group.ids.includes(id)));
+    const row = async (table, id) => must(await admin.from(table).select("*").eq("id", id).single(), table);
+
+    const suffix = String(Date.now()).slice(-7);
+    const emailB = `${randomUUID()}@crm-security.invalid`;
+    const keep = await createLead(ent.a, ent.staff.id, { phone: `0803${suffix}`, email: null, notes: "keep me" });
+    const spare = await createLead(ent.a, ent.staff2.id, { phone: `+234 803 ${suffix}`, email: emailB });
+    must(await admin.from("crm_notes").insert({ company_id: ent.a, lead_id: spare, body: "from the copy", created_by: ent.staff.id }).select("id"), "note");
+    must(await admin.from("crm_attachments").insert({ company_id: ent.a, lead_id: spare, file_name: "a.pdf", storage_path: `${ent.a}/${randomUUID()}.pdf`, mime_type: "application/pdf", size_bytes: 5, uploaded_by: ent.staff.id }).select("id"), "file");
+    must(await admin.from("crm_activities").insert({ company_id: ent.a, lead_id: spare, activity_type: "Call", subject: "Copy call", created_by: ent.staff.id }).select("id"), "activity");
+    assert(together(await find(ent.admin, "leads"), [keep, spare])?.reasons.includes("phone"), "The same phone in two styles was not matched.");
+    for (const user of [ent.staff, ent.manager, ent.finance, ent.viewer, ent.outsider, ent.adminB]) {
+      denied(await find(user, "leads"), "Listing duplicates without administrator rights");
+      denied(await merge(user, "leads", keep, [spare]), "Merging without administrator rights");
+    }
+    const foreign = await createLead(ent.b, null);
+    denied(await merge(ent.admin, "leads", keep, [foreign]), "Merging another company's lead");
+    denied(await merge(ent.admin, "leads", keep, [keep]), "Merging a lead with itself");
+    denied(await merge(ent.admin, "leads", keep, [spare], { email: foreign }), "Taking a value from an unrelated record");
+    denied(await merge(ent.admin, "leads", keep, [spare], { company_id: spare }), "Choosing a protected column");
+    denied(await merge(ent.admin, "deals", keep, [spare]), "Merging deals");
+
+    must(await merge(ent.admin, "leads", keep, [spare], { email: spare, assigned_user_id: spare }), "merge leads");
+    const merged = await row("crm_leads", keep);
+    assert(merged.email === emailB && merged.assigned_user_id === ent.staff2.id && merged.notes === "keep me", "The chosen values were not kept.");
+    for (const table of ["crm_notes", "crm_attachments", "crm_activities"]) assert(must(await admin.from(table).select("id").eq("lead_id", keep), table).length === 1, `${table} did not move.`);
+    assert(must(await admin.from("crm_leads").select("id").eq("id", spare), "spare").length === 0, "The copy is still there.");
+    const [binned] = must(await ent.admin.client.from("crm_recycle_bin").select("id,label").eq("original_id", spare), "bin");
+    assert(binned?.label.endsWith("(merged)"), "The merged copy is not in the recycle bin.");
+    must(await admin.from("crm_leads").update({ email: null }).eq("id", keep).select("id"), "clear email");
+    assert(!(await ent.admin.client.rpc("crm_restore_recycle_bin_item", { _item_id: binned.id })).error, "The merged copy could not be restored.");
+
+    // Contacts: deals and the converted lead follow, and the account keeps one primary contact.
+    const source = await createLead(ent.a, ent.staff.id);
+    const converted = must(await ent.admin.client.rpc("crm_convert_lead", { p_lead_id: source, p_existing_customer_id: null }), "convert");
+    const from = await row("crm_contacts", converted.contact_id);
+    const target = must(await admin.from("crm_contacts").insert({ company_id: ent.a, customer_id: from.customer_id, full_name: from.full_name.toUpperCase(), job_title: "Director", is_primary: false, assigned_user_id: ent.staff.id }).select("id").single(), "contact").id;
+    const stage = must(await admin.from("crm_pipeline_stages").select("id,pipeline_id").eq("company_id", ent.a).eq("is_won", false).eq("is_lost", false).limit(1), "stage")[0];
+    const deal = must(await admin.from("crm_deals").insert({ company_id: ent.a, pipeline_id: stage.pipeline_id, stage_id: stage.id, account_id: from.customer_id, contact_id: from.id, title: "Merge deal", amount: 5, currency: "NGN", owner_id: ent.staff.id }).select("id").single(), "deal").id;
+    assert(together(await find(ent.admin, "contacts"), [from.id, target])?.reasons.includes("name"), "The same name was not matched.");
+    const elsewhere = must(await admin.from("crm_contacts").insert({ company_id: ent.a, customer_id: await createCustomer(ent.a), full_name: from.full_name }).select("id").single(), "contact").id;
+    denied(await merge(ent.admin, "contacts", target, [elsewhere]), "Merging contacts of different accounts");
+    must(await merge(ent.admin, "contacts", target, [from.id], { email: from.id }), "merge contacts");
+    const kept = await row("crm_contacts", target);
+    assert(kept.email === from.email && kept.job_title === "Director" && kept.is_primary && kept.source_lead_id === source, "The kept contact is missing something.");
+    assert((await row("crm_deals", deal)).contact_id === target, "The deal did not follow.");
+    assert((await row("crm_leads", source)).converted_contact_id === target, "The converted lead did not follow.");
+  });
+
+  await test("custom-field filters and the accounts list show only what the caller may see", async () => {
+    for (const [key, type] of [["phase11_city", "text"], ["phase11_size", "number"], ["phase11_secret", "text"]]) {
+      must(await ent.admin.client.from("crm_custom_fields").insert({ company_id: ent.a, module_key: "leads", field_key: key, label: key, field_type: type }).select("id"), "field");
+    }
+    must(await ent.admin.client.from("crm_custom_field_permissions").insert({ company_id: ent.a, module_key: "leads", field_key: "phase11_secret", profile: "crm_viewer", can_read: false, can_write: false }).select("profile"), "restriction");
+    const own = await createLead(ent.a, ent.staff.id);
+    const other = await createLead(ent.a, ent.staff2.id);
+    for (const [id, size] of [[own, 9], [other, 10]]) must(await ent.admin.client.rpc("crm_save_record_custom_values", { _company_id: ent.a, _module_key: "leads", _record_id: id, _values: { phase11_city: "Lagos", phase11_size: size, phase11_secret: "hidden" } }), "values");
+    const list = (user) => user.client.from("crm_leads_search_custom").select("id,cf").eq("company_id", ent.a);
+    const ids = (result) => must(result, "filter").map((item) => item.id);
+    assert(ids(await list(ent.admin).eq("cf->>phase11_city", "Lagos").order("cf->phase11_size")).join() === [own, other].join(), "Numbers did not sort as numbers.");
+    assert(ids(await list(ent.admin).gt("cf->phase11_size", 9)).join() === other, "Numbers did not compare as numbers.");
+    assert(ids(await list(ent.staff).eq("cf->>phase11_city", "Lagos")).join() === own, "Staff matched another person's lead.");
+    assert(ids(await list(ent.adminB)).length === 0 && ids(await list(ent.outsider)).length === 0, "Another company saw leads.");
+    assert(ids(await list(ent.viewer).eq("cf->>phase11_secret", "hidden")).length === 0, "A filter revealed a restricted field.");
+    assert(ids(await list(ent.viewer).eq("cf->>phase11_city", "Lagos")).length === 2, "A viewer lost the fields they may read.");
+    assert(must(await ent.staff.client.rpc("crm_readable_custom_values", { _module_key: "leads" }), "values").every((item) => item.record_id !== other), "Values of a hidden lead were returned.");
+
+    const account = await createCustomer(ent.a);
+    must(await admin.from("crm_contacts").insert([{ company_id: ent.a, customer_id: account, full_name: "One", assigned_user_id: ent.staff.id }, { company_id: ent.a, customer_id: account, full_name: "Two", assigned_user_id: ent.staff2.id }]).select("id"), "contacts");
+    const seen = async (user) => must(await user.client.from("crm_accounts_search").select("contact_count,classification,has_owner").eq("id", account), "account");
+    assert((await seen(ent.admin))[0]?.contact_count === 2 && (await seen(ent.admin))[0].has_owner === false && (await seen(ent.admin))[0].classification === "Standard", "Account figures are wrong.");
+    assert((await seen(ent.staff))[0]?.contact_count === 1, "Staff counted contacts they cannot open.");
+    assert((await seen(ent.adminB)).length === 0 && (await seen(ent.outsider)).length === 0, "Another company saw an account.");
+    for (const view of ["crm_leads_search_custom", "crm_contacts_search_custom", "crm_deals_search_custom", "crm_accounts_search"]) denied(await userClient().from(view).select("id").limit(1), `Anonymous access to ${view}`);
+  });
+
   await test("credentials, logs and grants: secrets unreadable and server-written tables read-only", async () => {
     const [token] = must(await ent.admin.client.rpc("crm_create_api_token", { _company_id: ent.a, _name: "Ent token" }), "token");
     denied(await ent.admin.client.from("crm_api_tokens").select("token_hash"), "Reading token_hash");

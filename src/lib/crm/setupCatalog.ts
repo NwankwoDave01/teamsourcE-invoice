@@ -111,8 +111,9 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     tone: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
     items: [
       { id: "import", label: "Import", description: "Bring in leads or contacts from a CSV file.", section: "data", panel: "import", keywords: "csv upload excel spreadsheet" },
-      { id: "export", label: "Export", description: "Download leads, contacts or deals.", section: "data", panel: "export", keywords: "csv download backup" },
-      { id: "recycle-bin", label: "Recycle bin", description: "Restore deleted notes and custom module records.", section: "data", panel: "recycle", keywords: "deleted undo restore" },
+      { id: "export", label: "Export", description: "Download all your leads, contacts, deals or accounts.", section: "data", panel: "export", keywords: "csv download backup" },
+      { id: "duplicates", label: "Duplicates", description: "Find records entered twice and merge them.", to: "/app/crm/duplicates", keywords: "merge dedupe clean repeated same" },
+      { id: "recycle-bin", label: "Recycle bin", description: "Bring back deleted leads, contacts, deals, notes and module records.", section: "data", panel: "recycle", keywords: "deleted undo restore" },
       { id: "retention", label: "Data retention", description: "Clean up old records automatically.", section: "data", panel: "retention", keywords: "compliance delete archive" },
     ],
   },

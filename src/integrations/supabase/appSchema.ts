@@ -335,6 +335,28 @@ export type CrmDealSearchRow = CrmDeal & CrmActivitySummary & {
   stage_entered_at: string | null;
   stage_age_days: number | null;
 };
+export type CrmAccountSearchRow = {
+  id: string;
+  company_id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  tin: string | null;
+  city: string | null;
+  state: string | null;
+  status: "Active" | "Invited" | "Disabled";
+  created_at: string;
+  updated_at: string;
+  classification: CrmAccountProfile["classification"];
+  industry: string | null;
+  website: string | null;
+  account_owner_id: string | null;
+  contact_count: number;
+  open_deal_count: number;
+  won_deal_count: number;
+  last_activity_at: string | null;
+  has_owner: boolean;
+};
 export type CrmDealTimelineRow = {
   event_id: string;
   event_type: "activity" | "stage_change";
@@ -1015,6 +1037,10 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_contacts_search: ViewDef<CrmContactSearchRow>;
       crm_activities_search: ViewDef<CrmActivitySearchRow>;
       crm_deals_search: ViewDef<CrmDealSearchRow>;
+      crm_leads_search_custom: ViewDef<CrmLeadSearchRow & { cf: Json | null }>;
+      crm_contacts_search_custom: ViewDef<CrmContactSearchRow & { cf: Json | null }>;
+      crm_deals_search_custom: ViewDef<CrmDealSearchRow & { cf: Json | null }>;
+      crm_accounts_search: ViewDef<CrmAccountSearchRow>;
       crm_deal_timeline: ViewDef<CrmDealTimelineRow>;
       crm_deal_stage_ageing: ViewDef<CrmDealStageAgeingRow>;
       crm_deal_stage_ageing_metrics: ViewDef<CrmDealStageAgeingMetric>;
@@ -1035,6 +1061,9 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_list_custom_record_owners: { Args: { _company_id: string; _module_key: string }; Returns: { user_id: string; display_name: string | null }[] };
       crm_assign_custom_records: { Args: { _company_id: string; _module_key: string; _record_ids: string[]; _owner_id: string }; Returns: number };
       crm_delete_custom_records: { Args: { _company_id: string; _module_key: string; _record_ids: string[] }; Returns: number };
+      crm_delete_records: { Args: { _company_id: string; _module_key: string; _record_ids: string[] }; Returns: number };
+      crm_find_duplicate_records: { Args: { _company_id: string; _module_key: string }; Returns: Json };
+      crm_merge_records: { Args: { _company_id: string; _module_key: string; _keep_id: string; _merge_ids: string[]; _choices?: Json }; Returns: number };
       crm_list_assignment_targets: { Args: { _company_id: string; _permission: string; _current_owner?: string | null }; Returns: { user_id: string; display_name: string | null }[] };
       crm_list_record_fields: { Args: { _company_id: string; _module_key: string }; Returns: { id: string; field_key: string; label: string; field_type: string; is_required: boolean; options: Json; position: number; can_write: boolean }[] };
       crm_get_record_custom_values: { Args: { _company_id: string; _module_key: string; _record_ids: string[] }; Returns: { record_id: string; values: Json }[] };

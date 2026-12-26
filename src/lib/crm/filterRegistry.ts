@@ -1,8 +1,11 @@
 import type { CrmModuleKey } from "@/integrations/supabase/appSchema";
-import { CRM_FIELD_MODULES, isCustomColumnKey } from "./customFields";
+import { CRM_FIELD_MODULES, customColumnKey, isCustomColumnKey, type CrmRecordField } from "./customFields";
 import {
   createEmptyFilterConfig,
+  type CrmFieldDefinition,
+  type CrmFilterGroup,
   type CrmModuleDefinition,
+  type CrmSortConfig,
 } from "./filterEngine";
 
 export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
@@ -507,8 +510,7 @@ export function sanitizeColumnsForModule(moduleKey: CrmModuleKey, raw: unknown):
   return merged.length > 0 ? merged : getDefaultVisibleColumns(moduleKey);
 }
 
-export function sanitizeSortForModule(moduleKey: CrmModuleKey, raw: unknown): { field: string; direction: "asc" | "desc" } {
-  const def = CRM_MODULE_REGISTRY[moduleKey];
+export function sanitizeSortForModule(moduleKey: CrmModuleKey, raw: unknown, def = CRM_MODULE_REGISTRY[moduleKey]): { field: string; direction: "asc" | "desc" } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return def.defaultSort;
   const { field, direction } = raw as { field?: unknown; direction?: unknown };
   const validField = def.fields.find((f) => f.key === field && f.sortable !== false);
@@ -517,4 +519,34 @@ export function sanitizeSortForModule(moduleKey: CrmModuleKey, raw: unknown): { 
     field: validField.key,
     direction: direction === "asc" || direction === "desc" ? direction : def.defaultSort.direction,
   };
+}
+
+/** The built-in list plus the company's own fields, which are read from the `cf` column of the *_custom views. */
+export function withCustomFields(moduleKey: CrmModuleKey, fields: CrmRecordField[]): CrmModuleDefinition {
+  const def = CRM_MODULE_REGISTRY[moduleKey];
+  if (fields.length === 0) return def;
+  return {
+    ...def,
+    fields: [
+      ...def.fields,
+      ...fields.map((field): CrmFieldDefinition => ({
+        key: customColumnKey(field.field_key),
+        // Numbers stay JSON so that 10 comes after 9; everything else compares as text.
+        column: `cf${field.field_type === "number" ? "->" : "->>"}${field.field_key}`,
+        label: field.label,
+        type: field.field_type,
+        group: "Your own fields",
+        nullable: true,
+        sortable: true,
+        json: true,
+        ...(field.field_type === "select" ? { optionsSource: "static" as const, options: field.options.map((option) => ({ value: option, label: option })) } : {}),
+      })),
+    ],
+  };
+}
+
+/** Whether a list has to read the company's own fields to answer these filters and this order. */
+export function usesCustomFields(filters?: CrmFilterGroup, sort?: CrmSortConfig): boolean {
+  return Boolean(sort && isCustomColumnKey(sort.field))
+    || Boolean(filters && (filters.conditions.some((condition) => isCustomColumnKey(condition.field)) || (filters.groups ?? []).some((group) => usesCustomFields(group))));
 }
