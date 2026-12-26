@@ -1,5 +1,7 @@
+import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmListDefinition } from "@/hooks/useCrmCustomFields";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { supabase } from "@/integrations/supabase/client";
 import type { AppDatabase, CrmModuleKey, CrmSavedView, CrmSavedViewVisibility } from "@/integrations/supabase/appSchema";
@@ -9,6 +11,7 @@ import {
   parseSavedFilterConfig,
   validateFilterConfig,
   type CrmFilterConfig,
+  type CrmModuleDefinition,
   type CrmSortConfig,
 } from "@/lib/crm/filterEngine";
 import {
@@ -34,20 +37,21 @@ export interface ParsedCrmSavedView {
   hasInvalidFilters: boolean;
 }
 
-export function hydrateSavedView(row: CrmSavedView): ParsedCrmSavedView {
-  const def = CRM_MODULE_REGISTRY[row.module_key];
+export function hydrateSavedView(row: CrmSavedView, def: CrmModuleDefinition = CRM_MODULE_REGISTRY[row.module_key]): ParsedCrmSavedView {
   const parsedFilters = parseSavedFilterConfig(row.filters, def.fields);
   return {
     ...row,
     filters: parsedFilters ?? createEmptyFilterConfig(),
     columns: sanitizeColumnsForModule(row.module_key, row.columns),
-    sort: sanitizeSortForModule(row.module_key, row.sort),
+    sort: sanitizeSortForModule(row.module_key, row.sort, def),
     hasInvalidFilters: parsedFilters === null,
   };
 }
 
 export function useCrmSavedViews(moduleKey: CrmModuleKey) {
   const { companyId, user } = useAuth();
+  const definition = useCrmListDefinition(moduleKey);
+  const select = useCallback((rows: CrmSavedView[]) => rows.map((row) => hydrateSavedView(row, definition)), [definition]);
   return useQuery({
     queryKey: ["crm-saved-views", companyId, user?.id, moduleKey],
     enabled: Boolean(companyId && user),
@@ -61,8 +65,9 @@ export function useCrmSavedViews(moduleKey: CrmModuleKey) {
         .order("visibility", { ascending: true })
         .order("name", { ascending: true });
       if (error) throw error;
-      return ((data ?? []) as CrmSavedView[]).map(hydrateSavedView);
+      return (data ?? []) as CrmSavedView[];
     },
+    select,
   });
 }
 
@@ -75,7 +80,7 @@ export interface CreateCrmSavedViewInput {
   sort: CrmSortConfig;
 }
 
-export function useCreateCrmSavedView() {
+export function useCreateCrmSavedView(definition: CrmModuleDefinition) {
   const { companyId, user, roles } = useAuth();
   const crmAccess = useCrmAccess();
   const queryClient = useQueryClient();
@@ -91,14 +96,13 @@ export function useCreateCrmSavedView() {
       if (input.visibility === "shared" && !canManageSharedViews) {
         throw new Error("Only company or CRM administrators can create shared views.");
       }
-      const def = CRM_MODULE_REGISTRY[input.moduleKey];
-      const check = validateFilterConfig(input.filters, def.fields);
+      const check = validateFilterConfig(input.filters, definition.fields);
       if (check.valid === false) {
         throw new Error(check.errors[0] ?? "Invalid filter configuration.");
       }
 
       const safeColumns = sanitizeColumnsForModule(input.moduleKey, input.columns);
-      const safeSort = sanitizeSortForModule(input.moduleKey, input.sort);
+      const safeSort = sanitizeSortForModule(input.moduleKey, input.sort, definition);
 
       const { data, error } = await supabase
         .from("crm_saved_views")
@@ -117,7 +121,7 @@ export function useCreateCrmSavedView() {
         .select("*")
         .single();
       if (error) throw error;
-      return hydrateSavedView(data as CrmSavedView);
+      return hydrateSavedView(data as CrmSavedView, definition);
     },
     onSuccess: (_view, variables) => {
       queryClient.invalidateQueries({ queryKey: ["crm-saved-views", companyId, user?.id, variables.moduleKey] });
@@ -135,7 +139,7 @@ export interface UpdateCrmSavedViewInput {
   sort?: CrmSortConfig;
 }
 
-export function useUpdateCrmSavedView() {
+export function useUpdateCrmSavedView(definition: CrmModuleDefinition) {
   const { companyId, user, roles } = useAuth();
   const crmAccess = useCrmAccess();
   const queryClient = useQueryClient();
@@ -144,7 +148,6 @@ export function useUpdateCrmSavedView() {
   return useMutation({
     mutationFn: async (input: UpdateCrmSavedViewInput) => {
       if (!companyId || !user) throw new Error("Authentication and active company are required.");
-      const def = CRM_MODULE_REGISTRY[input.moduleKey];
       const patch: AppDatabase["public"]["Tables"]["crm_saved_views"]["Update"] = { updated_by: user.id };
 
       if (input.name !== undefined) {
@@ -161,7 +164,7 @@ export function useUpdateCrmSavedView() {
         patch.visibility = input.visibility;
       }
       if (input.filters !== undefined) {
-        const check = validateFilterConfig(input.filters, def.fields);
+        const check = validateFilterConfig(input.filters, definition.fields);
         if (check.valid === false) {
           throw new Error(check.errors[0] ?? "Invalid filter configuration.");
         }
@@ -171,7 +174,7 @@ export function useUpdateCrmSavedView() {
         patch.columns = sanitizeColumnsForModule(input.moduleKey, input.columns) as unknown as Json;
       }
       if (input.sort !== undefined) {
-        patch.sort = sanitizeSortForModule(input.moduleKey, input.sort) as unknown as Json;
+        patch.sort = sanitizeSortForModule(input.moduleKey, input.sort, definition) as unknown as Json;
       }
 
       const { data, error } = await supabase
@@ -182,7 +185,7 @@ export function useUpdateCrmSavedView() {
         .select("*")
         .single();
       if (error) throw error;
-      return hydrateSavedView(data as CrmSavedView);
+      return hydrateSavedView(data as CrmSavedView, definition);
     },
     onSuccess: (_view, variables) => {
       queryClient.invalidateQueries({ queryKey: ["crm-saved-views", companyId, user?.id, variables.moduleKey] });

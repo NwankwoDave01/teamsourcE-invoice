@@ -56,6 +56,7 @@ import CrmSetup from "./pages/tenant/crm/CrmSetup";
 import CrmCustomModules from "./pages/tenant/crm/CrmCustomModules";
 import CrmModuleRecords from "./pages/tenant/crm/CrmModuleRecords";
 import CrmModuleRecordDetails from "./pages/tenant/crm/CrmModuleRecordDetails";
+import CrmDuplicates from "./pages/tenant/crm/CrmDuplicates";
 import CrmAccounts from "./pages/tenant/crm/CrmAccounts";
 import CrmAccountDetails from "./pages/tenant/crm/CrmAccountDetails";
 import CrmReports from "./pages/tenant/crm/CrmReports";
@@ -118,6 +119,7 @@ const App = () => (
               <Route path="crm/activities" element={<CrmActivities />} />
               <Route path="crm/deals" element={<CrmDeals />} />
               <Route path="crm/deals/:id" element={<CrmDealDetails />} />
+              <Route path="crm/duplicates" element={<CrmDuplicates />} />
               <Route path="crm/pipelines" element={<CrmPipelines />} />
               <Route path="crm/reports" element={<CrmReports />} />
               <Route path="crm/automation" element={<CrmAutomation />} />

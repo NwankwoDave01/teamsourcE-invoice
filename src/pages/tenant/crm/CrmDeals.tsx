@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { Activity, ArrowDownUp, BarChart3, ChevronDown, Loader2, Plus, Target } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { CrmDeleteRecordsDialog } from "@/components/crm/CrmDeleteRecordsDialog";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
@@ -28,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -38,6 +39,7 @@ import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
+import { customColumnKey } from "@/lib/crm/customFields";
 import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
 import { useCrmDealsPage, useCrmGroupCounts } from "@/hooks/useCrmPagedLists";
 import { useCrmDealDetail } from "@/hooks/useCrmRecordDetails";
@@ -99,6 +101,7 @@ export default function CrmDeals() {
   const salesManager = crmProfiles.includes("sales_manager");
   const salesRep = crmProfiles.includes("sales_rep");
   const canAssignDeals = (assignmentTargets.data?.length ?? 0) > 0;
+  const canDelete = Boolean(crmAccess.data?.canCustomize);
   const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines);
   const canCreate = isAdmin || isStaff || crmAdmin || salesManager || salesRep;
   const [view, setView] = useCrmListView("deals", "kanban");
@@ -112,6 +115,7 @@ export default function CrmDeals() {
   const [selectedDealIds, setSelectedDealIds] = useState<string[]>([]);
   const [bulkDealOwner, setBulkDealOwner] = useState("");
   const [bulkDealStageId, setBulkDealStageId] = useState("");
+  const [deleting, setDeleting] = useState<{ ids: string[]; name: string } | null>(null);
 
   const pipelinesQuery = useCrmPipelines();
   const stagesQuery = useCrmPipelineStages();
@@ -427,6 +431,10 @@ export default function CrmDeals() {
         </DropdownMenuSub>
       )}
       <DropdownMenuItem onClick={() => setExpandedHistory((value) => value === deal.id ? null : deal.id)}>{expandedHistory === deal.id ? "Hide stage history" : "Stage history"}</DropdownMenuItem>
+      {canDelete && <>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDeleting({ ids: [deal.id], name: deal.title })}>Delete</DropdownMenuItem>
+      </>}
     </CrmRowMenu>
   );
 
@@ -496,7 +504,7 @@ export default function CrmDeals() {
     { key: "next", label: "Next activity", cell: (deal) => isClosed(deal) ? null : <CrmActivityMarker summary={deal} /> },
     { key: "description", label: "Description", cell: (deal) => deal.description },
     { key: "created_at", label: "Created", sortField: "created_at", cell: (deal) => format(new Date(deal.created_at), "MMM d, yyyy") },
-    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, cell: (deal: CrmDealSearchRow) => customColumns.cell(deal.id, field) })),
+    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), cell: (deal: CrmDealSearchRow) => customColumns.cell(deal.id, field) })),
   ];
   const preview = previewDeal && (
     <DealPreview
@@ -567,7 +575,7 @@ export default function CrmDeals() {
 
       </>}
       toolbar={
-      <CrmSavedViewsToolbar moduleKey="deals" action={createAction} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} customColumns={customColumns.columns} showColumnSelector={view === "list"} showSort={view !== "chart"} dynamicOptions={dynamicOptions}>
+      <CrmSavedViewsToolbar moduleKey="deals" action={createAction} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} customColumns={customColumns.columns} showColumnSelector={view === "list"} showSort={view !== "chart"} exportWhere={activePipelineId ? { pipeline_id: activePipelineId } : undefined} dynamicOptions={dynamicOptions}>
         <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setPreviewSnapshot(null); }} />
       </CrmSavedViewsToolbar>
       }
@@ -586,6 +594,7 @@ export default function CrmDeals() {
            </Select>
            <Button size="sm" variant="outline" disabled={!bulkDealOwner || bulkAssignDeals.isPending} onClick={() => void runBulkDealAssignment()}>Assign owner</Button>
          </>}
+         {canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting({ ids: selectedDealIds, name: selectedDealIds.length === 1 ? "1 deal" : `${selectedDealIds.length} deals` })}>Delete</Button>}
          <Button size="sm" variant="ghost" onClick={() => setSelectedDealIds([])}>Clear selection</Button>
          <span className="w-full text-xs text-muted-foreground">Batch stage changes support ordinary open stages only. Won/Lost stages and stages with required fields or checklists must be completed one deal at a time.</span>
        </Card>}
@@ -638,7 +647,7 @@ export default function CrmDeals() {
                   {visibleColumns.includes("owner_id") && <th scope="col" className="px-3 py-2 font-medium">Owner</th>}
                   {visibleColumns.includes("expected_close_date") && <CrmSortHeader field="expected_close_date" sort={sort} onSort={onSort} className="px-3 py-2">Closes</CrmSortHeader>}
                   {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-3 py-2">Created</CrmSortHeader>}
-                  {customColumns.visible.map((field) => <th key={field.id} scope="col" className="max-w-52 truncate px-3 py-2 font-medium" title={field.label}>{field.label}</th>)}
+                  {customColumns.visible.map((field) => <CrmSortHeader key={field.id} field={customColumnKey(field.field_key)} sort={sort} onSort={onSort} className="px-3 py-2">{field.label}</CrmSortHeader>)}
                   <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
                 </tr></thead>
                 <tbody>{deals.map((deal) => {
@@ -668,6 +677,7 @@ export default function CrmDeals() {
 
     {view !== "split" && preview}
 
+    <CrmDeleteRecordsDialog moduleKey="deals" ids={deleting?.ids ?? []} name={deleting?.name ?? ""} onClose={() => setDeleting(null)} onDeleted={() => { setSelectedDealIds([]); setPreviewSnapshot(null); }} />
     <CrmStageTransitionDialog
       pending={pendingTransition}
       isPending={moveDeal.isPending}

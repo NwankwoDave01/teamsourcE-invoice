@@ -3,6 +3,7 @@ import { Loader2, Pencil, Plus } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
+import { CrmRecordMoreMenu } from "@/components/crm/CrmRecordMoreMenu";
 import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
 import { CrmDealStageBar } from "@/components/crm/CrmDealStageBar";
@@ -294,6 +295,7 @@ export default function CrmDealDetails() {
         actions={<>
           {canLogActivity && <Button size="sm" variant="outline" onClick={() => setActivityOpen(true)}><Plus data-icon="inline-start" />Log activity</Button>}
           {canManage && <Button size="sm" onClick={() => setEditOpen(true)}><Pencil data-icon="inline-start" />Edit deal</Button>}
+          <CrmRecordMoreMenu moduleKey="deals" id={deal.id} name={deal.title} />
         </>}
         facts={[
           { label: "Amount", value: <span className="tabular-nums">{money(Number(deal.amount), deal.currency)}</span> },

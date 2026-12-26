@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout, CrmRelatedCard } from "@/components/crm/CrmRecordLayout";
+import { CrmRecordMoreMenu } from "@/components/crm/CrmRecordMoreMenu";
 import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
 import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { CrmTimeline, type CrmTimelineItem } from "@/components/crm/CrmTimeline";
@@ -141,6 +142,7 @@ export default function CrmLeadDetails() {
           {canLogActivity && <Button size="sm" variant="outline" onClick={() => setActivityOpen(true)}><Plus data-icon="inline-start" />Log activity</Button>}
           {canEdit && <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}><Pencil data-icon="inline-start" />Edit lead</Button>}
           {canConvert && <Button size="sm" onClick={() => setConversionOpen(true)}>Convert to customer</Button>}
+          {lead.status !== "Converted" && <CrmRecordMoreMenu moduleKey="leads" id={lead.id} name={lead.business_name || lead.full_name} />}
         </>}
         facts={[
           { label: "Contact", value: lead.full_name },

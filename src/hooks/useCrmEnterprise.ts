@@ -30,6 +30,7 @@ import type {
   CrmWorkflowRun,
 } from "@/integrations/supabase/appSchema";
 import type { Json } from "@/integrations/supabase/types";
+import { refreshCrm } from "@/hooks/useCrmRecordCare";
 
 export function isMigrationMissingError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -582,7 +583,31 @@ export function useUpsertCrmAccountProfile() {
       if (error) throw error;
       return data as CrmAccountProfile;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm-account-profiles", companyId] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["crm-account-profiles", companyId] });
+      qc.invalidateQueries({ queryKey: ["crm-accounts", companyId] });
+    },
+  });
+}
+
+/** Sets one sales detail on many accounts at once. Their billing details are never touched. */
+export function useBulkUpdateCrmAccounts() {
+  const { companyId, user } = useAuth();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ ids, change }: { ids: string[]; change: Pick<CrmAccountProfile, "account_owner_id"> | Pick<CrmAccountProfile, "classification"> }) => {
+      if (!companyId || !user) throw new Error("Company and authentication required.");
+      const { data, error } = await supabase
+        .from("crm_account_profiles")
+        .upsert(ids.map((id) => ({ customer_id: id, company_id: companyId, updated_by: user.id, ...change })), { onConflict: "customer_id" })
+        .select("customer_id");
+      if (error) throw new Error(error.code === "42501" ? "You can only change accounts that belong to you." : error.message);
+      return data.length;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["crm-account-profiles", companyId] });
+      qc.invalidateQueries({ queryKey: ["crm-accounts", companyId] });
+    },
   });
 }
 
@@ -756,7 +781,10 @@ export const useCrmScoringRules = (enabled = true) => useCompanyTableQuery<CrmSc
 export const useCrmApprovalProcesses = (enabled = true) => useCompanyTableQuery<CrmApprovalProcess>("crm_approval_processes", "crm-approval-processes", "created_at", enabled);
 export const useCrmApprovalRequests = (enabled = true) => useCompanyTableQuery<CrmApprovalRequest>("crm_approval_requests", "crm-approval-requests", "created_at", enabled);
 export const useCrmImportJobs = (enabled = true) => useCompanyTableQuery<CrmImportJob>("crm_import_jobs", "crm-import-jobs", "created_at", enabled);
-export const useCrmRecycleBin = (enabled = true) => useCompanyTableQuery<CrmRecycleBinRow>("crm_recycle_bin", "crm-recycle-bin", "deleted_at", enabled);
+// The full snapshots can be large and are only needed by the restore function.
+export type CrmRecycleBinItem = Pick<CrmRecycleBinRow, "id" | "module_key" | "label" | "deleted_at" | "restored_at"> & { custom_module_key: string | null };
+const CRM_RECYCLE_BIN_COLUMNS = "id,module_key,label,deleted_at,restored_at,custom_module_key:snapshot->>module_key";
+export const useCrmRecycleBin = (enabled = true) => useCompanyTableQuery<CrmRecycleBinItem>("crm_recycle_bin", "crm-recycle-bin", "deleted_at", enabled, CRM_RECYCLE_BIN_COLUMNS);
 export const useCrmRetentionPolicies = (enabled = true) => useCompanyTableQuery<CrmRetentionPolicy>("crm_retention_policies", "crm-retention-policies", "updated_at", enabled);
 // secret_hash and token_hash are not granted to browsers, so select("*") would be refused.
 export const CRM_WEBHOOK_COLUMNS = "id,company_id,name,target_url,event_types,is_active,created_by,created_at";
@@ -832,17 +860,12 @@ export function useRequestCrmApproval() {
 }
 
 export function useRestoreCrmRecycleBinItem() {
-  const { companyId } = useAuth();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.rpc("crm_restore_recycle_bin_item", { _item_id: id });
       if (error) throw error;
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["crm-recycle-bin", companyId] });
-      qc.invalidateQueries({ queryKey: ["crm-notes", companyId] });
-      qc.invalidateQueries({ queryKey: ["crm-module-records", companyId] });
-    },
+    onSuccess: () => refreshCrm(qc),
   });
 }

@@ -4,6 +4,8 @@ import {
   Check,
   ChevronDown,
   Copy,
+  CopyCheck,
+  Download,
   MoreHorizontal,
   Pencil,
   RotateCcw,
@@ -11,6 +13,7 @@ import {
   Star,
   Trash2,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
@@ -22,7 +25,9 @@ import {
   type CrmSelectOption,
   type CrmSortConfig,
 } from "@/lib/crm/filterEngine";
-import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
+import { getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
+import { useCrmListDefinition } from "@/hooks/useCrmCustomFields";
+import { useCrmExport } from "@/hooks/useCrmExport";
 import {
   useCreateCrmSavedView,
   useCrmSavedViews,
@@ -119,6 +124,8 @@ interface CrmSavedViewsToolbarProps {
   showColumnSelector?: boolean;
   showSort?: boolean;
   dynamicOptions?: Record<string, CrmSelectOption[]>;
+  /** Limits the page adds outside the filters, such as the pipeline, so an export matches the list. */
+  exportWhere?: Record<string, string | boolean>;
   /** Extra list controls, placed after Filters. */
   children?: ReactNode;
   /** The page's main button, such as Create lead. */
@@ -140,17 +147,21 @@ export function CrmSavedViewsToolbar({
   showColumnSelector = true,
   showSort,
   dynamicOptions,
+  exportWhere,
   children,
   action,
 }: CrmSavedViewsToolbarProps) {
   const { user, roles } = useAuth();
   const crmAccess = useCrmAccess();
   const canManageSharedViews = Boolean(crmAccess.data?.canManageSharedViews) || roles.includes("company_admin");
-  const definition = CRM_MODULE_REGISTRY[moduleKey];
+  const definition = useCrmListDefinition(moduleKey);
+  const exporter = useCrmExport();
+  const exportsModule = moduleKey !== "activities" && Boolean(crmAccess.data?.canManageSettings) ? moduleKey : null;
+  const mergesModule = (moduleKey === "leads" || moduleKey === "contacts") && Boolean(crmAccess.data?.canCustomize);
 
   const viewsQuery = useCrmSavedViews(moduleKey);
-  const createView = useCreateCrmSavedView();
-  const updateView = useUpdateCrmSavedView();
+  const createView = useCreateCrmSavedView(definition);
+  const updateView = useUpdateCrmSavedView(definition);
   const deleteView = useDeleteCrmSavedView();
   const favoritesQuery = useCrmSavedViewFavorites();
   const setFavorite = useSetCrmSavedViewFavorite();
@@ -379,7 +390,7 @@ export function CrmSavedViewsToolbar({
         trailing={<>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-label="View actions">
+            <Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-label="More list actions">
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -409,6 +420,16 @@ export function CrmSavedViewsToolbar({
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
+            {exportsModule && (
+              <DropdownMenuItem disabled={exporter.isPending} onClick={() => exporter.mutate({ moduleKey: exportsModule, search, filters, sort, where: exportWhere })}>
+                <Download className="mr-2 h-4 w-4" /> Export this list
+              </DropdownMenuItem>
+            )}
+            {mergesModule && (
+              <DropdownMenuItem asChild>
+                <Link to={`/app/crm/duplicates?module=${moduleKey}`}><CopyCheck className="mr-2 h-4 w-4" /> Find duplicates</Link>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={handleResetToDefault}>
               <RotateCcw className="mr-2 h-4 w-4" /> Reset to default
             </DropdownMenuItem>
