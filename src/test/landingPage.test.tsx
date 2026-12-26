@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Compliance } from "@/components/landing/Compliance";
 import { Hero360 } from "@/components/landing/Hero360";
-import { HomeFooter, HomeHeader, Modules, Security } from "@/components/landing/HomeSections";
+import { HomeFooter, HomeHeader, Modules } from "@/components/landing/HomeSections";
 import { ProductTour } from "@/components/landing/ProductTour";
 import { TryInvoice } from "@/components/landing/TryInvoice";
+import { certifications } from "@/data/certifications";
 import { BrandMark } from "@/components/shared/BrandMark";
 
 const show = (node: React.ReactNode) => render(<MemoryRouter>{node}</MemoryRouter>);
@@ -51,10 +53,22 @@ describe("Home page", () => {
   });
 
   it("gives every on-page link a section to land on", () => {
-    const { container } = show(<><HomeHeader /><Hero360 /><ProductTour /><TryInvoice /><Modules /><Security /><section id="resources" /><HomeFooter /></>);
+    const { container } = show(<><HomeHeader /><Hero360 /><ProductTour /><TryInvoice /><Modules /><Compliance /><section id="resources" /><HomeFooter /></>);
     const targets = [...container.querySelectorAll('a[href^="#"]')].map((link) => link.getAttribute("href")!.slice(1));
     expect(targets.length).toBeGreaterThan(5);
     for (const id of targets) expect(container.querySelectorAll(`[id="${id}"]`), id).toHaveLength(1);
+  });
+
+  it("names Teamsource as the certificate holder and explains each certificate", () => {
+    show(<Compliance />);
+    expect(screen.getByRole("img", { name: "Teamsource" })).toBeInTheDocument();
+    for (const [name, detail] of [["Accredited by NITDA", /System Integrator/], ["ISO 27001 certified", /information security/], ["NDPC compliant", /Data Protection Commission/]] as const) {
+      const button = screen.getByRole("button", { name });
+      fireEvent.click(button);
+      expect(button).toHaveAttribute("aria-pressed", "true");
+      expect(certifications.find((item) => item.title === name)?.detail).toMatch(detail);
+      expect(certifications.find((item) => item.title === name)?.detail).toMatch(/^Teamsource is/);
+    }
   });
 
   it("opens and closes the phone menu", () => {

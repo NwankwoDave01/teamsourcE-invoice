@@ -3,12 +3,11 @@ import { motion, useReducedMotion, useScroll, useTransform } from "motion/react"
 import { ArrowRight, Menu, Plus, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { BrandLogo } from "@/components/shared/BrandLogo";
-import { certifications } from "@/data/certifications";
 import { companyLogos } from "@/data/companyLogos";
 import { LOGO_PATHS } from "@/lib/brandLogo";
 import { BrandImageSlot } from "./BrandImageSlot";
 
-const links = [["Product", "#products"], ["Try it", "#try"], ["Modules", "#modules"], ["Security", "#security"], ["Insights", "/insights"], ["Questions", "#resources"]] as const;
+const links = [["Product", "#products"], ["Try it", "#try"], ["Modules", "#modules"], ["Compliance", "#security"], ["Insights", "/insights"], ["Questions", "#resources"]] as const;
 
 export function HomeHeader() {
   const [open, setOpen] = useState(false);
@@ -66,26 +65,6 @@ export function Modules() {
   );
 }
 
-const safeguards = [
-  ["Two-step sign-in", "Everyone confirms it is really them with an authenticator app."],
-  ["Right access for each role", "Choose who can sell, invoice, approve or only look."],
-  ["A record of who did what", "Changes are kept in an audit log your admin can read."],
-];
-
-export function Security() {
-  return (
-    <section className="security" id="security">
-      <div className="t-shell">
-        <h2>Your records stay yours.</h2>
-        <dl>{safeguards.map(([name, copy]) => <div key={name}><dt>{name}</dt><dd>{copy}</dd></div>)}</dl>
-        <ul aria-label="Accreditations and certifications">
-          {certifications.map((item) => <li key={item.name}>{item.image && item.alt && <BrandImageSlot src={item.image} alt={item.alt} />}<span><strong>{item.name}</strong>{item.detail}</span></li>)}
-        </ul>
-      </div>
-    </section>
-  );
-}
-
 const questions = [
   ["What is TS360?", "Business software for Nigerian companies. It brings sales, NRS e-invoicing and accounting into one workspace. It was called TS-Flow until recently."],
   ["I already use TS-Flow. Do I need to do anything?", "No. Your account, sign-in and records are the same. Only the name and logo have changed."],
@@ -123,7 +102,7 @@ export function ClosingCall() {
 }
 
 const footer = [
-  ["Product", [["Sales and CRM", "#sales"], ["E-invoicing", "#e-invoicing"], ["Accounting", "#accounting"], ["Security", "#security"]]],
+  ["Product", [["Sales and CRM", "#sales"], ["E-invoicing", "#e-invoicing"], ["Accounting", "#accounting"], ["Compliance", "#security"]]],
   ["Resources", [["API documentation", "/api-docs"], ["Service Level Agreement", "/sla"], ["Privacy Policy", "/privacy-policy"], ["Insights", "/insights"]]],
   ["Account", [["Sign in", "/auth/login"], ["Get started", "/auth/signup"], ["Contact support", "mailto:support@teamsource.net"]]],
 ] as const;
