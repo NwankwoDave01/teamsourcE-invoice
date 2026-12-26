@@ -1,6 +1,9 @@
 import { NavLink } from "@/components/NavLink";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
+import { modulePath } from "@/lib/crm/customModules";
+import { moduleIcon } from "@/lib/crm/moduleIcons";
 import {
   BarChart3,
   Building2,
@@ -36,6 +39,7 @@ type CrmTab = {
 export function CrmNavigation() {
   const { roles } = useAuth();
   const crmAccess = useCrmAccess();
+  const { visibleModules } = useCrmCustomModules();
   const { pathname } = useLocation();
 
   const canManagePipelines = Boolean(crmAccess.data?.canManagePipelines) || roles.includes("company_admin");
@@ -50,6 +54,7 @@ export function CrmNavigation() {
     { label: "Contacts", to: "/app/crm/contacts", icon: ContactRound },
     { label: "Accounts", to: "/app/crm/accounts", icon: Building2 },
     { label: "Deals", to: "/app/crm/deals", icon: TrendingUp },
+    ...visibleModules.map((module) => ({ label: module.label, to: modulePath(module.module_key), icon: moduleIcon(module.icon) })),
     { label: "Activities", to: "/app/crm/activities", icon: Clock3 },
     { label: "Reports", to: "/app/crm/reports", icon: BarChart3 },
   ];

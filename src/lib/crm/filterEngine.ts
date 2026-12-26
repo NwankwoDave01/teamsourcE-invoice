@@ -120,13 +120,17 @@ export interface CrmStandardView {
   sort: CrmSortConfig;
 }
 
-export interface CrmModuleDefinition {
-  moduleKey: CrmModuleKey;
+/** What a list needs to know about its records to offer filters, sorting and columns. */
+export interface CrmListDefinition {
   label: string;
   fields: CrmFieldDefinition[];
-  searchColumns: string[];
   columns: CrmColumnDefinition[];
   defaultSort: CrmSortConfig;
+}
+
+export interface CrmModuleDefinition extends CrmListDefinition {
+  moduleKey: CrmModuleKey;
+  searchColumns: string[];
   standardViews: CrmStandardView[];
 }
 
@@ -460,7 +464,7 @@ function getLocalDateParts(date: Date, timeZone: string): { year: number; month:
   return { year, month, day };
 }
 
-function toDateInTimeZone(utcIso: string, timeZone: string): string {
+export function toDateInTimeZone(utcIso: string, timeZone: string): string {
   const { year, month, day } = getLocalDateParts(new Date(utcIso), timeZone);
   return `${year}-${pad2(month)}-${pad2(day)}`;
 }

@@ -7,12 +7,14 @@ import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmGlobalSearchDialog } from "@/components/crm/CrmGlobalSearchDialog";
 
 const mocks = vi.hoisted(() => ({
+  modules: [] as Array<{ id: string; module_key: string; label: string; singular_label: string | null; icon: string; is_hidden: boolean }>,
   roles: ["company_admin"] as string[],
   access: {} as Record<string, boolean>,
   useInvoices: vi.fn(),
   useProducts: vi.fn(),
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ roles: mocks.roles, crmProfiles: [], user: { id: "me" }, companyId: "co" }) }));
+vi.mock("@/hooks/useCrmCustomModules", () => ({ useCrmCustomModules: () => ({ modules: mocks.modules, visibleModules: mocks.modules.filter((module) => !module.is_hidden) }) }));
 vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: mocks.access }) }));
 vi.mock("@/hooks/useCrmEnterprise", () => ({
   useCrmGlobalSearch: (_query: string, enabled: boolean) => ({
@@ -69,6 +71,15 @@ describe("CRM navigation", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search menu" }), { target: { value: "lead" } });
     expect(screen.getByRole("link", { name: "Leads" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Invoices" })).not.toBeInTheDocument();
+  });
+
+  it("gives each custom module its own menu item, unless it is hidden", () => {
+    const module = { singular_label: null, icon: "truck", is_hidden: false };
+    mocks.modules = [{ ...module, id: "m1", module_key: "projects", label: "Projects" }, { ...module, id: "m2", module_key: "old", label: "Old things", is_hidden: true }];
+    sidebar();
+    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/app/crm/modules/projects");
+    expect(screen.queryByRole("link", { name: "Old things" })).not.toBeInTheDocument();
+    mocks.modules = [];
   });
 
   it("gives administrators every Manage item they are allowed to use", async () => {

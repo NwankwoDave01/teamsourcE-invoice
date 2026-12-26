@@ -8,6 +8,7 @@ const kpis = { new_leads: 3, prev_new_leads: 1, open_deals_count: 2, open_deals_
 const mocks = vi.hoisted(() => ({ summary: {} as Record<string, unknown>, fallback: {} as Record<string, unknown>, done: vi.fn() }));
 const idle = vi.hoisted(() => () => ({ mutateAsync: vi.fn(), isPending: false }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "me", display_name: "Bola Ade" }, companyId: "co", roles: ["company_admin"], crmProfiles: [] }) }));
+vi.mock("@/hooks/useCrmCustomModules", () => ({ useCrmCustomModules: () => ({ modules: [], visibleModules: [] }) }));
 vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: { profiles: [] } }) }));
 vi.mock("@/hooks/useCrmMetrics", () => ({ useCrmDashboardMetrics: () => ({ refetch: vi.fn(), ...mocks.fallback }) }));
 vi.mock("@/hooks/useCrmEnterprise", () => ({

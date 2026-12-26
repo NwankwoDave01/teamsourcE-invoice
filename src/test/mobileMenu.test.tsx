@@ -7,6 +7,7 @@ import { TenantSidebar } from "@/components/shell/TenantSidebar";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ roles: ["company_admin"], isSuperAdmin: true }) }));
 vi.mock("@/hooks/useCompanyData", () => ({ useCurrentCompany: () => ({ data: undefined }) }));
+vi.mock("@/hooks/useCrmCustomModules", () => ({ useCrmCustomModules: () => ({ modules: [], visibleModules: [] }) }));
 vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: undefined }) }));
 
 const desktopWidth = window.innerWidth;

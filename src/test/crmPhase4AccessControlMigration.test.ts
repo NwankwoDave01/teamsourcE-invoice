@@ -9,7 +9,8 @@ const schema = readFileSync(resolve(process.cwd(), "src/integrations/supabase/ap
 const accessHook = readFileSync(resolve(process.cwd(), "src/hooks/useCrmAccess.ts"), "utf8");
 const pipelinePage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmPipelines.tsx"), "utf8");
 const pipelineRequirementsMigration = readFileSync(resolve(process.cwd(), "supabase/migrations/20261219222251_crm_phase3b_pipeline_experience.sql"), "utf8");
-const customRecordsPage = readFileSync(resolve(process.cwd(), "src/pages/tenant/crm/CrmCustomRecords.tsx"), "utf8");
+const moduleHook = readFileSync(resolve(process.cwd(), "src/hooks/useCrmCustomModules.ts"), "utf8");
+const fieldsManager = readFileSync(resolve(process.cwd(), "src/components/crm/CrmRecordFieldsManager.tsx"), "utf8");
 const app = readFileSync(resolve(process.cwd(), "src/App.tsx"), "utf8");
 const runtimeRls = readFileSync(resolve(process.cwd(), "scripts/test-crm-rls.mjs"), "utf8");
 const profiles = ["crm_admin", "sales_manager", "sales_rep", "sales_support", "crm_viewer"];
@@ -78,16 +79,12 @@ describe("CRM Phase 4 access control", () => {
     expect(setup).toContain("crm_revoke_profile_bundle");
     expect(setup).toContain("crm_custom_modules");
     expect(setup).toContain("crm_custom_fields");
-    expect(setup).toContain("crm_layouts");
-    expect(setup).toContain("crm_list_custom_records");
-    expect(setup).toContain("crm_save_custom_record");
     expect(setup).not.toContain("created_by: user?.id");
     expect(setup).not.toContain("updated_by: user?.id");
-    expect(customRecordsPage).toContain("crm_list_custom_records");
-    expect(customRecordsPage).toContain("crm_save_custom_record");
-    expect(customRecordsPage).toContain('rpc("crm_list_custom_layouts"');
-    expect(customRecordsPage).not.toContain('.from("crm_custom_records")');
-    expect(app).toMatch(/path="crm\/custom-modules" element=\{<CrmCustomRecords \/>\}/);
+    expect(moduleHook).toContain('rpc("crm_query_custom_records"');
+    expect(moduleHook).toContain('rpc("crm_save_custom_record"');
+    expect(moduleHook).not.toContain('.from("crm_custom_records")');
+    expect(app).toMatch(/requireCrmCustomRecordsAccess[\s\S]*?path="crm\/custom-modules" element=\{<CrmCustomModules \/>\}[\s\S]*?path="crm\/modules\/:moduleKey"[\s\S]*?path="crm\/modules\/:moduleKey\/:recordId"[\s\S]*?<\/Route>/);
   });
 
   it("protects custom-field values through filtered RPCs and denies direct JSONB access", () => {
@@ -119,8 +116,9 @@ describe("CRM Phase 4 access control", () => {
     expect(migration).toMatch(/private\.user_mfa_needs_aal2/);
     expect(schema).toContain("crm_custom_records: { Row:");
     expect(schema).toContain("crm_list_custom_records:");
-    expect(customRecordsPage).toContain("field.can_read");
-    expect(customRecordsPage).toContain("field.can_write");
+    // The server only lists fields a person may see; the shared inputs lock the ones they may not change.
+    expect(moduleHook).toContain('rpc("crm_list_custom_fields"');
+    expect(readFileSync(resolve(process.cwd(), "src/components/crm/CrmCustomFieldInputs.tsx"), "utf8")).toContain("field.can_write");
   });
 
   it("persists and consumes saved layouts and records append-only settings history", () => {
@@ -267,9 +265,8 @@ describe("CRM Phase 4 access control", () => {
     expect(archive).toContain("SET is_archived=true");
     expect(archive).toContain("CREATE OR REPLACE FUNCTION public.crm_restore_custom_field");
     expect(archive).not.toMatch(/jsonb_set|jsonb_strip_nulls|DELETE FROM public\.crm_custom_records/i);
-    expect(customRecordsPage).toContain('rpc("crm_list_custom_layouts"');
-    expect(setup).toContain("crm_restore_custom_field");
-    expect(setup).toContain("Existing record values will be retained.");
+    expect(fieldsManager).toContain("crm_restore_custom_field");
+    expect(fieldsManager).toContain("Its values are kept.");
   });
 
   it("uses the server assignment target RPC for CRM contacts and deals and adds direct customer activity scope", () => {

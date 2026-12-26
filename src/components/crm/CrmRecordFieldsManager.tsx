@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Loader2, Plus } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { CrmRowMenu } from "@/components/crm/CrmListParts";
 import { LoadError } from "@/components/shared/LoadError";
@@ -17,6 +18,8 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
+import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
+import { modulePath, singularOf } from "@/lib/crm/customModules";
 import { saveCrmFieldAccess, useCrmRecordFields } from "@/hooks/useCrmCustomFields";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -39,6 +42,7 @@ type FieldRow = {
   options: string[];
   position: number;
 };
+type FieldModule = { key: string; label: string; singular: string };
 type Access = "edit" | "view" | "hidden";
 
 // CRM admins can change field rules, so they always see every field.
@@ -56,21 +60,25 @@ const message = (error: { message: string; code?: string }) => error.code === "2
 /** One option per line; repeats and blanks are dropped. */
 const readOptions = (text: string) => [...new Set(text.split("\n").map((option) => option.trim()).filter(Boolean))];
 
-export function CrmRecordFieldsManager({ initialModule }: { initialModule?: CrmFieldModule }) {
+export function CrmRecordFieldsManager({ initialModule = "leads" }: { initialModule?: string }) {
   const { companyId } = useAuth();
   const queryClient = useQueryClient();
-  const [moduleKey, setModuleKey] = useState<CrmFieldModule>(initialModule ?? "leads");
+  const [chosenModule, setModuleKey] = useState(initialModule);
   const [dialog, setDialog] = useState<{ field: FieldRow | null } | null>(null);
-  const module = CRM_FIELD_MODULES.find((item) => item.key === moduleKey)!;
-  const available = useCrmRecordFields(moduleKey);
+  const modulesQuery = useCrmCustomModules();
+  const modules: FieldModule[] = [...CRM_FIELD_MODULES, ...modulesQuery.modules.map((item) => ({ key: item.module_key, label: item.label, singular: singularOf(item).toLowerCase() }))];
+  const module = modules.find((item) => item.key === chosenModule) ?? CRM_FIELD_MODULES[0];
+  const moduleKey = module.key;
+  const isStandard = CRM_FIELD_MODULES.some((item) => item.key === moduleKey);
+  const available = useCrmRecordFields(isStandard ? moduleKey as CrmFieldModule : "leads");
 
   const fieldsQuery = useQuery({
-    queryKey: ["crm-custom-fields", companyId, "standard"],
+    queryKey: ["crm-custom-fields", companyId, "manager"],
     enabled: Boolean(companyId && available.data?.installed),
     queryFn: async () => {
       const { data, error } = await supabase.from("crm_custom_fields")
         .select("id,module_key,field_key,label,field_type,is_required,is_archived,options,position")
-        .eq("company_id", companyId!).in("module_key", CRM_FIELD_MODULES.map((item) => item.key))
+        .eq("company_id", companyId!)
         .order("position").order("label");
       if (error) throw error;
       return (data ?? []).map((row) => ({ ...row, field_type: row.field_type as CrmCustomFieldType, options: parseOptions(row.options) })) as FieldRow[];
@@ -86,6 +94,7 @@ export function CrmRecordFieldsManager({ initialModule }: { initialModule?: CrmF
     queryClient.invalidateQueries({ queryKey: ["crm-custom-fields", companyId] }),
     queryClient.invalidateQueries({ queryKey: ["crm-record-fields", companyId] }),
     queryClient.invalidateQueries({ queryKey: ["crm-record-values", companyId] }),
+    queryClient.invalidateQueries({ queryKey: ["crm-module-records", companyId] }),
     queryClient.invalidateQueries({ queryKey: ["crm-field-permissions", companyId] }),
   ]);
 
@@ -128,13 +137,16 @@ export function CrmRecordFieldsManager({ initialModule }: { initialModule?: CrmF
     <Card className="p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-semibold">Fields on leads, contacts and deals</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Add the details your business needs. They appear under “More details” on forms and record pages.</p>
+          <h2 className="font-semibold">Fields</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Add the details your business needs. They appear on forms, record pages and lists.</p>
         </div>
-        <Button size="sm" disabled={!available.data?.installed || !fieldsQuery.data} onClick={() => setDialog({ field: null })}><Plus data-icon="inline-start" />Add field</Button>
+        <div className="flex flex-wrap gap-2">
+          {!isStandard && <Button asChild size="sm" variant="outline"><Link to={modulePath(moduleKey)}>Open {module.label}</Link></Button>}
+          <Button size="sm" disabled={!available.data?.installed || !fieldsQuery.data} onClick={() => setDialog({ field: null })}><Plus data-icon="inline-start" />Add field</Button>
+        </div>
       </div>
-      <Tabs value={moduleKey} onValueChange={(value) => setModuleKey(value as CrmFieldModule)} className="mt-4">
-        <TabsList aria-label="Record type">{CRM_FIELD_MODULES.map((item) => <TabsTrigger key={item.key} value={item.key}>{item.label}</TabsTrigger>)}</TabsList>
+      <Tabs value={moduleKey} onValueChange={setModuleKey} className="mt-4">
+        <TabsList aria-label="Record type" className="h-auto max-w-full flex-wrap justify-start">{modules.map((item) => <TabsTrigger key={item.key} value={item.key}>{item.label}</TabsTrigger>)}</TabsList>
       </Tabs>
 
       <div className="mt-4">
@@ -172,7 +184,7 @@ export function CrmRecordFieldsManager({ initialModule }: { initialModule?: CrmF
             ))}
           </ul>
         )}
-        {active.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Making a field required never blocks older records. Staff fill it in the next time they edit one.</p>}
+        {active.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{isStandard ? "Making a field required never blocks older records. Staff fill it in the next time they edit one." : "Fill a field in on every existing record before you make it required."}</p>}
       </div>
 
       {archived.length > 0 && (
@@ -193,7 +205,7 @@ export function CrmRecordFieldsManager({ initialModule }: { initialModule?: CrmF
         <FieldDialog
           key={dialog.field?.id ?? "new"}
           field={dialog.field}
-          moduleKey={moduleKey}
+          module={module}
           nextPosition={(key) => Math.min(500, Math.max(-1, ...allFields.filter((field) => field.module_key === key).map((field) => field.position)) + 1)}
           onClose={() => setDialog(null)}
           onSaved={refresh}
@@ -203,15 +215,16 @@ export function CrmRecordFieldsManager({ initialModule }: { initialModule?: CrmF
   );
 }
 
-function FieldDialog({ field, moduleKey, nextPosition, onClose, onSaved }: {
+function FieldDialog({ field, module, nextPosition, onClose, onSaved }: {
   field: FieldRow | null;
-  moduleKey: CrmFieldModule;
-  nextPosition: (moduleKey: CrmFieldModule) => number;
+  module: FieldModule;
+  nextPosition: (moduleKey: string) => number;
   onClose: () => void;
   onSaved: () => Promise<unknown>;
 }) {
   const { companyId } = useAuth();
-  const module = CRM_FIELD_MODULES.find((item) => item.key === moduleKey)!;
+  const moduleKey = module.key;
+  const isStandard = CRM_FIELD_MODULES.some((item) => item.key === moduleKey);
   const [label, setLabel] = useState(field?.label ?? "");
   const [type, setType] = useState<CrmCustomFieldType>(field?.field_type ?? "text");
   const [optionsText, setOptionsText] = useState(field?.options.join("\n") ?? "");
@@ -235,7 +248,7 @@ function FieldDialog({ field, moduleKey, nextPosition, onClose, onSaved }: {
     mutationFn: async () => {
       const options = type === "select" ? readOptions(optionsText) : [];
       if (!field) {
-        const modules: CrmFieldModule[] = moduleKey === "leads" && alsoContacts ? ["leads", "contacts"] : [moduleKey];
+        const modules = moduleKey === "leads" && alsoContacts ? ["leads", "contacts"] : [moduleKey];
         // One request, so either both record types get the field or neither does.
         const { error } = await supabase.from("crm_custom_fields").insert(modules.map((key) => ({
           company_id: companyId!, module_key: key, field_key: fieldKeyFromLabel(label), label: label.trim(),
@@ -262,6 +275,7 @@ function FieldDialog({ field, moduleKey, nextPosition, onClose, onSaved }: {
     event.preventDefault();
     const options = readOptions(optionsText);
     const next = !label.trim() ? "Enter a name for the field."
+      : !field && !isStandard && fieldKeyFromLabel(label) === "title" ? `Every ${module.singular} already has a name. Choose another name for this field.`
       : type === "select" && options.length === 0 ? "Add at least one choice."
       : options.length > 100 ? "Use at most 100 choices."
       : null;

@@ -10,6 +10,13 @@ import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { CrmActivityMarker } from "@/components/crm/CrmActivityMarker";
 import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
+import { CrmBoardNote } from "@/components/crm/views/CrmBoardNote";
+import { CrmBoardView } from "@/components/crm/views/CrmBoardView";
+import { CrmChartView } from "@/components/crm/views/CrmChartView";
+import { CrmSortHeader } from "@/components/crm/views/CrmSortHeader";
+import { CrmSplitView } from "@/components/crm/views/CrmSplitView";
+import { CrmTableView, type CrmTableColumn } from "@/components/crm/views/CrmTableView";
+import { CrmViewSwitcher } from "@/components/crm/views/CrmViewSwitcher";
 import { isRowClick } from "@/lib/crm/rowClick";
 import { ContactPreview } from "@/components/crm/CrmRecordPreviews";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
@@ -27,14 +34,18 @@ import { useBulkUpdateCrmContacts } from "@/hooks/useCrmBulkActions";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
-import { useCrmContactsPage } from "@/hooks/useCrmPagedLists";
+import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
+import { useCrmContactsPage, useCrmGroupCounts } from "@/hooks/useCrmPagedLists";
 import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmFilterGroup, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
+import { OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
 
 const emptyContacts: CrmContactSearchRow[] = [];
 const emptyMembers: TeamMember[] = [];
+const noun = { one: "contact", many: "contacts" };
+const ACTIVE_GROUPING: CrmGrouping = { key: "is_active", label: "Status", groups: [{ value: "true", label: "Active" }, { value: "false", label: "Inactive" }] };
 
 function containsFilterField(group: CrmFilterGroup, fieldKey: string): boolean {
   return group.conditions.some((condition) => condition.field === fieldKey)
@@ -53,7 +64,8 @@ export default function CrmContacts() {
   const [pageSize, setPageSize] = useState(25);
   const [searchParams, setSearchParams] = useSearchParams();
   const [formOpen, setFormOpen] = useState(false);
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [view, setView] = useCrmListView("contacts");
+  const [previewRow, setPreviewRow] = useState<CrmContactSearchRow | null>(null);
   const [editingContact, setEditingContact] = useState<CrmContact | null>(null);
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState<"__none__" | "active" | "inactive">("__none__");
@@ -69,7 +81,9 @@ export default function CrmContacts() {
     }
   }, [searchParams, setSearchParams]);
 
-  const contactsQuery = useCrmContactsPage({ search, filters, sort, page, pageSize, activeOnly: activeOnly && !containsFilterField(filters, "is_active") });
+  const showsPage = view === "list" || view === "table" || view === "split";
+  const limitToActive = activeOnly && !containsFilterField(filters, "is_active");
+  const contactsQuery = useCrmContactsPage({ search, filters, sort, page, pageSize, activeOnly: limitToActive, enabled: showsPage });
   const teamQuery = useTeam();
   const assignmentTargets = useCrmAssignmentTargets("crm.contacts.assign");
   const createContact = useCreateCrmContact();
@@ -78,7 +92,7 @@ export default function CrmContacts() {
 
   const contacts = contactsQuery.data?.rows ?? emptyContacts;
   const contactIds = useMemo(() => contacts.map((contact) => contact.id), [contacts]);
-  const customColumns = useCrmCustomColumns("contacts", contactIds, visibleColumns);
+  const customColumns = useCrmCustomColumns("contacts", contactIds, visibleColumns, view === "table");
   const totalCount = contactsQuery.data?.totalCount ?? 0;
   const pageCount = contactsQuery.data?.pageCount ?? 1;
   const members = teamQuery.data?.members ?? emptyMembers;
@@ -89,7 +103,9 @@ export default function CrmContacts() {
   const ownerName = (id: string | null) => id === user?.id ? "Me" : id ? memberNames.get(id) ?? "Team member" : "Unassigned";
   const canEditContact = (contact: CrmContact) => canManage && (canAssign || contact.assigned_user_id === user?.id);
   const canCompleteActivity = useCanCompleteCrmActivity();
-  const previewContact = contacts.find((contact) => contact.id === previewId);
+  const openContact = contacts.find((contact) => contact.id === previewRow?.id);
+  const previewContact = view === "split" ? openContact ?? contacts[0] : view === "kanban" ? previewRow : openContact;
+  const previewId = previewContact?.id ?? null;
   const dynamicOptions = useMemo(() => ({
     users: [
       ...members.map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),
@@ -100,7 +116,33 @@ export default function CrmContacts() {
   useEffect(() => {
     if (!contactsQuery.isLoading && page > pageCount) setPage(pageCount);
   }, [contactsQuery.isLoading, page, pageCount]);
-  useEffect(() => { setSelectedContactIds([]); }, [page, pageSize, search, filters, sort, activeOnly]);
+  useEffect(() => { setSelectedContactIds([]); }, [page, pageSize, search, filters, sort, activeOnly, view]);
+
+  const groupings: CrmGrouping[] = [
+    { key: "assigned_user_id", label: "Owner", groups: [OWNER_UNASSIGNED, ...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), (assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" })))] },
+    ACTIVE_GROUPING,
+  ];
+  const { grouping, setGrouping } = useCrmGrouping("contacts", groupings);
+  const groupsByOwner = grouping.key === "assigned_user_id";
+  // Grouping by status needs both kinds, whatever the Active only button says.
+  const groupLimitToActive = limitToActive && groupsByOwner;
+  const groupCounts = useCrmGroupCounts("contacts", {
+    search, filters, column: grouping.key, values: grouping.groups.map((group) => group.value),
+    where: groupLimitToActive ? { is_active: true } : undefined,
+    enabled: view === "chart" || (view === "kanban" && groupsByOwner),
+  });
+  const useContactGroup = (group: CrmGroup, limit: number) =>
+    useCrmContactsPage({ search, filters, sort, page: 1, pageSize: limit, activeOnly: groupLimitToActive, group: { column: grouping.key, value: group.value } });
+  const moveContact = async (contact: CrmContact, group: CrmGroup) => {
+    try {
+      await bulkUpdateContacts.mutateAsync(groupsByOwner
+        ? { contactIds: [contact.id], isActive: null, updateAssignee: true, assignedUserId: group.value }
+        : { contactIds: [contact.id], isActive: group.value === "true", updateAssignee: false, assignedUserId: null });
+      toast.success(`${contact.full_name} moved to ${group.label}`);
+    } catch (error) {
+      toast.error("The contact could not be moved", { description: error instanceof Error ? error.message : "Check your access and try again." });
+    }
+  };
 
   const selectableIds = contacts.filter((c) => canManage && (canAssign || c.assigned_user_id === user?.id)).slice(0, 50).map((c) => c.id);
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedContactIds.includes(id));
@@ -158,13 +200,48 @@ export default function CrmContacts() {
     }
   };
 
+  const empty = (
+    <CrmListEmpty
+      icon={UserRound}
+      noun={limitToActive ? "active contacts" : "contacts"}
+      filtered={search.trim().length > 0 || countFilterConditions(filters) > 0}
+      description="Add people to your customer accounts, or convert a qualified lead to create its account and contact together."
+      onClear={() => { setSearch(""); setFilters(createEmptyFilterConfig()); setPage(1); }}
+      action={canManage ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add your first contact</Button> : undefined}
+    />
+  );
+  const tableColumns: Array<CrmTableColumn<CrmContactSearchRow>> = [
+    { key: "account", label: "Account", sortField: "account_name", cell: (contact) => contact.account_name },
+    { key: "job_title", label: "Job title", sortField: "job_title", cell: (contact) => contact.job_title },
+    { key: "department", label: "Department", sortField: "department", cell: (contact) => contact.department },
+    { key: "email", label: "Email", sortField: "email", cell: (contact) => contact.email },
+    { key: "phone", label: "Phone", sortField: "phone", cell: (contact) => contact.phone },
+    { key: "assigned_user_id", label: "Owner", cell: (contact) => ownerName(contact.assigned_user_id) },
+    { key: "next", label: "Next activity", cell: (contact) => <CrmActivityMarker summary={contact} /> },
+    { key: "is_primary", label: "Primary", sortField: "is_primary", cell: (contact) => contact.is_primary ? "Yes" : "No" },
+    { key: "is_active", label: "Status", sortField: "is_active", cell: (contact) => <Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge> },
+    { key: "created_at", label: "Created", sortField: "created_at", cell: (contact) => contact.created_at.slice(0, 10) },
+    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, cell: (contact: CrmContactSearchRow) => customColumns.cell(contact.id, field) })),
+  ];
+  const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
+  const preview = previewContact && (
+    <ContactPreview
+      key={previewContact.id}
+      contact={previewContact}
+      ownerName={ownerName(previewContact.assigned_user_id)}
+      canComplete={canCompleteActivity}
+      onClose={() => setPreviewRow(null)}
+      actions={canEditContact(previewContact) ? <Button size="sm" variant="outline" className="h-8" onClick={() => openEdit(previewContact)}>Edit</Button> : undefined}
+    />
+  );
+
   const createAction = canManage ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add contact</Button> : undefined;
 
   return (
     <div>
       <PageHeader title="Contacts" description="Manage the people connected to your customer accounts." actionsInToolbar actions={createAction} />
       <CrmNavigation />
-      <CrmListMain listKey="contacts" openFrom={1680}
+      <CrmListMain listKey={view === "list" ? "contacts" : `contacts-${view}`} openFrom={view === "list" ? 1680 : Infinity}
         before={contactsQuery.isError && contactsQuery.data && <RefreshFailedNotice subject="contacts" onRetry={() => void contactsQuery.refetch()} retrying={contactsQuery.isFetching} />}
         toolbar={
         <CrmSavedViewsToolbar
@@ -180,9 +257,12 @@ export default function CrmContacts() {
           onVisibleColumnsChange={setVisibleColumns}
           customColumns={customColumns.columns}
           dynamicOptions={dynamicOptions}
+          showColumnSelector={view === "list"}
+          showSort={view !== "chart"}
           action={createAction}
         >
-          <Button type="button" size="sm" className="h-9" aria-pressed={activeOnly} variant={activeOnly ? "secondary" : "outline"} onClick={() => { setActiveOnly((value) => !value); setPage(1); }}>
+          <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setPreviewRow(null); }} />
+          <Button type="button" size="sm" className="h-9" disabled={!showsPage && !groupsByOwner} aria-pressed={activeOnly} variant={activeOnly ? "secondary" : "outline"} onClick={() => { setActiveOnly((value) => !value); setPage(1); }}>
             Active only
           </Button>
         </CrmSavedViewsToolbar>
@@ -218,20 +298,64 @@ export default function CrmContacts() {
             <Button size="sm" variant="ghost" onClick={() => setSelectedContactIds([])}>Clear</Button>
           </Card>
         )}
-        <Card className="overflow-hidden">
+        {view === "kanban" ? (
+          <CrmBoardView<CrmContactSearchRow>
+            noun={noun}
+            grouping={grouping}
+            groupings={groupings}
+            onGroupingChange={setGrouping}
+            useRows={useContactGroup}
+            resetKey={JSON.stringify([search, filters, sort, activeOnly])}
+            card={(contact) => ({
+              title: contact.full_name,
+              href: `/app/crm/contacts/${contact.id}`,
+              lines: [[contact.job_title, contact.account_name].filter(Boolean).join(" · "), contact.email || contact.phone, groupsByOwner ? null : ownerName(contact.assigned_user_id)],
+              footer: <CrmActivityMarker summary={contact} />,
+              menu: canEditContact(contact) && <DropdownMenuItem onClick={() => openEdit(contact)}>Edit</DropdownMenuItem>,
+            })}
+            canMove={(contact) => groupsByOwner ? canAssign : canEditContact(contact)}
+            onMove={moveContact}
+            selected={previewRow}
+            onOpen={setPreviewRow}
+            onSelectedRefresh={setPreviewRow}
+            note={<CrmBoardNote counts={groupsByOwner ? groupCounts.data : undefined} grouping={grouping} noun={noun} />}
+          />
+        ) : view === "chart" ? (
+          <CrmChartView
+            noun={noun}
+            grouping={grouping}
+            groupings={groupings}
+            onGroupingChange={setGrouping}
+            query={groupCounts}
+            sortBars={groupsByOwner}
+            canOpen={(group) => group.value !== null}
+            onOpen={(group) => {
+              const field = CRM_MODULE_REGISTRY.contacts.fields.find((item) => item.key === grouping.key);
+              if (!field || group.value === null) return;
+              setFilters(withGroupFilter(filters, field, group.value));
+              setPage(1);
+              setView("list");
+            }}
+            empty={empty}
+          />
+        ) : <Card className="overflow-hidden">
           {contactsQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading contacts</div>
           ) : contactsQuery.isError && !contactsQuery.data ? (
             <LoadError subject="contacts" onRetry={() => void contactsQuery.refetch()} retrying={contactsQuery.isFetching} />
           ) : contacts.length === 0 ? (
-            <CrmListEmpty
-              icon={UserRound}
-              noun={activeOnly ? "active contacts" : "contacts"}
-              filtered={search.trim().length > 0 || countFilterConditions(filters) > 0}
-              description="Add people to your customer accounts, or convert a qualified lead to create its account and contact together."
-              onClear={() => { setSearch(""); setFilters(createEmptyFilterConfig()); setPage(1); }}
-              action={canManage ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add your first contact</Button> : undefined}
-            />
+            empty
+          ) : view === "table" ? (
+            <CrmTableView<CrmContactSearchRow> label="Contacts table" nameLabel="Contact" nameSortField="full_name" name={(contact) => contact.full_name} href={(contact) => `/app/crm/contacts/${contact.id}`} rows={contacts} columns={tableColumns} sort={sort} onSort={onSort} selectedId={previewId} onOpen={setPreviewRow} />
+          ) : view === "split" ? (
+            <CrmSplitView
+              label="Contacts"
+              items={contacts.map((contact) => ({ id: contact.id, title: contact.full_name, subtitle: [contact.job_title, contact.account_name].filter(Boolean).join(" · ") }))}
+              selectedId={previewId}
+              onSelect={(id) => setPreviewRow(contacts.find((contact) => contact.id === id) ?? null)}
+            >
+              {preview}
+            </CrmSplitView>
           ) : (
             <div className="relative overflow-x-auto">
               <table className="w-full min-w-[850px] text-sm">
@@ -244,20 +368,20 @@ export default function CrmContacts() {
                         aria-label="Select up to 50 editable contacts on this page"
                       />
                     </th>
-                    <th className="px-3 py-2 font-medium">Contact</th>
-                    {visibleColumns.includes("customer_id") && <th className="px-3 py-2 font-medium">Account</th>}
-                    {visibleColumns.includes("contact_info") && <th className="px-3 py-2 font-medium">Email / phone</th>}
+                    <CrmSortHeader field="full_name" sort={sort} onSort={onSort} className="px-3 py-2">Contact</CrmSortHeader>
+                    {visibleColumns.includes("customer_id") && <CrmSortHeader field="account_name" sort={sort} onSort={onSort} className="px-3 py-2">Account</CrmSortHeader>}
+                    {visibleColumns.includes("contact_info") && <CrmSortHeader field="email" sort={sort} onSort={onSort} className="px-3 py-2">Email / phone</CrmSortHeader>}
                     <th className="px-3 py-2 whitespace-nowrap font-medium">Next activity</th>
                     {visibleColumns.includes("assigned_user_id") && <th className="px-3 py-2 font-medium">Owner</th>}
-                    {visibleColumns.includes("is_active") && <th className="px-3 py-2 font-medium">Status</th>}
-                    {visibleColumns.includes("created_at") && <th className="px-3 py-2 font-medium">Created</th>}
+                    {visibleColumns.includes("is_active") && <CrmSortHeader field="is_active" sort={sort} onSort={onSort} className="px-3 py-2">Status</CrmSortHeader>}
+                    {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-3 py-2">Created</CrmSortHeader>}
                     {customColumns.visible.map((field) => <th key={field.id} className="max-w-52 truncate px-3 py-2 font-medium" title={field.label}>{field.label}</th>)}
                     <th className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   {contacts.map((contact) => (
-                    <tr key={contact.id} onClick={(event) => { if (isRowClick(event)) setPreviewId(contact.id); }} data-state={previewId === contact.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
+                    <tr key={contact.id} onClick={(event) => { if (isRowClick(event)) setPreviewRow(contact); }} data-state={previewId === contact.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
                       <td className="w-10 px-3 py-2 [&>button]:block">
                         <Checkbox
                           checked={selectedContactIds.includes(contact.id)}
@@ -285,7 +409,7 @@ export default function CrmContacts() {
                       <td className="px-3 py-2">
                         <div className="flex justify-end">
                           <CrmRowMenu label={contact.full_name}>
-                            <DropdownMenuItem onClick={() => setPreviewId(contact.id)}>Preview</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setPreviewRow(contact)}>Preview</DropdownMenuItem>
                             <DropdownMenuItem asChild><Link to={`/app/crm/contacts/${contact.id}`}>Open full record</Link></DropdownMenuItem>
                             {canEditContact(contact) && <DropdownMenuItem onClick={() => openEdit(contact)}>Edit</DropdownMenuItem>}
                           </CrmRowMenu>
@@ -298,18 +422,9 @@ export default function CrmContacts() {
             </div>
           )}
           <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
-        </Card>
+        </Card>}
       </CrmListMain>
-      {previewContact && (
-        <ContactPreview
-          key={previewContact.id}
-          contact={previewContact}
-          ownerName={ownerName(previewContact.assigned_user_id)}
-          canComplete={canCompleteActivity}
-          onClose={() => setPreviewId(null)}
-          actions={canEditContact(previewContact) ? <Button size="sm" variant="outline" className="h-8" onClick={() => openEdit(previewContact)}>Edit</Button> : undefined}
-        />
-      )}
+      {view !== "split" && preview}
       <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={editingContact} members={assignmentTargets.data ?? []} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={createContact.isPending || updateContact.isPending} onSave={saveContact} />
     </div>
   );

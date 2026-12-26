@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { Building2, Clock3, ContactRound, CornerDownRight, FileText, Package, TrendingUp, Users, Search, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
+import { modulePath } from "@/lib/crm/customModules";
 import { useCrmGlobalSearch } from "@/hooks/useCrmEnterprise";
 import { useInvoices, useProducts } from "@/hooks/useCompanyData";
 import {
@@ -35,6 +37,7 @@ type SearchItem = { key: string; title: string; subtitle?: string | null; badge?
 function usePages() {
   const { roles, crmProfiles = [] } = useAuth();
   const crmAccess = useCrmAccess();
+  const { modules } = useCrmCustomModules();
   const isAdmin = roles.includes("company_admin");
   const isFinance = roles.includes("finance_officer");
   const canAccessCrm = crmProfiles.length > 0 || isAdmin || isFinance || roles.includes("staff_user");
@@ -49,6 +52,7 @@ function usePages() {
       { label: "Contacts", path: "/app/crm/contacts" },
       { label: "Accounts", path: "/app/crm/accounts" },
       { label: "Deals", path: "/app/crm/deals" },
+      ...modules.map((module) => ({ label: module.label, path: modulePath(module.module_key) })),
       { label: "Activities", path: "/app/crm/activities" },
       { label: "CRM Reports", path: "/app/crm/reports" },
       { label: "CRM Automation", path: "/app/crm/automation" },

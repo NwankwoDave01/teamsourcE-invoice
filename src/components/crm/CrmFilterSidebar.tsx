@@ -1,8 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Filter, Search, X } from "lucide-react";
-import { useCrmFacetCounts } from "@/hooks/useCrmEnterprise";
-import type { CrmModuleKey } from "@/integrations/supabase/appSchema";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,9 +17,9 @@ import {
   type CrmFieldDefinition,
   type CrmFilterConfig,
   type CrmFilterGroup,
+  type CrmListDefinition,
   type CrmSelectOption,
 } from "@/lib/crm/filterEngine";
-import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
 import { CrmFilterDockContext } from "./crmFilterDock";
 import { CrmFilterConditionRow } from "./CrmFilterConditionRow";
 import { CrmFilterGroupEditor } from "./CrmFilterGroupEditor";
@@ -29,7 +27,9 @@ import { CrmFilterGroupEditor } from "./CrmFilterGroupEditor";
 type FilterCategory = { name: string; fields: CrmFieldDefinition[] };
 
 interface CrmFilterSidebarProps {
-  moduleKey: CrmModuleKey;
+  definition: CrmListDefinition;
+  /** Records per value of the common fields, shown as quick tick boxes. */
+  facets?: Record<string, Record<string, number>> | null;
   value: CrmFilterConfig;
   onApply: (next: CrmFilterConfig) => void;
   dynamicOptions?: Record<string, CrmSelectOption[]>;
@@ -75,15 +75,12 @@ const FACET_LABELS: Record<string, string> = {
 };
 
 export function CrmFilterSidebar({
-  moduleKey,
+  definition,
+  facets,
   value,
   onApply,
   dynamicOptions,
 }: CrmFilterSidebarProps) {
-  const definition = CRM_MODULE_REGISTRY[moduleKey];
-  const facetCountsQuery = useCrmFacetCounts(moduleKey);
-  const facetCounts = facetCountsQuery.data?.data ?? null;
-
   const [draft, setDraft] = useState<CrmFilterConfig>(value);
   const [fieldSearch, setFieldSearch] = useState("");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -265,12 +262,9 @@ export function CrmFilterSidebar({
   };
 
   const facetEntries = useMemo(() => {
-    if (!facetCounts?.facets) return [];
-    return Object.entries(facetCounts.facets)
-      .filter(([key, map]) => {
-        if (key === "completed" && moduleKey !== "activities") return false;
-        return map && Object.keys(map).length > 0;
-      })
+    if (!facets) return [];
+    return Object.entries(facets)
+      .filter(([key, map]) => (key !== "completed" || definition.fields.some((field) => field.key === key)) && map && Object.keys(map).length > 0)
       .map(([key, map]) => ({
         key,
         label: FACET_LABELS[key] ?? key,
@@ -281,7 +275,7 @@ export function CrmFilterSidebar({
         }),
       }))
       .filter((entry) => entry.values.length > 0);
-  }, [facetCounts, moduleKey, normalizedSearch, dynamicOptions]);
+  }, [facets, definition, normalizedSearch, dynamicOptions]);
 
   const panel = (
     <div className="flex h-full flex-col overflow-hidden">
@@ -360,7 +354,7 @@ export function CrmFilterSidebar({
         )}
 
         {/* Filter Categories (Advanced Field Selector) */}
-        <section className="space-y-2 border-t border-border pt-3">
+        <section className="space-y-2 border-t border-border pt-3 first:border-t-0 first:pt-0">
           <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Filter by fields</p>
           <div className="space-y-1.5">
             {visibleCategories.map((category, index) => {

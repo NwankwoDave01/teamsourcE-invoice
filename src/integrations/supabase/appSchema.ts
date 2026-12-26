@@ -397,6 +397,7 @@ export type CrmNote = {
   contact_id: string | null;
   customer_id: string | null;
   deal_id: string | null;
+  custom_record_id?: string | null;
   title: string | null;
   body: string;
   is_pinned: boolean;
@@ -555,7 +556,7 @@ export type CrmImportJob = {
 export type CrmRecycleBinRow = {
   id: string;
   company_id: string;
-  module_key: "leads" | "contacts" | "deals" | "activities" | "notes";
+  module_key: "leads" | "contacts" | "deals" | "activities" | "notes" | "custom_records";
   original_id: string;
   label: string;
   snapshot: Json;
@@ -715,7 +716,7 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_profile_assignments: { Row: { id: string; company_id: string; user_id: string; profile: string; module_key: string; scope: string; assigned_by: string; created_at: string }; Insert: never; Update: never; Relationships: [] };
       crm_teams: { Row: { id: string; company_id: string; name: string; created_at: string }; Insert: { company_id: string; name: string }; Update: { name?: string }; Relationships: [] };
       crm_team_members: { Row: { company_id: string; team_id: string; user_id: string }; Insert: { company_id: string; team_id: string; user_id: string }; Update: never; Relationships: [] };
-      crm_custom_modules: { Row: { id: string; company_id: string; module_key: string; label: string; description: string | null; created_by: string; created_at: string; updated_at: string }; Insert: { company_id: string; module_key: string; label: string; description?: string | null; created_by?: string }; Update: { label?: string; description?: string | null }; Relationships: [] };
+      crm_custom_modules: { Row: { id: string; company_id: string; module_key: string; label: string; singular_label: string | null; icon: string; position: number; is_hidden: boolean; description: string | null; created_by: string; created_at: string; updated_at: string }; Insert: { company_id: string; module_key: string; label: string; singular_label?: string | null; icon?: string; position?: number; description?: string | null; created_by?: string }; Update: { label?: string; singular_label?: string | null; icon?: string; position?: number; is_hidden?: boolean; description?: string | null }; Relationships: [] };
       crm_custom_fields: { Row: { id: string; company_id: string; module_key: string; field_key: string; label: string; field_type: string; is_required: boolean; is_archived: boolean; options: Json; position: number; created_by: string; created_at: string }; Insert: { company_id: string; module_key: string; field_key: string; label: string; field_type: string; is_required?: boolean; is_archived?: boolean; options?: Json; position?: number; created_by?: string }; Update: { label?: string; field_type?: string; is_required?: boolean; options?: Json; position?: number }; Relationships: [] };
       crm_layouts: { Row: { id: string; company_id: string; module_key: string; name: string; field_order: Json; updated_by: string; updated_at: string }; Insert: { company_id: string; module_key: string; name: string; field_order?: Json; updated_by?: string }; Update: { name?: string; field_order?: Json; updated_by?: string }; Relationships: [] };
       crm_custom_records: { Row: { id: string; company_id: string; module_key: string; values: Json; owner_id: string; created_by: string; created_at: string; updated_at: string }; Insert: never; Update: never; Relationships: [] };
@@ -1030,6 +1031,10 @@ export type AppDatabase = Omit<Database, "public"> & {
       crm_list_custom_layouts: { Args: { _company_id: string; _module_key: string; _owner_id?: string | null }; Returns: { id: string; name: string; field_order: Json; updated_at: string }[] };
       crm_list_custom_records: { Args: { _company_id: string; _module_key: string }; Returns: { id: string; values: Json; created_at: string; updated_at: string }[] };
       crm_save_custom_record: { Args: { _company_id: string; _module_key: string; _record_id: string | null; _values: Json }; Returns: string };
+      crm_query_custom_records: { Args: { _company_id: string; _module_key: string; _search?: string | null; _filters?: Json | null; _sort_field?: string; _sort_desc?: boolean; _limit?: number; _offset?: number; _record_id?: string | null; _count_by?: string | null }; Returns: Json };
+      crm_list_custom_record_owners: { Args: { _company_id: string; _module_key: string }; Returns: { user_id: string; display_name: string | null }[] };
+      crm_assign_custom_records: { Args: { _company_id: string; _module_key: string; _record_ids: string[]; _owner_id: string }; Returns: number };
+      crm_delete_custom_records: { Args: { _company_id: string; _module_key: string; _record_ids: string[] }; Returns: number };
       crm_list_assignment_targets: { Args: { _company_id: string; _permission: string; _current_owner?: string | null }; Returns: { user_id: string; display_name: string | null }[] };
       crm_list_record_fields: { Args: { _company_id: string; _module_key: string }; Returns: { id: string; field_key: string; label: string; field_type: string; is_required: boolean; options: Json; position: number; can_write: boolean }[] };
       crm_get_record_custom_values: { Args: { _company_id: string; _module_key: string; _record_ids: string[] }; Returns: { record_id: string; values: Json }[] };

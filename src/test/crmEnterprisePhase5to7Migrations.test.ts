@@ -114,8 +114,6 @@ describe("TS-Flow Enterprise CRM Phase 5–7 migrations", () => {
   it("removes window.prompt and window.confirm from CrmSetup (D6) and mounts new CRM routes", () => {
     expect(setupPage).not.toContain("window.prompt");
     expect(setupPage).not.toContain("window.confirm");
-    expect(setupPage).toContain("Number.MAX_SAFE_INTEGER");
-    expect(setupPage).toContain("FIELD_KEY_REGEX");
     expect(appTsx).toContain('path="crm/accounts"');
     expect(appTsx).toContain('path="crm/accounts/:id"');
     expect(appTsx).toContain('path="crm/reports"');

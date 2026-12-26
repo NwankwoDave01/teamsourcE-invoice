@@ -12,6 +12,7 @@ import { useInviteTeamMember } from "@/hooks/useCompanyData";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), roles: ["company_admin"], refreshMembership: vi.fn(), canManagePipelines: false }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: mocks.invoke } } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "admin-a" }, companyId: "company-a", roles: mocks.roles, isSuperAdmin: false, refreshMembership: mocks.refreshMembership }) }));
+vi.mock("@/hooks/useCrmCustomModules", () => ({ useCrmCustomModules: () => ({ modules: [], visibleModules: [] }) }));
 vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: { canManagePipelines: mocks.canManagePipelines } }) }));
 const member = { id: "member-a", user_id: "user-a", status: "Active", last_active_at: null, created_at: "2026-10-01", email: "member@example.test", display_name: "Member A", role: "staff_user" };
 const invitation = { id: "invite-a", email: "invitee@example.test", role: "finance_officer", status: "pending", created_at: "2026-10-20", expires_at: "2026-10-28" };

@@ -1,12 +1,9 @@
 import { useState, type ReactNode } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
   Bookmark,
   Check,
   ChevronDown,
   Copy,
-  ListFilter,
   MoreHorizontal,
   Pencil,
   RotateCcw,
@@ -19,7 +16,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import type { CrmModuleKey, CrmSavedViewVisibility } from "@/integrations/supabase/appSchema";
 import {
-  countFilterConditions,
   createEmptyFilterConfig,
   type CrmColumnDefinition,
   type CrmFilterConfig,
@@ -73,10 +69,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { CrmFilterSidebar } from "./CrmFilterSidebar";
+import { CrmListControls } from "./CrmListControls";
 import { CrmViewTabs } from "./CrmViewTabs";
 import { cn } from "@/lib/utils";
-import { CrmColumnSelector } from "./CrmColumnSelector";
 
 const VISIBLE_VIEW_TABS = 5;
 
@@ -122,6 +117,7 @@ interface CrmSavedViewsToolbarProps {
   /** The company's own fields, offered after the built-in columns. */
   customColumns?: CrmColumnDefinition[];
   showColumnSelector?: boolean;
+  showSort?: boolean;
   dynamicOptions?: Record<string, CrmSelectOption[]>;
   /** Extra list controls, placed after Filters. */
   children?: ReactNode;
@@ -142,6 +138,7 @@ export function CrmSavedViewsToolbar({
   onVisibleColumnsChange,
   customColumns = [],
   showColumnSelector = true,
+  showSort,
   dynamicOptions,
   children,
   action,
@@ -182,7 +179,6 @@ export function CrmSavedViewsToolbar({
         : canManageSharedViews)
   );
 
-  const activeConditionCount = countFilterConditions(filters);
   const activeStandardViewId = activeSavedView ? null : definition.standardViews.find(
     (view) => JSON.stringify(view.buildFilters(user?.id ?? null)) === JSON.stringify(filters),
   )?.id ?? null;
@@ -191,7 +187,6 @@ export function CrmSavedViewsToolbar({
     .filter((view, index) => index < VISIBLE_VIEW_TABS || view.id === activeStandardViewId)
     .map((view) => ({ id: view.id, name: view.name, count: facetCounts?.system_views?.[SYSTEM_VIEW_COUNT_KEYS[view.id]] }));
   const moreViews = definition.standardViews.filter((view) => !viewTabs.some((tab) => tab.id === view.id));
-  const sortableFields = definition.fields.filter((f) => f.sortable !== false);
 
   const handleToggleFavorite = async () => {
     if (!activeSavedView) return;
@@ -365,45 +360,23 @@ export function CrmSavedViewsToolbar({
         </DropdownMenu>
       </CrmViewTabs>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1 md:max-w-xs">
-          <ListFilter aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder={searchPlaceholder}
-            aria-label={searchPlaceholder.replace(/…$/, "")}
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="h-9 pl-9"
-          />
-        </div>
-        <CrmFilterSidebar moduleKey={moduleKey} value={filters} onApply={onFiltersChange} dynamicOptions={dynamicOptions} />
-        {(activeConditionCount > 0 || search.trim()) && (
-          <Button type="button" variant="ghost" size="sm" className="h-9 px-2" onClick={clearFilters}>Clear</Button>
-        )}
-        {children}
-
-        <div className="flex items-center gap-1 md:ml-auto">
-          <Select value={sort.field} onValueChange={(field) => onSortChange({ ...sort, field })}>
-            <SelectTrigger className="h-9 w-[136px] text-left sm:w-[180px]" aria-label="Sort by"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {sortableFields.map((f) => <SelectItem key={f.key} value={f.key}>{f.label}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="h-9 w-9"
-            aria-label={sort.direction === "asc" ? "Sorted ascending. Sort descending" : "Sorted descending. Sort ascending"}
-            title={sort.direction === "asc" ? "Ascending" : "Descending"}
-            onClick={() => onSortChange({ ...sort, direction: sort.direction === "asc" ? "desc" : "asc" })}
-          >
-            {sort.direction === "asc" ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}
-          </Button>
-        </div>
-        {showColumnSelector && (
-          <CrmColumnSelector columns={[...definition.columns, ...customColumns]} visibleColumns={visibleColumns} onChange={onVisibleColumnsChange} />
-        )}
+      <CrmListControls
+        definition={definition}
+        facets={facetCounts?.facets}
+        search={search}
+        onSearchChange={onSearchChange}
+        searchPlaceholder={searchPlaceholder}
+        filters={filters}
+        onFiltersChange={onFiltersChange}
+        onClear={clearFilters}
+        sort={sort}
+        onSortChange={onSortChange}
+        showSort={showSort}
+        columns={showColumnSelector ? [...definition.columns, ...customColumns] : undefined}
+        visibleColumns={visibleColumns}
+        onVisibleColumnsChange={onVisibleColumnsChange}
+        dynamicOptions={dynamicOptions}
+        trailing={<>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-label="View actions">
@@ -449,7 +422,10 @@ export function CrmSavedViewsToolbar({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
+        </>}
+      >
+        {children}
+      </CrmListControls>
 
       <Dialog open={saveDialogMode !== null} onOpenChange={(open) => !open && setSaveDialogMode(null)}>
         <DialogContent>

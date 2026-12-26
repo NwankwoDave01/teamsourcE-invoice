@@ -8,7 +8,6 @@ import type { CrmColumnDefinition } from "@/lib/crm/filterEngine";
 import {
   customColumnKey,
   formatFieldValue,
-  isCustomColumnKey,
   parseOptions,
   type CrmCustomFieldType,
   type CrmCustomFieldValue,
@@ -90,11 +89,11 @@ export function useSaveCrmRecordValues(moduleKey: CrmFieldModule) {
 }
 
 /** Optional list columns: what the Columns menu offers, and the text for each cell. */
-export function useCrmCustomColumns(moduleKey: CrmFieldModule, recordIds: string[], visibleColumns: string[]) {
+export function useCrmCustomColumns(moduleKey: CrmFieldModule, recordIds: string[], visibleColumns: string[], showAll = false) {
   const fields = useCrmRecordFields(moduleKey).data?.fields ?? noFields;
   const columns = useMemo<CrmColumnDefinition[]>(() => fields.map((field) => ({ key: customColumnKey(field.field_key), label: field.label })), [fields]);
-  const visible = useMemo(() => fields.filter((field) => visibleColumns.includes(customColumnKey(field.field_key))), [fields, visibleColumns]);
-  const valuesQuery = useCrmRecordValues(moduleKey, recordIds, visible.length > 0 && visibleColumns.some(isCustomColumnKey));
+  const visible = useMemo(() => fields.filter((field) => showAll || visibleColumns.includes(customColumnKey(field.field_key))), [fields, visibleColumns, showAll]);
+  const valuesQuery = useCrmRecordValues(moduleKey, recordIds, visible.length > 0);
   const values = valuesQuery.data ?? noValues;
   return {
     columns,

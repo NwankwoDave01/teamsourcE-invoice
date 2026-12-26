@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   rows: [] as unknown[],
   page: vi.fn(),
   updateActivity: vi.fn(),
+  move: vi.fn(),
   next: { id: "a1", subject: "Send quote", activity_type: "Email", due_at: "2099-01-01T09:00:00Z" } as unknown,
 }));
 const idle = vi.hoisted(() => () => ({ mutateAsync: vi.fn(), isPending: false }));
@@ -24,9 +25,14 @@ vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: { profiles
 vi.mock("@/hooks/useCrmAssignmentTargets", () => ({ useCrmAssignmentTargets: () => ({ data: mocks.roles.includes("company_admin") ? [{ user_id: "me", display_name: "Me" }] : [] }) }));
 vi.mock("@/hooks/useCompanyData", () => ({ useTeam: () => ({ data: { members: [] } }) }));
 vi.mock("@/hooks/useCrm", () => ({ useConvertCrmLead: idle, useCreateCrmLead: idle, useUpdateCrmLead: idle, useUpdateCrmActivity: () => ({ mutateAsync: mocks.updateActivity, isPending: false }) }));
-vi.mock("@/hooks/useCrmBulkActions", () => ({ useBulkUpdateCrmLeads: idle }));
+vi.mock("@/hooks/useCrmBulkActions", () => ({ useBulkUpdateCrmLeads: () => ({ mutateAsync: mocks.move, isPending: false }) }));
 vi.mock("@/hooks/useCrmPagedLists", () => ({
-  useCrmLeadsPage: (options: unknown) => { mocks.page(options); return { data: { rows: mocks.rows, totalCount: mocks.rows.length, pageCount: 1 }, isLoading: false, isError: false }; },
+  useCrmLeadsPage: (options: { group?: { column: string; value: string | null } }) => {
+    mocks.page(options);
+    const rows = options.group ? (mocks.rows as Array<Record<string, unknown>>).filter((row) => row[options.group!.column] === options.group!.value) : mocks.rows;
+    return { data: { rows, totalCount: rows.length, pageCount: 1 }, isLoading: false, isError: false };
+  },
+  useCrmGroupCounts: () => ({ data: { total: 5, counts: { New: 3, Contacted: 2 } }, isLoading: false, isError: false }),
 }));
 vi.mock("@/hooks/useCrmRecordDetails", () => ({
   useCrmLeadNextAction: () => ({ data: mocks.next }), useCrmLeadTimeline: () => ({ data: [] }), useCrmDealNextAction: vi.fn(), useCrmDealTimeline: vi.fn(),
@@ -43,7 +49,7 @@ vi.mock("@/components/crm/LeadConversionDialog", () => ({ LeadConversionDialog: 
 const open = () => render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><CrmLeads /></MemoryRouter></QueryClientProvider>);
 const appliedFilters = () => (mocks.page.mock.lastCall?.[0] as { filters: CrmFilterConfig }).filters.conditions;
 
-beforeEach(() => { mocks.roles = ["company_admin"]; mocks.rows = [lead]; mocks.updateActivity.mockResolvedValue({}); });
+beforeEach(() => { localStorage.clear(); mocks.roles = ["company_admin"]; mocks.rows = [lead]; mocks.updateActivity.mockResolvedValue({}); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("CRM list views", () => {
@@ -75,6 +81,65 @@ describe("CRM list views", () => {
     expect(screen.getByRole("heading", { name: "No leads match this view" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByRole("heading", { name: "No leads yet" })).toBeInTheDocument();
+  });
+});
+
+describe("view switcher", () => {
+  const choose = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("remembers the chosen view", () => {
+    open();
+    expect(screen.getByRole("button", { name: "List view" })).toHaveAttribute("aria-pressed", "true");
+    choose("Table view");
+    expect(screen.getByRole("table", { name: "Leads table" })).toBeInTheDocument();
+    cleanup();
+    open();
+    expect(screen.getByRole("button", { name: "Table view" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("sorts from a column heading and turns around on the second click", () => {
+    open();
+    fireEvent.click(screen.getByRole("button", { name: /^Source/ }));
+    expect(mocks.page.mock.lastCall?.[0]).toMatchObject({ sort: { field: "source", direction: "asc" } });
+    expect(screen.getByRole("columnheader", { name: /^Source/ })).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(screen.getByRole("button", { name: /^Source/ }));
+    expect(mocks.page.mock.lastCall?.[0]).toMatchObject({ sort: { field: "source", direction: "desc" } });
+  });
+
+  it("moves a card to another column by dragging", async () => {
+    mocks.move.mockResolvedValue({});
+    open();
+    choose("Kanban view");
+    const column = (name: string) => screen.getByRole("region", { name: `Status: ${name}` });
+    const data = { setData: vi.fn(), getData: () => "l1", effectAllowed: "", dropEffect: "" };
+    fireEvent.dragStart(within(column("New")).getByText("Lagos Foods").closest("[draggable=true]")!, { dataTransfer: data });
+    fireEvent.dragOver(column("Contacted"), { dataTransfer: data });
+    fireEvent.drop(column("Contacted"), { dataTransfer: data });
+    await waitFor(() => expect(mocks.move).toHaveBeenCalledWith({ leadIds: ["l1"], status: "Contacted", updateAssignee: false, assignedUserId: null }));
+  });
+
+  it("never lets a card be dropped on Converted, which has its own steps", () => {
+    open();
+    choose("Kanban view");
+    const data = { setData: vi.fn(), getData: () => "l1", effectAllowed: "", dropEffect: "" };
+    fireEvent.dragStart(screen.getByText("Lagos Foods").closest("[draggable=true]")!, { dataTransfer: data });
+    fireEvent.drop(screen.getByRole("region", { name: "Status: Converted" }), { dataTransfer: data });
+    expect(mocks.move).not.toHaveBeenCalled();
+  });
+
+  it("opens the list behind a chart bar", () => {
+    open();
+    choose("Chart view");
+    fireEvent.click(screen.getByRole("button", { name: /^New.*Show them$/ }));
+    expect(screen.getByRole("button", { name: "List view" })).toHaveAttribute("aria-pressed", "true");
+    expect(appliedFilters()).toMatchObject([{ field: "status", operator: "is", value: "New" }]);
+  });
+
+  it("shows the first record beside the list in split view", () => {
+    open();
+    choose("Split view");
+    expect(screen.getByRole("link", { name: "Open full record" })).toHaveAttribute("href", "/app/crm/leads/l1");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
