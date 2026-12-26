@@ -1,6 +1,7 @@
 import '@fontsource-variable/geologica';
+import { Compliance } from '@/components/landing/Compliance';
 import { Hero360 } from '@/components/landing/Hero360';
-import { ClosingCall, HomeFooter, HomeHeader, Modules, Questions, Security, TrustedBy } from '@/components/landing/HomeSections';
+import { ClosingCall, HomeFooter, HomeHeader, Modules, Questions, TrustedBy } from '@/components/landing/HomeSections';
 import { InsightsSection } from '@/components/landing/InsightsSection';
 import { ProductTour } from '@/components/landing/ProductTour';
 import { TryInvoice } from '@/components/landing/TryInvoice';
@@ -18,7 +19,7 @@ export default function LandingPage() {
         <ProductTour />
         <TryInvoice />
         <Modules />
-        <Security />
+        <Compliance />
         <div className="ts-home t-insights"><InsightsSection /></div>
         <Questions />
         <ClosingCall />
