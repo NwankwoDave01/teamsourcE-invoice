@@ -14,6 +14,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { NrsPlaceFields } from "@/components/nrs/NrsPlaceFields";
 import { toast } from "sonner";
 import { Link, useSearchParams } from "react-router-dom";
+import { NrsListsCard } from "@/components/nrs/NrsListsCard";
 import { TaxpayerCredentials } from "@/components/nrs/TaxpayerCredentials";
 import {
   validateNrsBaseUrl,
@@ -463,6 +464,10 @@ export default function Settings() {
                     environment={nrsCompany?.nrs_environment ?? "sandbox"}
                     environmentUnsaved={update.isPending || nrs.nrs_environment !== (nrsCompany?.nrs_environment ?? "sandbox")}
                   />}
+
+                  {company && company.id === companyId && (isCompanyAdmin || roles.includes("finance_officer")) && (
+                    <NrsListsCard key={companyId} companyId={companyId} />
+                  )}
 
                    <Card className="space-y-4 border-border bg-card/40 p-5 shadow-elegant-xs">
                     <div>
