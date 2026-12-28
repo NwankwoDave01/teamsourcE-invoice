@@ -169,7 +169,7 @@ export function mapNrsInvoicePayload({ invoice, lines, company, customer, irn }:
   const discountTotal = Number(invoice?.discount_total ?? 0);
   const payable = round2(subtotal + taxTotal - discountTotal);
 
-  const groups = new Map<string, { taxable_amount: number; tax_amount: number; tax_category: { id: string; percent: number } }>();
+  const groups = new Map<string, { taxable_amount: number; tax_amount: number; tax_category: { id: string | null; percent: number } }>();
   for (const line of mapped) {
     if (!line.short) continue; // invalid categories are rejected by validation before this point
     const percent = line.short === "S" ? line.taxRate : 0;

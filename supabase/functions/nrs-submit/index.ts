@@ -5,6 +5,7 @@ import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayer
 import { toNrsPaymentStatus } from "../_shared/nrsPaymentStatus.ts";
 import { deriveInvoiceKind, mapNrsLineClassification } from "../_shared/nrsMap.ts";
 import { nrsSubmissionGate } from "../_shared/nrsSubmissionGate.ts";
+import { OUT_OF_SCOPE_MESSAGE, TAX_CATEGORY_ID, normalizeTaxCategory } from "../_shared/taxCategory.ts";
 import {
   createNrsMonetaryTotals,
   validateNrsInvoiceAmounts,
@@ -28,13 +29,6 @@ const json = (data: unknown, status = 200) =>
   });
 
 const VALID_TAX = new Set(["S", "Z", "E", "O"]);
-
-const TAX_ID = {
-  S: "STANDARD_VAT",
-  Z: "ZERO_RATED",
-  E: "VAT_EXEMPT",
-  O: "OUT_OF_SCOPE",
-} as const;
 
 const NRS_INVOICE_TYPE_CODES = new Set([
   "380", "381", "384", "385", "386", "388", "389", "390", "392", "393",
@@ -440,7 +434,7 @@ function buildPayload(
   const taxGroups: Record<string, {
     taxable_amount: number;
     tax_amount: number;
-    tax_category: { id: string; percent: number };
+    tax_category: { id: string | null; percent: number };
   }> = {};
 
   for (const line of lines) {
@@ -480,8 +474,8 @@ function buildPayload(
       taxable_amount: 0,
       tax_amount: 0,
       tax_category: {
-        id: TAX_ID[
-          category as keyof typeof TAX_ID
+        id: TAX_CATEGORY_ID[
+          category as keyof typeof TAX_CATEGORY_ID
         ],
         percent: rate,
       },
@@ -1062,6 +1056,11 @@ Deno.serve(async (request) => {
         code: missing ? "INVOICE_TYPE_REQUIRED" : "INVOICE_TYPE_UNSUPPORTED",
         retry_safe: true,
       }, 422);
+    }
+
+    if ((lines ?? []).some((line) => normalizeTaxCategory(line.tax_category) === "O")) {
+      return json({ ok: false, stage: "tax_category_validation", code: "TAX_CATEGORY_NOT_IN_NRS_LIST",
+        error: OUT_OF_SCOPE_MESSAGE, retry_safe: true }, 422);
     }
 
     /* -----------------------------------------------

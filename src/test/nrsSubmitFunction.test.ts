@@ -217,4 +217,24 @@ describe("nrs-submit", () => {
     expect((await submit()).body).toMatchObject({ code: "OUTCOME_UNKNOWN", outcome: "unknown" });
     expect(nrs).toHaveBeenCalledTimes(2);
   });
+
+  it.each([["S", 7.5, "STANDARD_VAT"], ["Z", 0, "ZERO_VAT"], ["E", 0, "EXEMPTED"]])(
+    "sends the official NRS tax code for category %s", async (category, tax, id) => {
+      // A leftover 7.5% rate must not be charged on zero-rated or exempt lines.
+      world.lines[0].tax_category = category;
+      Object.assign(world.invoice, { tax, total: 100 + tax });
+      expect((await submit()).body).toMatchObject({ ok: true });
+      expect(world.attempts[0].request_payload).toMatchObject({
+        tax_total: [{ tax_amount: tax, tax_subtotal: [{ taxable_amount: 100, tax_amount: tax, tax_category: { id, percent: tax } }] }],
+      });
+    });
+
+  it("refuses out-of-scope lines without sending or rejecting the invoice", async () => {
+    world.lines[0].tax_category = "O";
+    Object.assign(world.invoice, { tax: 0, total: 100 });
+    expect((await submit()).body).toMatchObject({ ok: false, code: "TAX_CATEGORY_NOT_IN_NRS_LIST", retry_safe: true });
+    expect(nrs).not.toHaveBeenCalled();
+    expect(world.attempts).toEqual([]);
+    expect(world.invoice.status).toBe("Ready");
+  });
 });

@@ -63,6 +63,7 @@ import {
 import type { NrsInvoicePaymentStatus } from "@/lib/nrs/paymentStatus";
 import type { NRSResource } from "@/hooks/useNrsMasterData";
 import { formatCurrency, formatNGN } from "@/lib/format";
+import { invoiceLineAmounts } from "@/lib/invoiceLineAmounts";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -309,8 +310,8 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
 
-  const subtotal = lines.reduce((s, l) => s + l.qty * l.unit_price, 0);
-  const tax = lines.reduce((s, l) => s + l.qty * l.unit_price * (l.tax_rate / 100), 0);
+  const subtotal = lines.reduce((s, l) => s + invoiceLineAmounts(l).net, 0);
+  const tax = lines.reduce((s, l) => s + invoiceLineAmounts(l).tax, 0);
   const total = subtotal + tax;
 
   const updateLine = (id: string, patch: Partial<LineDraft>) =>
@@ -735,7 +736,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
 
                 <div className="divide-y divide-border">
                   {lines.map((line, idx) => {
-                    const lineTotal = line.qty * line.unit_price * (1 + line.tax_rate / 100);
+                    const lineTotal = invoiceLineAmounts(line).total;
                     const isMissingDesc = hasAttemptedSubmit && !line.description.trim();
                     const isInvalidQty = hasAttemptedSubmit && (line.qty <= 0 || isNaN(line.qty));
 
@@ -871,7 +872,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
             {/* Mobile / Tablet Cards View */}
             <div className="md:hidden divide-y divide-border border-y border-border">
               {lines.map((line, idx) => {
-                const lineTotal = line.qty * line.unit_price * (1 + line.tax_rate / 100);
+                const lineTotal = invoiceLineAmounts(line).total;
                 const isMissingDesc = hasAttemptedSubmit && !line.description.trim();
                 const isInvalidQty = hasAttemptedSubmit && (line.qty <= 0 || isNaN(line.qty));
 
@@ -1064,7 +1065,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
               </div>
               <ul className="space-y-2.5 text-sm">
                 <CheckRow ok={!!selectedCustomer?.tin} label="Customer TIN provided" />
-                <CheckRow ok={lines.every((l) => l.tax_rate > 0)} label="Tax rates set on every line" />
+                <CheckRow ok={lines.every((l) => l.tax_rate > 0 || (l.tax_category ?? "S") !== "S")} label="Tax rates set on every line" />
                 <CheckRow info label="Will route to Finance Officer" />
                  <CheckRow info label="Eligible for NRS sandbox signing after approval" />
               </ul>

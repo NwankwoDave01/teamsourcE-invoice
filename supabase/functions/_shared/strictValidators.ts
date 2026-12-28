@@ -8,7 +8,7 @@
  *
  * Shared by the Edge Function and the browser preview so both agree.
  */
-import { normalizeTaxCategory } from "./taxCategory.ts";
+import { OUT_OF_SCOPE_MESSAGE, normalizeTaxCategory } from "./taxCategory.ts";
 import { deriveInvoiceKind, round2 } from "./nrsMap.ts";
 
 export type StrictSeverity = "error" | "warning";
@@ -153,6 +153,8 @@ export function validateForNrsStrict({ invoice, lines, company, customer }: Stri
     if (!short) {
       issues.push(e(`${path}.tax_category`, "TAX_CATEGORY_INVALID",
         `Tax category "${String(line?.tax_category ?? "")}" is not an NRS tax category. Use S (standard), Z (zero-rated), E (exempt) or O (out of scope). Product classification values such as LOCAL_SALES_TAX belong in the item classification fields, not the tax category.`));
+    } else if (short === "O") {
+      issues.push(e(`${path}.tax_category`, "TAX_CATEGORY_NOT_IN_NRS_LIST", OUT_OF_SCOPE_MESSAGE));
     } else if (short === "S" && !(rate > 0)) {
       issues.push(e(`${path}.tax_rate`, "TAX_RATE_REQUIRED", "Standard-rated lines require a tax rate above zero."));
     }
