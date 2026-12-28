@@ -42,6 +42,8 @@ describe("Home figures", () => {
       invoice({ ...open, status: "Ready", submission_status: "not_submitted", irn: null }),
       invoice({ ...open, status: "Ready", submission_status: "timeout" }),
       invoice({ ...open, status: "Validated", submission_status: "timeout" }),
+      invoice({ ...open, status: "Validated", submission_status: "not_submitted", irn: "NRS-16W9M" }),
+      invoice({ ...open, status: "Submitted", submission_status: "not_submitted", irn: "NRS-16WH8" }),
       invoice({ ...open, status: "Rejected" }),
       invoice({ ...open, status: "Draft" }),
       invoice({ issue_date: "2026-11-30" }),

@@ -1,7 +1,7 @@
 import type { DBInvoiceStatus } from "@/hooks/useCompanyData";
 import { isOwedInvoice, isOverdueInvoice, startOfDay } from "@/lib/invoiceFilters";
 import { needsOriginalInvoice } from "../../supabase/functions/_shared/nrsInvoiceType";
-import { isResultUnknown, isSignedByNrs } from "@/lib/nrs/invoiceRecord";
+import { hasNrsIrn, isResultUnknown, isSignedByNrs } from "@/lib/nrs/invoiceRecord";
 
 export interface HomeInvoice {
   id: string;
@@ -60,9 +60,9 @@ export function dueNextInvoices<T extends HomeInvoice>(invoices: readonly T[], t
     .sort((a, b) => a.due_date.localeCompare(b.due_date));
 }
 
-/** Sent to NRS, but the answer is not known. */
+/** Sent to NRS without a clear answer. Practice invoices with made-up references are left out: NRS cannot answer for them. */
 export const needsNrsCheck = (invoice: HomeInvoice): boolean =>
-  invoice.status === "Submitted" || invoice.status === "Validated" || isResultUnknown(invoice);
+  isResultUnknown(invoice) || (invoice.status === "Submitted" && hasNrsIrn(invoice));
 
 /** Where this month's invoices stand. Drafts are left out: nobody has finished them yet. */
 export function nrsMonth(invoices: readonly HomeInvoice[], today: Date) {

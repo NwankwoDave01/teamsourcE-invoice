@@ -92,7 +92,7 @@ describe("Home states", () => {
     renderDashboard({
       data: [
         invoice("1", "Signed", -3, 1000),
-        invoice("2", "Validated", 4, 2000),
+        invoice("2", "Validated", 4, 2000, { submission_status: "timeout", irn: "INV2-A1B2C3D4-20261201" }),
         invoice("3", "Rejected", -9, 4000),
         invoice("4", "Rejected", -9, 4000),
         invoice("5", "Ready", -9, 4000),
