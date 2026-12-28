@@ -2773,10 +2773,10 @@ try {
   });
 
   if (process.env.CRM_TEST_DB_URL) {
+    const db = new URL(process.env.CRM_TEST_DB_URL);
+    assert(["localhost", "127.0.0.1"].includes(db.hostname), "Background job tests are restricted to a loopback database.");
+    const runSql = (sql) => execFileSync("psql", [process.env.CRM_TEST_DB_URL, "-qAt", "-v", "ON_ERROR_STOP=1", "-c", sql]).toString().trim();
     await test("retention removes only what its rules allow, only where switched on", async () => {
-      const db = new URL(process.env.CRM_TEST_DB_URL);
-      assert(["localhost", "127.0.0.1"].includes(db.hostname), "Retention tests are restricted to a loopback database.");
-      const runSql = (sql) => execFileSync("psql", [process.env.CRM_TEST_DB_URL, "-qAt", "-v", "ON_ERROR_STOP=1", "-c", sql]).toString().trim();
       const contact = async (name) => must(await admin.from("crm_contacts").insert({ company_id: ent.a, customer_id: entAccount, full_name: name, assigned_user_id: ent.staff.id }).select("id").single(), "contact").id;
       const [dormant, busy, recent] = [await contact("Dormant"), await contact("Busy"), await contact("Recent")];
       must(await admin.from("crm_activities").insert({ company_id: ent.a, contact_id: busy, customer_id: entAccount, activity_type: "Task", subject: "Open", created_by: ent.admin.id }).select("id"), "activity");
@@ -2809,8 +2809,55 @@ try {
       assert(runSql("select private.crm_wake_webhook_worker()") === "f", "The worker was called without being configured.");
       assert(runSql("select count(*) from cron.job where jobname in ('crm-webhook-worker','crm-retention')") === "2", "The background jobs are not scheduled.");
     });
+
+    await test("reminders reach only the assignee, once per due time, and never for old or finished work", async () => {
+      // The job takes its turn every minute here too, so counts are checked per record, not per run.
+      const run = () => runSql("select private.crm_send_due_reminders()");
+      const soon = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+      const tag = randomUUID().slice(0, 8);
+      const notices = async (title) => must(await admin.from("crm_in_app_notifications").select("recipient_user_id,body,route,category").eq("title", title), "notices");
+      const lead = await createLead(ent.a, ent.staff.id);
+      const activity = async (subject, values) => must(await add(ent.staff, "crm_activities", { company_id: ent.a, lead_id: lead, assigned_user_id: ent.staff.id, activity_type: "Call", subject: `${subject} ${tag}`, remind_before_minutes: 15, ...values }, "id"), subject).id;
+
+      const due = await activity("Due", { due_at: soon(10) });
+      await activity("Later", { due_at: soon(60) });
+      await activity("Silent", { due_at: soon(10), remind_before_minutes: null });
+      await activity("Finished", { due_at: soon(10), completed_at: new Date().toISOString() });
+      await activity("Old", { due_at: soon(-180) });
+      denied(await add(ent.staff, "crm_activities", { company_id: ent.a, lead_id: lead, assigned_user_id: ent.staff.id, activity_type: "Call", subject: "Odd", remind_before_minutes: 7 }, "id"), "An unsupported reminder time");
+      denied(await ent.staff2.client.from("crm_activities").update({ remind_before_minutes: 0 }).eq("id", due).select("id").single(), "Changing someone else's reminder");
+      denied(await ent.staff.client.rpc("crm_send_due_reminders"), "Running the reminder job from a browser");
+
+      run(); run();
+      const sent = await notices(`Due ${tag}`);
+      assert(sent.length === 1 && sent[0].recipient_user_id === ent.staff.id && sent[0].category === "reminder", "The assignee was not reminded exactly once.");
+      assert(/^Call · due in (9|10) minutes$/.test(sent[0].body) && sent[0].route === `/app/crm/leads/${lead}`, `Unexpected reminder: ${JSON.stringify(sent[0])}`);
+      for (const subject of ["Later", "Silent", "Finished", "Old"]) assert((await notices(`${subject} ${tag}`)).length === 0, `${subject} activity sent a reminder.`);
+      const seen = must(await ent.staff2.client.from("crm_in_app_notifications").select("id").eq("title", `Due ${tag}`), "peek");
+      assert(seen.length === 0, "A colleague can read the reminder.");
+
+      must(await ent.staff.client.from("crm_activities").update({ due_at: soon(5) }).eq("id", due).select("id"), "reschedule");
+      run(); run();
+      assert((await notices(`Due ${tag}`)).length === 2, "A rescheduled activity did not remind again exactly once.");
+
+      // Lead follow-ups remind at their own time, except leads that are closed.
+      must(await admin.from("crm_leads").update({ business_name: `Open ${tag}`, follow_up_at: soon(-1) }).eq("id", lead).select("id"), "follow-up");
+      const closed = await createLead(ent.a, ent.staff.id, { business_name: `Closed ${tag}`, status: "Unqualified", follow_up_at: soon(-1) });
+      run(); run();
+      const followUp = await notices(`Follow up with Open ${tag}`);
+      assert(closed && followUp.length === 1 && followUp[0].body === "Lead · due now", "The lead follow-up was not reminded once.");
+      assert((await notices(`Follow up with Closed ${tag}`)).length === 0, "A closed lead sent a reminder.");
+
+      // Someone who has left the company is not told about its work.
+      const leaver = await activity("Leaver", { due_at: soon(3) });
+      runSql(`delete from private.crm_sent_reminders where record_id = '${leaver}'; delete from public.crm_in_app_notifications where title = 'Leaver ${tag}'; update public.company_members set status = 'Disabled' where company_id = '${ent.a}' and user_id = '${ent.staff.id}'; select private.crm_send_due_reminders()`);
+      const afterLeaving = await notices(`Leaver ${tag}`);
+      runSql(`update public.company_members set status = 'Active' where company_id = '${ent.a}' and user_id = '${ent.staff.id}'`);
+      assert(afterLeaving.length === 0, "A disabled member was reminded.");
+      assert(runSql("select count(*) from cron.job where jobname = 'crm-reminders'") === "1", "The reminder job is not scheduled.");
+    });
   } else {
-    console.log("SKIP retention test (set CRM_TEST_DB_URL to the local database)");
+    console.log("SKIP background job tests (set CRM_TEST_DB_URL to the local database)");
   }
 
   if (process.env.CRM_TEST_STORAGE === "yes") {

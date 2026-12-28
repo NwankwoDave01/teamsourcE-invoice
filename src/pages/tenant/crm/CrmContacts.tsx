@@ -11,6 +11,7 @@ import { CrmContactFormDialog } from "@/components/crm/CrmContactFormDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { CrmActivityMarker } from "@/components/crm/CrmActivityMarker";
+import { CrmEditableCell, type CrmCellEdit } from "@/components/crm/CrmEditableCell";
 import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
 import { CrmBoardNote } from "@/components/crm/views/CrmBoardNote";
 import { CrmBoardView } from "@/components/crm/views/CrmBoardView";
@@ -54,6 +55,8 @@ function containsFilterField(group: CrmFilterGroup, fieldKey: string): boolean {
   return group.conditions.some((condition) => condition.field === fieldKey)
     || (group.groups ?? []).some((child) => containsFilterField(child, fieldKey));
 }
+
+type ContactCell = "full_name" | "job_title" | "department" | "email" | "phone" | "assigned_user_id" | "is_active";
 
 export default function CrmContacts() {
   const { user, roles } = useAuth();
@@ -206,6 +209,26 @@ export default function CrmContacts() {
     }
   };
 
+  const cellEdit = (field: ContactCell, contact: CrmContact): CrmCellEdit | null => {
+    if (!canEditContact(contact)) return null;
+    const save = (patch: Partial<Omit<CrmContactInput, "customer_id">>) => updateContact.mutateAsync({ id: contact.id, ...patch });
+    const text = (label: string, maxLength: number, type: "text" | "email" | "tel" = "text"): CrmCellEdit => ({ type, label, maxLength, value: String(contact[field] ?? ""), save: (value) => save({ [field]: value || null }) });
+    switch (field) {
+      case "full_name": return { ...text("contact name", 160), required: true };
+      case "job_title": return text("job title", 160);
+      case "department": return text("department", 120);
+      case "email": return text("email", 320, "email");
+      case "phone": return text("phone", 40, "tel");
+      case "is_active": return { type: "select", label: "status", value: String(contact.is_active), options: [{ value: "true", label: "Active" }, { value: "false", label: "Inactive" }], save: (value) => save({ is_active: value === "true" }) };
+      case "assigned_user_id": return canAssign ? {
+        type: "select", label: "owner", value: contact.assigned_user_id ?? "",
+        options: [{ value: "", label: "Unassigned" }, ...(assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))],
+        save: (value) => save({ assigned_user_id: value || null }),
+      } : null;
+    }
+  };
+  const customEdit = (contact: CrmContact, field: Parameters<typeof customColumns.edit>[1]) => canEditContact(contact) ? customColumns.edit(contact.id, field) : null;
+
   const empty = (
     <CrmListEmpty
       icon={UserRound}
@@ -222,16 +245,16 @@ export default function CrmContacts() {
   </>;
   const tableColumns: Array<CrmTableColumn<CrmContactSearchRow>> = [
     { key: "account", label: "Account", sortField: "account_name", cell: (contact) => contact.account_name },
-    { key: "job_title", label: "Job title", sortField: "job_title", cell: (contact) => contact.job_title },
-    { key: "department", label: "Department", sortField: "department", cell: (contact) => contact.department },
-    { key: "email", label: "Email", sortField: "email", cell: (contact) => contact.email },
-    { key: "phone", label: "Phone", sortField: "phone", cell: (contact) => contact.phone },
-    { key: "assigned_user_id", label: "Owner", cell: (contact) => ownerName(contact.assigned_user_id) },
+    { key: "job_title", label: "Job title", sortField: "job_title", edit: (contact) => cellEdit("job_title", contact), cell: (contact) => contact.job_title },
+    { key: "department", label: "Department", sortField: "department", edit: (contact) => cellEdit("department", contact), cell: (contact) => contact.department },
+    { key: "email", label: "Email", sortField: "email", edit: (contact) => cellEdit("email", contact), cell: (contact) => contact.email },
+    { key: "phone", label: "Phone", sortField: "phone", edit: (contact) => cellEdit("phone", contact), cell: (contact) => contact.phone },
+    { key: "assigned_user_id", label: "Owner", edit: (contact) => cellEdit("assigned_user_id", contact), cell: (contact) => ownerName(contact.assigned_user_id) },
     { key: "next", label: "Next activity", cell: (contact) => <CrmActivityMarker summary={contact} /> },
     { key: "is_primary", label: "Primary", sortField: "is_primary", cell: (contact) => contact.is_primary ? "Yes" : "No" },
-    { key: "is_active", label: "Status", sortField: "is_active", cell: (contact) => <Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge> },
+    { key: "is_active", label: "Status", sortField: "is_active", edit: (contact) => cellEdit("is_active", contact), cell: (contact) => <Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge> },
     { key: "created_at", label: "Created", sortField: "created_at", cell: (contact) => contact.created_at.slice(0, 10) },
-    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), cell: (contact: CrmContactSearchRow) => customColumns.cell(contact.id, field) })),
+    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), edit: (contact: CrmContactSearchRow) => customEdit(contact, field), cell: (contact: CrmContactSearchRow) => customColumns.cell(contact.id, field) })),
   ];
   const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
   const preview = previewContact && (
@@ -359,7 +382,7 @@ export default function CrmContacts() {
           ) : contacts.length === 0 ? (
             empty
           ) : view === "table" ? (
-            <CrmTableView<CrmContactSearchRow> label="Contacts table" nameLabel="Contact" nameSortField="full_name" name={(contact) => contact.full_name} href={(contact) => `/app/crm/contacts/${contact.id}`} rows={contacts} columns={tableColumns} sort={sort} onSort={onSort} selectedId={previewId} onOpen={setPreviewRow} />
+            <CrmTableView<CrmContactSearchRow> label="Contacts table" nameEdit={(contact) => cellEdit("full_name", contact)} nameLabel="Contact" nameSortField="full_name" name={(contact) => contact.full_name} href={(contact) => `/app/crm/contacts/${contact.id}`} rows={contacts} columns={tableColumns} sort={sort} onSort={onSort} selectedId={previewId} onOpen={setPreviewRow} />
           ) : view === "split" ? (
             <CrmSplitView
               label="Contacts"
@@ -407,18 +430,18 @@ export default function CrmContacts() {
                       </td>
                       <td className="max-w-72 px-3 py-2">
                         <div className="flex items-center gap-2">
-                          <Link to={`/app/crm/contacts/${contact.id}`} className="truncate font-medium text-primary hover:underline">{contact.full_name}</Link>
+                          <CrmEditableCell edit={cellEdit("full_name", contact)}><Link to={`/app/crm/contacts/${contact.id}`} className="block truncate font-medium text-primary hover:underline">{contact.full_name}</Link></CrmEditableCell>
                           {contact.is_primary && <Badge className="shrink-0 px-1.5 py-0 text-[10px]" variant="outline">Primary</Badge>}
                         </div>
                         {visibleColumns.includes("job_title") && <p className="mt-0.5 truncate text-xs text-muted-foreground">{[contact.job_title, contact.department].filter(Boolean).join(" · ") || "No title added"}</p>}
                       </td>
                       {visibleColumns.includes("customer_id") && <td className="max-w-52 truncate px-3 py-2" title={contact.account_name ?? undefined}>{contact.account_name ?? "Customer account"}</td>}
-                      {visibleColumns.includes("contact_info") && <td className="max-w-60 px-3 py-2 text-muted-foreground"><p className="truncate" title={contact.email ?? undefined}>{contact.email || contact.phone || "—"}</p>{contact.email && contact.phone && <p className="mt-0.5 truncate text-xs">{contact.phone}</p>}</td>}
+                      {visibleColumns.includes("contact_info") && <td className="max-w-60 px-3 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit(contact.email || !contact.phone ? "email" : "phone", contact)}><p className="truncate" title={contact.email ?? undefined}>{contact.email || contact.phone || "—"}</p></CrmEditableCell>{contact.email && contact.phone && <CrmEditableCell edit={cellEdit("phone", contact)}><p className="mt-0.5 truncate text-xs">{contact.phone}</p></CrmEditableCell>}</td>}
                       <td className="px-3 py-2"><CrmActivityMarker summary={contact} /></td>
-                      {visibleColumns.includes("assigned_user_id") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{ownerName(contact.assigned_user_id)}</td>}
-                      {visibleColumns.includes("is_active") && <td className="px-3 py-2"><Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge></td>}
+                      {visibleColumns.includes("assigned_user_id") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit("assigned_user_id", contact)}>{ownerName(contact.assigned_user_id)}</CrmEditableCell></td>}
+                      {visibleColumns.includes("is_active") && <td className="px-3 py-2"><CrmEditableCell edit={cellEdit("is_active", contact)}><Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge></CrmEditableCell></td>}
                       {visibleColumns.includes("created_at") && <td className="px-3 py-2 text-muted-foreground">{contact.created_at.slice(0, 10)}</td>}
-                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2 text-muted-foreground" title={customColumns.cell(contact.id, field)}>{customColumns.cell(contact.id, field)}</td>)}
+                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2 text-muted-foreground" title={customColumns.cell(contact.id, field)}><CrmEditableCell edit={customEdit(contact, field)}>{customColumns.cell(contact.id, field)}</CrmEditableCell></td>)}
                       <td className="px-3 py-2">
                         <div className="flex justify-end">
                           <CrmRowMenu label={contact.full_name}>

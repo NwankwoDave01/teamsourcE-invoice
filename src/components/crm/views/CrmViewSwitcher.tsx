@@ -1,4 +1,4 @@
-import { BarChart3, Kanban, LayoutList, PanelLeft, Table2, type LucideIcon } from "lucide-react";
+import { BarChart3, CalendarDays, Kanban, LayoutList, PanelLeft, Table2, type LucideIcon } from "lucide-react";
 import type { CrmListView } from "@/lib/crm/listViews";
 import { cn } from "@/lib/utils";
 
@@ -8,12 +8,14 @@ const VIEWS: Array<{ key: CrmListView; label: string; icon: LucideIcon }> = [
   { key: "table", label: "Table view", icon: Table2 },
   { key: "chart", label: "Chart view", icon: BarChart3 },
   { key: "split", label: "Split view", icon: PanelLeft },
+  { key: "calendar", label: "Calendar view", icon: CalendarDays },
 ];
+const RECORD_VIEWS: readonly CrmListView[] = ["list", "kanban", "table", "chart", "split"];
 
-export function CrmViewSwitcher({ value, onChange }: { value: CrmListView; onChange: (next: CrmListView) => void }) {
+export function CrmViewSwitcher({ value, views = RECORD_VIEWS, onChange }: { value: CrmListView; views?: readonly CrmListView[]; onChange: (next: CrmListView) => void }) {
   return (
     <div role="group" aria-label="View as" className="flex h-9 shrink-0 items-center rounded-md border border-border bg-card p-0.5">
-      {VIEWS.map(({ key, label, icon: Icon }) => (
+      {VIEWS.filter((view) => views.includes(view.key)).map(({ key, label, icon: Icon }) => (
         <button
           key={key}
           type="button"

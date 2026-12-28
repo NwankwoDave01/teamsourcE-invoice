@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Clock3, Loader2, Plus } from "lucide-react";
+import { Check, Clock3, Loader2, Pencil, Plus } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -8,12 +8,15 @@ import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useBulkUpdateCrmActivities } from "@/hooks/useCrmBulkActions";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
+import { CrmActivityCalendar } from "@/components/crm/calendar/CrmActivityCalendar";
+import { CrmEditableCell } from "@/components/crm/CrmEditableCell";
 import { CrmListEmpty } from "@/components/crm/CrmListParts";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
+import { CrmViewSwitcher } from "@/components/crm/views/CrmViewSwitcher";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,11 +26,15 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmActivity, useUpdateCrmActivity } from "@/hooks/useCrm";
+import { useCrmListView } from "@/hooks/useCrmListView";
 import { useCrmActivitiesPage } from "@/hooks/useCrmPagedLists";
 import type { CrmActivitySearchRow } from "@/integrations/supabase/appSchema";
+import { activityRecordName, activityRecordUrl, isActivityOverdue, toLocalInput } from "@/lib/crm/activities";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
+import type { CrmListView } from "@/lib/crm/listViews";
 
+const ACTIVITY_VIEWS: readonly CrmListView[] = ["list", "calendar"];
 const emptyActivities: CrmActivitySearchRow[] = [];
 function activityDate(value: string | null) {
   if (!value) return null;
@@ -43,6 +50,9 @@ export default function CrmActivities() {
   const initialLeadId = searchParams.get("lead") ?? undefined;
   const initialContactId = searchParams.get("contact") ?? undefined;
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<CrmActivitySearchRow | null>(null);
+  const [newDueAt, setNewDueAt] = useState<string>();
+  const [view, setView] = useCrmListView("activities", "list", ACTIVITY_VIEWS);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<CrmFilterConfig>(createEmptyFilterConfig);
   const [sort, setSort] = useState<CrmSortConfig>(CRM_MODULE_REGISTRY.activities.defaultSort);
@@ -54,7 +64,7 @@ export default function CrmActivities() {
   const [bulkOwner, setBulkOwner] = useState<string>("__unchanged__");
   const [bulkDueAt, setBulkDueAt] = useState<string>("");
 
-  const activitiesQuery = useCrmActivitiesPage({ search, filters, sort, page, pageSize });
+  const activitiesQuery = useCrmActivitiesPage({ search, filters, sort, page, pageSize, enabled: view === "list" });
   const teamQuery = useTeam();
   const createActivity = useCreateCrmActivity();
   const updateActivity = useUpdateCrmActivity();
@@ -77,16 +87,28 @@ export default function CrmActivities() {
   const canCreateContactActivity = isCompanyAdmin || isFinanceOfficer || isStaffUser || crmProfiles.some((profile) => ["crm_admin", "sales_manager", "sales_rep", "sales_support"].includes(profile));
   const canOpenActivityDialog = canCreateLeadActivity || canCreateCustomerActivity || canCreateContactActivity;
 
+  const openBlank = () => { setEditing(null); setNewDueAt(undefined); setDialogOpen(true); };
   useEffect(() => {
     if ((initialLeadId && canCreateLeadActivity) || (initialContactId && canCreateContactActivity)) {
-      setDialogOpen(true);
+      openBlank();
     } else if (searchParams.get("create") === "1" && canOpenActivityDialog) {
-      setDialogOpen(true);
+      openBlank();
       const next = new URLSearchParams(searchParams);
       next.delete("create");
       setSearchParams(next, { replace: true });
     }
   }, [initialLeadId, initialContactId, canCreateLeadActivity, canCreateContactActivity, canOpenActivityDialog, searchParams, setSearchParams]);
+
+  // The calendar button in the top bar opens this page on the calendar.
+  const requestedView = searchParams.get("view");
+  useEffect(() => {
+    if (!requestedView) return;
+    const wanted = ACTIVITY_VIEWS.find((item) => item === requestedView);
+    if (wanted) setView(wanted);
+    const next = new URLSearchParams(searchParams);
+    next.delete("view");
+    setSearchParams(next, { replace: true });
+  }, [requestedView, searchParams, setSearchParams, setView]);
 
   const dynamicOptions = useMemo(() => ({
     users: [
@@ -100,7 +122,7 @@ export default function CrmActivities() {
   useEffect(() => {
     if (!activitiesQuery.isLoading && page > pageCount) setPage(pageCount);
   }, [activitiesQuery.isLoading, page, pageCount]);
-  useEffect(() => { setSelectedIds([]); }, [page, pageSize, search, filters, sort]);
+  useEffect(() => { setSelectedIds([]); }, [page, pageSize, search, filters, sort, view]);
 
   // Fix D7: tighten completion visibility to owner, creator, admin, crm_admin, or sales_manager
   const canEditActivity = (activity: CrmActivitySearchRow) =>
@@ -113,8 +135,17 @@ export default function CrmActivities() {
   const selectableIds = activities.filter(canEditActivity).slice(0, 50).map((a) => a.id);
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedIds.includes(id));
 
-  const saveActivity = async (input: Parameters<typeof createActivity.mutateAsync>[0]) => {
-    try { await createActivity.mutateAsync(input); toast.success("Activity saved"); }
+  const ownerName = (id: string | null) => !id ? "Unassigned" : id === user?.id ? "Me" : memberNames.get(id) ?? "Team member";
+  const openCreate = (dueAt?: string) => { setEditing(null); setNewDueAt(dueAt); setDialogOpen(true); };
+  const openEdit = (activity: CrmActivitySearchRow) => { setEditing(activity); setDialogOpen(true); };
+  const saveActivity = async (input: Parameters<typeof createActivity.mutateAsync>[0], activityId?: string) => {
+    try {
+      if (activityId) {
+        const { activity_type, subject, details, due_at } = input;
+        await updateActivity.mutateAsync({ id: activityId, activity_type, subject, details, due_at, ...("remind_before_minutes" in input ? { remind_before_minutes: input.remind_before_minutes } : {}) });
+      } else await createActivity.mutateAsync(input);
+      toast.success(activityId ? "Activity updated" : "Activity saved");
+    }
     catch (error) { throw new Error(error instanceof Error ? error.message : "Activity could not be saved."); }
   };
   const markComplete = async (id: string) => {
@@ -143,7 +174,7 @@ export default function CrmActivities() {
     }
   };
 
-  const createAction = canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log activity</Button> : undefined;
+  const createAction = canOpenActivityDialog ? <Button size="sm" onClick={() => openCreate()}><Plus data-icon="inline-start" />Log activity</Button> : undefined;
 
   return (
     <div>
@@ -166,7 +197,10 @@ export default function CrmActivities() {
           showColumnSelector={false}
           dynamicOptions={dynamicOptions}
           action={createAction}
-        />
+          showSort={view === "list"}
+        >
+          <CrmViewSwitcher value={view} views={ACTIVITY_VIEWS} onChange={setView} />
+        </CrmSavedViewsToolbar>
         }
       >
             {selectedIds.length > 0 && (
@@ -206,7 +240,9 @@ export default function CrmActivities() {
               </Card>
             )}
 
-            <Card className="overflow-hidden" role="region" aria-label="Activity history">
+            {view === "calendar" ? (
+              <CrmActivityCalendar search={search} filters={filters} canEdit={canEditActivity} canCreate={canOpenActivityDialog} ownerName={ownerName} onCreate={openCreate} onEdit={openEdit} />
+            ) : <Card className="overflow-hidden" role="region" aria-label="Activity history">
               {loading ? <div className="flex items-center justify-center gap-2 p-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activities</div>
                 : activitiesQuery.isError && !activitiesQuery.data ? <LoadError subject="activities" onRetry={() => void activitiesQuery.refetch()} retrying={activitiesQuery.isFetching} />
                   : activities.length === 0 ? (
@@ -216,7 +252,7 @@ export default function CrmActivities() {
                       filtered={search.trim().length > 0 || countFilterConditions(filters) > 0}
                       description="Calls, emails, meetings, notes and follow-up tasks appear here."
                       onClear={() => { setSearch(""); setFilters(createEmptyFilterConfig()); setPage(1); }}
-                      action={canOpenActivityDialog ? <Button size="sm" onClick={() => setDialogOpen(true)}><Plus data-icon="inline-start" />Log first activity</Button> : undefined}
+                      action={canOpenActivityDialog ? <Button size="sm" onClick={() => openCreate()}><Plus data-icon="inline-start" />Log first activity</Button> : undefined}
                     />
                   ) : (
                     <div className="relative overflow-x-auto">
@@ -231,26 +267,20 @@ export default function CrmActivities() {
                                 aria-label="Select up to 50 editable activities on this page"
                               />
                             </th>
-                            <th scope="col" className="px-4 py-2 font-medium">Activity</th>
-                            <th scope="col" className="px-4 py-2 font-medium">Related to</th>
-                            <th scope="col" className="px-4 py-2 font-medium">Due</th>
-                            <th scope="col" className="px-4 py-2 font-medium">Owner</th>
-                            <th scope="col" className="px-4 py-2 font-medium">Status</th>
-                            <th scope="col" className="px-4 py-2"><span className="sr-only">Actions</span></th>
+                            <th scope="col" className="px-3 py-2 font-medium">Activity</th>
+                            <th scope="col" className="px-3 py-2 font-medium">Related to</th>
+                            <th scope="col" className="px-3 py-2 font-medium">Due</th>
+                            <th scope="col" className="px-3 py-2 font-medium">Owner</th>
+                            <th scope="col" className="px-3 py-2 font-medium">Status</th>
+                            <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
                           </tr>
                         </thead>
                         <tbody>
                           {activities.map((activity) => {
-                            const relatedName = activity.deal_id
-                              ? activity.deal_title || "Deal"
-                              : activity.lead_id ? activity.lead_business_name || activity.lead_name || "Lead"
-                                : activity.contact_id ? activity.contact_name || "Contact" : activity.customer_name || "Customer account";
+                            const relatedName = activityRecordName(activity);
                             const isOpen = !activity.completed_at;
-                            const isOverdue = isOpen && activity.due_at !== null && new Date(activity.due_at) < new Date();
+                            const isOverdue = isActivityOverdue(activity);
                             const editable = canEditActivity(activity);
-                            const relatedUrl = activity.deal_id ? `/app/crm/deals/${activity.deal_id}`
-                              : activity.lead_id ? `/app/crm/leads/${activity.lead_id}`
-                                : activity.contact_id ? `/app/crm/contacts/${activity.contact_id}` : `/app/crm/accounts/${activity.customer_id ?? ""}`;
                             return (
                               <tr key={activity.id} className="border-b border-border last:border-0 hover:bg-muted/30">
                                 <td className="w-10 px-3 py-2 [&>button]:block">
@@ -263,7 +293,7 @@ export default function CrmActivities() {
                                     aria-label={`Select ${activity.subject}`}
                                   />
                                 </td>
-                                <td className="max-w-md px-4 py-2">
+                                <td className="max-w-52 px-3 py-2">
                                   <div className="flex items-center gap-2">
                                     <p className="truncate font-medium" title={activity.subject}>{activity.subject}</p>
                                     <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">{activity.activity_type}</Badge>
@@ -273,19 +303,25 @@ export default function CrmActivities() {
                                   </div>
                                   {activity.details && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground" title={activity.details}>{activity.details}</p>}
                                 </td>
-                                <td className="max-w-56 px-4 py-2"><Link className="block truncate text-primary hover:underline" to={relatedUrl}>{relatedName}</Link></td>
-                                <td className={`whitespace-nowrap px-4 py-2 ${isOverdue ? "font-medium text-destructive" : "text-muted-foreground"}`}>
-                                  {isOverdue && <span className="sr-only">Overdue: </span>}
-                                  {activity.due_at ? activityDate(activity.due_at) : `Logged ${activityDate(activity.created_at)}`}
+                                <td className="max-w-40 px-3 py-2"><Link className="block truncate text-primary hover:underline" to={activityRecordUrl(activity)}>{relatedName}</Link></td>
+                                <td className={`whitespace-nowrap px-3 py-2 ${isOverdue ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+                                  <CrmEditableCell edit={editable && isOpen && {
+                                    type: "datetime-local", label: "due date", value: toLocalInput(activity.due_at),
+                                    save: (value) => updateActivity.mutateAsync({ id: activity.id, due_at: value ? new Date(value).toISOString() : null }),
+                                  }}>
+                                    {isOverdue && <span className="sr-only">Overdue: </span>}
+                                    {activity.due_at ? activityDate(activity.due_at) : `Logged ${activityDate(activity.created_at)}`}
+                                  </CrmEditableCell>
                                 </td>
-                                <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">{!activity.assigned_user_id ? "Unassigned" : activity.assigned_user_id === user?.id ? "Me" : memberNames.get(activity.assigned_user_id) ?? "Team member"}</td>
-                                <td className="px-4 py-2"><Badge variant={isOverdue ? "destructive" : isOpen ? "secondary" : "outline"}>{isOverdue ? "Overdue" : isOpen ? "Open" : "Completed"}</Badge></td>
-                                <td className="px-4 py-2 text-right">
+                                <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{ownerName(activity.assigned_user_id)}</td>
+                                <td className="px-3 py-2"><Badge variant={isOverdue ? "destructive" : isOpen ? "secondary" : "outline"}>{isOverdue ? "Overdue" : isOpen ? "Open" : "Completed"}</Badge></td>
+                                <td className="whitespace-nowrap px-3 py-2 text-right">
                                   {isOpen && editable && (
-                                    <Button size="sm" variant="outline" className="h-8" disabled={updateActivity.isPending} onClick={() => void markComplete(activity.id)} aria-label={`Mark ${activity.subject} done`}>
-                                      <Check data-icon="inline-start" />Mark done
+                                    <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground hover:text-success" disabled={updateActivity.isPending} onClick={() => void markComplete(activity.id)} aria-label={`Mark ${activity.subject} done`} title="Mark done">
+                                      <Check className="h-4 w-4" />
                                     </Button>
                                   )}
+                                  {editable && <Button size="icon" variant="ghost" className="ml-1 h-8 w-8 text-muted-foreground" onClick={() => openEdit(activity)} aria-label={`Edit ${activity.subject}`} title="Edit"><Pencil className="h-4 w-4" /></Button>}
                                 </td>
                               </tr>
                             );
@@ -295,9 +331,9 @@ export default function CrmActivities() {
                     </div>
                   )}
               {activities.length > 0 && <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
-            </Card>
+            </Card>}
       </CrmListMain>
-      <CrmActivityFormDialog open={dialogOpen} onOpenChange={setDialogOpen} allowLeadActivities={canCreateLeadActivity} allowCustomerActivities={canCreateCustomerActivity} allowContactActivities={canCreateContactActivity} initialLeadId={initialLeadId} initialContactId={initialContactId} currentUserId={user?.id ?? ""} isPending={createActivity.isPending} onSave={saveActivity} />
+      <CrmActivityFormDialog activity={editing} initialDueAt={newDueAt} open={dialogOpen} onOpenChange={setDialogOpen} allowLeadActivities={canCreateLeadActivity} allowCustomerActivities={canCreateCustomerActivity} allowContactActivities={canCreateContactActivity} initialLeadId={initialLeadId} initialContactId={initialContactId} currentUserId={user?.id ?? ""} isPending={createActivity.isPending || updateActivity.isPending} onSave={saveActivity} />
     </div>
   );
 }

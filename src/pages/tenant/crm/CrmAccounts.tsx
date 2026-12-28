@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Building2, Download, Loader2, MoreHorizontal, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { CrmEditableCell, type CrmCellEdit } from "@/components/crm/CrmEditableCell";
 import { CrmListControls } from "@/components/crm/CrmListControls";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
@@ -223,12 +224,22 @@ export default function CrmAccounts() {
     />
   );
   const locationOf = (account: CrmAccountSearchRow) => [account.city, account.state].filter(Boolean).join(", ");
+  // Sales details only. Names, emails, phones and TINs are billing details and are changed in Customers.
+  const saveProfile = async (account: CrmAccountSearchRow, patch: Partial<Pick<CrmAccountProfile, "classification" | "industry" | "website" | "account_owner_id">>) => {
+    try {
+      await upsertProfile.mutateAsync({ customer_id: account.id, ...patch });
+    } catch (error) {
+      throw new Error((error as { code?: string } | null)?.code === "42501" ? "You can only change accounts that belong to you." : "This could not be saved. Try again.");
+    }
+  };
+  const textEdit = (field: "industry" | "website") => (account: CrmAccountSearchRow): CrmCellEdit | false => canEdit
+    && { type: "text", label: field, maxLength: 200, value: account[field] ?? "", save: (value) => saveProfile(account, { [field]: value || null }) };
   const columnsByKey: Record<string, CrmTableColumn<CrmAccountSearchRow>> = {
     location: { key: "location", label: "Location", sortField: "city", cell: locationOf },
-    classification: { key: "classification", label: "Classification", sortField: "classification", cell: (account) => <Badge variant="secondary" className={CLASSIFICATION_COLORS[account.classification]}>{account.classification}</Badge> },
-    industry: { key: "industry", label: "Industry", sortField: "industry", cell: (account) => account.industry },
-    website: { key: "website", label: "Website", sortField: "website", cell: (account) => account.website },
-    account_owner_id: { key: "account_owner_id", label: "Owner", cell: (account) => ownerName(account.account_owner_id) },
+    classification: { key: "classification", label: "Classification", sortField: "classification", edit: (account) => canEdit && { type: "select", label: "classification", value: account.classification, options: ACCOUNT_CLASSIFICATIONS.map((name) => ({ value: name, label: name })), save: (value) => saveProfile(account, { classification: value as CrmAccountProfile["classification"] }) }, cell: (account) => <Badge variant="secondary" className={CLASSIFICATION_COLORS[account.classification]}>{account.classification}</Badge> },
+    industry: { key: "industry", label: "Industry", sortField: "industry", edit: textEdit("industry"), cell: (account) => account.industry },
+    website: { key: "website", label: "Website", sortField: "website", edit: textEdit("website"), cell: (account) => account.website },
+    account_owner_id: { key: "account_owner_id", label: "Owner", edit: (account) => canEdit && { type: "select", label: "owner", value: account.account_owner_id ?? "", options: [{ value: "", label: "Unassigned" }, ...people], save: (value) => saveProfile(account, { account_owner_id: value || null }) }, cell: (account) => ownerName(account.account_owner_id) },
     contact_count: { key: "contact_count", label: "Contacts", sortField: "contact_count", align: "right", cell: (account) => String(account.contact_count) },
     open_deal_count: { key: "open_deal_count", label: "Open deals", sortField: "open_deal_count", align: "right", cell: (account) => String(account.open_deal_count) },
     won_deal_count: { key: "won_deal_count", label: "Won deals", sortField: "won_deal_count", align: "right", cell: (account) => String(account.won_deal_count) },
@@ -416,7 +427,7 @@ export default function CrmAccounts() {
                             {account.email && account.phone && <p className="mt-0.5 truncate">{account.phone}</p>}
                           </td>
                         )}
-                        {listColumns.map((column) => <td key={column.key} className={cn("max-w-44 truncate px-3 py-2 text-muted-foreground", column.align === "right" && "text-right tabular-nums")}>{column.cell(account) || "—"}</td>)}
+                        {listColumns.map((column) => <td key={column.key} className={cn("max-w-44 truncate px-3 py-2 text-muted-foreground", column.align === "right" && "text-right tabular-nums")}><CrmEditableCell edit={column.edit?.(account)} alignRight={column.align === "right"}>{column.cell(account) || "—"}</CrmEditableCell></td>)}
                         <td className="px-3 py-2">
                           <div className="flex justify-end">
                             <CrmRowMenu label={account.name}>

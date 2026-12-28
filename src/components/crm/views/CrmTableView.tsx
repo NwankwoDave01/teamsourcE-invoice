@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { CrmSortConfig } from "@/lib/crm/filterEngine";
 import { isRowClick } from "@/lib/crm/rowClick";
+import { CrmEditableCell, type CrmCellEdit } from "@/components/crm/CrmEditableCell";
 import { cn } from "@/lib/utils";
 import { CrmSortHeader } from "./CrmSortHeader";
 
@@ -11,10 +12,12 @@ export interface CrmTableColumn<T> {
   sortField?: string;
   align?: "right";
   cell: (row: T) => ReactNode;
+  /** How this detail is changed in place; nothing when this person can't. */
+  edit?: (row: T) => CrmCellEdit | null | undefined | false;
 }
 
 /** A spreadsheet-style grid: every detail in its own column, with the record's name always in sight. */
-export function CrmTableView<T extends { id: string }>({ label, nameLabel, nameSortField, name, href, rows, columns, sort, onSort, selectedId, onOpen }: {
+export function CrmTableView<T extends { id: string }>({ label, nameLabel, nameSortField, name, href, rows, columns, sort, onSort, selectedId, onOpen, nameEdit }: {
   label: string;
   nameLabel: string;
   nameSortField?: string;
@@ -26,6 +29,7 @@ export function CrmTableView<T extends { id: string }>({ label, nameLabel, nameS
   onSort: (next: CrmSortConfig) => void;
   selectedId?: string | null;
   onOpen: (row: T) => void;
+  nameEdit?: CrmTableColumn<T>["edit"];
 }) {
   const cellClass = "border-b border-r border-border px-3 py-1.5";
   return (
@@ -44,11 +48,11 @@ export function CrmTableView<T extends { id: string }>({ label, nameLabel, nameS
           {rows.map((row) => (
             <tr key={row.id} onClick={(event) => { if (isRowClick(event)) onOpen(row); }} data-state={selectedId === row.id ? "selected" : undefined} className="group cursor-pointer bg-card data-[state=selected]:bg-accent">
               <th scope="row" className={cn(cellClass, "sticky left-0 z-10 max-w-64 bg-card text-left font-medium group-hover:bg-muted group-data-[state=selected]:bg-accent")}>
-                <Link to={href(row)} className="block truncate text-primary hover:underline" title={name(row)}>{name(row)}</Link>
+                <CrmEditableCell edit={nameEdit?.(row)}><Link to={href(row)} className="block truncate text-primary hover:underline" title={name(row)}>{name(row)}</Link></CrmEditableCell>
               </th>
               {columns.map((column) => {
                 const value = column.cell(row);
-                return <td key={column.key} title={typeof value === "string" ? value : undefined} className={cn(cellClass, "max-w-60 truncate group-hover:bg-muted/40", column.align === "right" && "text-right tabular-nums")}>{value || <span className="text-muted-foreground">—</span>}</td>;
+                return <td key={column.key} title={typeof value === "string" ? value : undefined} className={cn(cellClass, "max-w-60 truncate group-hover:bg-muted/40", column.align === "right" && "text-right tabular-nums")}><CrmEditableCell edit={column.edit?.(row)} alignRight={column.align === "right"}>{value || <span className="text-muted-foreground">—</span>}</CrmEditableCell></td>;
               })}
             </tr>
           ))}
