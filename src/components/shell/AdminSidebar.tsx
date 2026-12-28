@@ -50,7 +50,7 @@ export function AdminSidebar() {
                         to={item.url}
                         onClick={closeMobileMenu}
                         className="flex items-center gap-3 rounded-md text-sidebar-foreground/90 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                        activeClassName="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                        activeClassName="font-medium"
                       >
                         <item.icon className="h-4 w-4 shrink-0" />
                         <span>{item.title}</span>

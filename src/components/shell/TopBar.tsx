@@ -25,7 +25,7 @@ import { CrmNotificationsPopover } from "@/components/crm/CrmNotificationsPopove
 
 /** Shown for pages, such as a single record, that carry their own heading. */
 const SECTION_TITLES: Array<[string, string]> = [
-  ["/app/dashboard", "Dashboard"],
+  ["/app/dashboard", "Home"],
   ["/app/crm/leads", "Leads"],
   ["/app/crm/contacts", "Contacts"],
   ["/app/crm/accounts", "Accounts"],
@@ -75,7 +75,7 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
     : "Member";
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-1 border-b border-border bg-card px-3 sm:gap-3 md:px-6">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-1 bg-background/60 px-3 backdrop-blur-xl sm:gap-3 md:px-6">
       {isAdmin ? (
         <>
           <SidebarTrigger className="text-muted-foreground hover:text-foreground" />
@@ -90,7 +90,7 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
             : <span className="min-w-0 truncate text-sm font-semibold">{company?.name ?? "Workspace"}</span>}
         </>
       ) : inSetup ? (
-        <Link to="/app/dashboard" aria-label="Go to dashboard"><BrandMark variant="auth" size="sm" /></Link>
+        <Link to="/app/dashboard" aria-label="Go to Home"><BrandMark variant="auth" size="sm" /></Link>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
           {fromSetup && (
@@ -109,11 +109,11 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
         type="button"
         onClick={() => setSearchOpen(true)}
         aria-label={isAdmin ? "Search platform" : "Search customers, deals, invoices and pages"}
-        className="relative ml-auto hidden h-9 min-w-0 flex-1 max-w-72 items-center rounded-md border border-input bg-background px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 lg:flex"
+        className="relative ml-auto hidden h-10 min-w-0 max-w-md flex-1 items-center rounded-lg border border-input bg-card px-3.5 text-left text-sm text-muted-foreground shadow-elegant-sm transition-colors hover:border-primary/40 lg:flex"
       >
         <Search className="mr-2 h-4 w-4 shrink-0" />
         <span className="truncate">
-          {isAdmin ? "Search companies, users, logs…" : "Search records"}
+          {isAdmin ? "Search companies, users, logs…" : "Search customers, invoices, deals"}
         </span>
         <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block">
           ⌘K

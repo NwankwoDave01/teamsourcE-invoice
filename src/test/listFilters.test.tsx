@@ -24,8 +24,8 @@ const mocks = vi.hoisted(() => {
   return {
     failed: false,
     invoices: [
-      invoice(1, "A", "2020-01-05", "2020-02-05", 1000, "Approved"),
-      invoice(2, "B", "2020-02-05", "2020-03-05", 2000, "Confirmed"),
+      invoice(1, "A", "2020-01-05", "2020-02-05", 1000, "Signed"),
+      invoice(2, "B", "2020-02-05", "2020-03-05", 2000, "Rejected"),
       invoice(3, "A", "2020-03-05", "2999-04-05", 3000, "Draft"),
     ],
     products: [product("Paper", "Goods", true), product("Support", "Services", true), product("Fax", "Goods", false)],

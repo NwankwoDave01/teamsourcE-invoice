@@ -1,14 +1,30 @@
 import type { DBInvoiceStatus } from "@/hooks/useCompanyData";
+import { needsOriginalInvoice } from "../../supabase/functions/_shared/nrsInvoiceType";
 
-/** Statuses the Dashboard treats as still having a due date to watch. */
-export const DUE_STATUSES: readonly DBInvoiceStatus[] = ["Submitted", "Validated", "Approved", "Ready"];
+interface PayableInvoice {
+  status: DBInvoiceStatus;
+  due_date: string;
+  invoice_type?: string;
+  total?: number | string;
+  amount_paid?: number | string | null;
+  nrs_payment_status?: string | null;
+}
+
+/** A signed sales invoice the customer has not fully paid. Credit and debit notes are not money owed on their own. */
+export function isOwedInvoice(invoice: PayableInvoice): boolean {
+  if (invoice.status !== "Signed" && invoice.status !== "Confirmed") return false;
+  if (needsOriginalInvoice(invoice.invoice_type) || invoice.nrs_payment_status === "PAID") return false;
+  return invoice.total === undefined || Number(invoice.amount_paid ?? 0) < Number(invoice.total);
+}
 
 export function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-export function isOverdueInvoice(invoice: { status: DBInvoiceStatus; due_date: string }, today: Date): boolean {
-  return DUE_STATUSES.includes(invoice.status) && new Date(invoice.due_date) < startOfDay(today);
+export function isOverdueInvoice(invoice: PayableInvoice, today: Date): boolean {
+  if (!isOwedInvoice(invoice)) return false;
+  const [year, month, day] = invoice.due_date.slice(0, 10).split("-").map(Number);
+  return new Date(year, month - 1, day) < startOfDay(today);
 }
 
 interface FilterableInvoice {
@@ -18,6 +34,9 @@ interface FilterableInvoice {
   customer_id: string | null;
   customer_name: string;
   total: number | string;
+  invoice_type?: string;
+  amount_paid?: number | string | null;
+  nrs_payment_status?: string | null;
 }
 
 /** Invoices without a linked customer record are grouped by the name printed on them. */

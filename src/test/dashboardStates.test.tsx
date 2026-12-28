@@ -6,6 +6,7 @@ import Dashboard from "@/pages/tenant/Dashboard";
 const mocks = vi.hoisted(() => ({
   roles: ["company_admin"] as string[],
   query: {} as Record<string, unknown>,
+  customers: [] as Record<string, unknown>[],
   refetch: vi.fn(),
 }));
 
@@ -13,6 +14,7 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ roles: mocks.roles 
 vi.mock("@/hooks/useCompanyData", async () => ({
   ...(await vi.importActual<typeof import("@/hooks/useCompanyData")>("@/hooks/useCompanyData")),
   useInvoices: () => mocks.query,
+  useCustomers: () => ({ data: mocks.customers }),
 }));
 vi.mock("@/components/accounting/AccountingSnapshot", () => ({
   AccountingSnapshot: () => <div>Accounting snapshot</div>,
@@ -24,10 +26,10 @@ function dateFromToday(days: number) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }
 
-function invoice(id: string, status: string, dueIn: number, total: number) {
+function invoice(id: string, status: string, dueIn: number, total: number, extra: Record<string, unknown> = {}) {
   return {
-    id, status, total, number: `INV-${id}`, customer_name: `Customer ${id}`, irn: null,
-    issue_date: dateFromToday(0), due_date: dateFromToday(dueIn),
+    id, status, total, number: `INV-${id}`, customer_name: `Customer ${id}`, irn: null, currency: "NGN", invoice_type: "381", amount_paid: 0,
+    issue_date: dateFromToday(0), due_date: dateFromToday(dueIn), ...extra,
   };
 }
 
@@ -36,8 +38,12 @@ function renderDashboard(query: Record<string, unknown>) {
   return render(<MemoryRouter><Dashboard /></MemoryRouter>);
 }
 
-describe("Dashboard states", () => {
+/** The finished figure, as reading software gets it, not the moving one. */
+const figure = (label: string) => screen.getAllByText(label)[0].parentElement!.querySelector(".sr-only");
+
+describe("Home states", () => {
   beforeEach(() => {
+    mocks.customers = [];
     mocks.roles = ["company_admin"];
     mocks.refetch.mockClear();
   });
@@ -61,9 +67,9 @@ describe("Dashboard states", () => {
   });
 
   it("keeps loaded figures and says so when only a refresh fails", () => {
-    renderDashboard({ isError: true, data: [invoice("1", "Confirmed", 5, 5000)] });
+    renderDashboard({ isError: true, data: [invoice("1", "Signed", 5, 5000)] });
     expect(screen.getByText(/Couldn’t refresh your invoices/)).toBeInTheDocument();
-    expect(screen.getByText("Confirmed invoice value").nextElementSibling).toHaveTextContent("₦5,000");
+    expect(figure("Customers owe you")).toHaveTextContent("₦5,000");
   });
 
   it("invites a new company to create its first invoice", () => {
@@ -74,38 +80,64 @@ describe("Dashboard states", () => {
   });
 
   it("says all caught up only when invoices loaded and none need attention", () => {
-    renderDashboard({ data: [invoice("1", "Confirmed", -30, 5000)] });
+    renderDashboard({ data: [invoice("1", "Signed", -30, 5000, { amount_paid: 5000 })] });
     expect(screen.getByText("You’re all caught up")).toBeInTheDocument();
   });
 
-  it("counts and links what needs attention, and separates overdue from upcoming", () => {
+  it("lists what needs you, in order, and links each to where it is settled", () => {
+    mocks.customers = [
+      { id: "c1", name: "Kano Mills", buyer_type: "business", tin: "1", email: "a@b.ng", address_line1: null, city: "Kano", state: "Kano" },
+      { id: "c2", name: "A Person", buyer_type: "individual", tin: null, email: null, address_line1: null, city: null, state: null },
+    ];
     renderDashboard({
       data: [
-        invoice("1", "Approved", -3, 1000),
-        invoice("2", "Submitted", 4, 2000),
+        invoice("1", "Signed", -3, 1000),
+        invoice("2", "Validated", 4, 2000),
         invoice("3", "Rejected", -9, 4000),
-        invoice("4", "Draft", 2, 8000),
-        invoice("5", "Confirmed", -9, 16000),
+        invoice("4", "Rejected", -9, 4000),
+        invoice("5", "Ready", -9, 4000),
+        invoice("6", "Draft", 2, 8000),
       ],
     });
-    const attention = within(screen.getByRole("region", { name: "Needs attention" }));
-    const links = attention.getAllByRole("link");
+    const links = within(screen.getByRole("region", { name: "Needs you" })).getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/app/invoices?due=overdue",
+      "/app/invoices/2",
       "/app/invoices?status=Rejected",
-      "/app/invoices?status=Submitted",
-      "/app/invoices?status=Draft",
+      "/app/invoices/5",
+      "/app/invoices/1",
+      "/app/customers/c1/edit",
+      "/app/invoices/6",
     ]);
-    expect(links[0]).toHaveTextContent("Oldest is 3 days past due");
+    expect(links[3]).toHaveTextContent("Customer 1, 3 days late");
+  });
 
-    const overdue = within(screen.getByRole("heading", { name: "Overdue" }).closest("div")!.parentElement!);
-    expect(overdue.getByText("INV-1")).toBeInTheDocument();
-    expect(overdue.queryByText("INV-2")).not.toBeInTheDocument();
-    expect(screen.getByText("Due in 4d")).toBeInTheDocument();
+  it("counts only unpaid signed naira invoices as money owed", () => {
+    renderDashboard({
+      data: [
+        invoice("1", "Signed", -3, 1000),
+        invoice("2", "Signed", 4, 2000, { amount_paid: 500 }),
+        invoice("3", "Signed", 4, 700, { invoice_type: "380" }),
+        invoice("4", "Signed", 4, 900, { nrs_payment_status: "PAID" }),
+        invoice("5", "Signed", 4, 50, { currency: "USD" }),
+        invoice("6", "Ready", -4, 16000),
+      ],
+    });
+    expect(figure("Customers owe you")).toHaveTextContent("₦2,500");
+    expect(screen.getByText(/Across 2 invoices/)).toHaveTextContent("Plus 1 invoice in another currency.");
+    expect(figure("Overdue")).toHaveTextContent("₦1,000");
+    expect(screen.getByRole("link", { name: "See 1 overdue invoice" })).toHaveAttribute("href", "/app/invoices?due=overdue");
+    expect(screen.getByText("3 days late")).toBeInTheDocument();
+    expect(screen.getAllByText("Due in 4 days").length).toBeGreaterThan(0);
+  });
 
-    expect(screen.getByText("Confirmed invoice value").nextElementSibling).toHaveTextContent("₦16,000");
-    expect(screen.getByText("Value in active workflow").nextElementSibling).toHaveTextContent("₦3,000");
-    expect(screen.getByRole("link", { name: "Approved: 1 invoice" })).toHaveAttribute("href", "/app/invoices?status=Approved");
+  it("switches the chart between dots, lines and bars", () => {
+    renderDashboard({ data: [invoice("1", "Signed", 5, 5000, { amount_paid: 2000 })] });
+    expect(screen.getByRole("img", { name: /1 invoice in the last 26 weeks/ })).toBeInTheDocument();
+    for (const name of ["Lines", "Bars"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("img", { name: /₦5K invoiced, ₦2K paid/ })).toBeInTheDocument();
+    }
   });
 
   it.each([

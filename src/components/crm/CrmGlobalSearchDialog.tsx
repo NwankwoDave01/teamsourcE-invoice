@@ -45,7 +45,7 @@ function usePages() {
 
   // Each page keeps the rule the menus use; the routes and server stay authoritative.
   return [
-    { label: "Dashboard", path: "/app/dashboard" },
+    { label: "Home", path: "/app/dashboard" },
     ...(canAccessCrm ? [
       { label: "CRM Home", path: "/app/crm" },
       { label: "Leads", path: "/app/crm/leads" },

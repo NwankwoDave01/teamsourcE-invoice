@@ -5,44 +5,44 @@
 @layer base {
   :root {
     /* Surfaces */
-    --background: 220 50% 97.6471%;
-    --foreground: 214.6667 58.4416% 15.098%;
+    --background: 214 33% 96%;
+    --foreground: 224 22% 11%;
 
     --card: 0 0% 100%;
-    --card-foreground: 214.6667 58.4416% 15.098%;
+    --card-foreground: 224 22% 11%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 214.6667 58.4416% 15.098%;
+    --popover-foreground: 224 22% 11%;
 
-    /* Brand — enterprise fintech blue */
-    --primary: 221.2121 83.1933% 53.3333%;
+    /* Brand blue, from the TS-360 logo */
+    --primary: 220 91% 49%;
     --primary-foreground: 0 0% 100%;
-    --primary-glow: 221.2121 83.1933% 53.3333%;
+    --primary-glow: 220 91% 49%;
 
-    --secondary: 220 14% 96%;
-    --secondary-foreground: 214.6667 58.4416% 15.098%;
+    --secondary: 216 33% 95%;
+    --secondary-foreground: 224 22% 11%;
 
-    --muted: 220 14% 96%;
-    --muted-foreground: 215 18% 42%;
+    --muted: 216 33% 96%;
+    --muted-foreground: 221 12% 38%;
 
-    --accent: 217.1429 100% 95.8824%;
-    --accent-foreground: 221.2121 83.1933% 53.3333%;
+    --accent: 219 100% 95%;
+    --accent-foreground: 220 91% 42%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 210 40% 98%;
 
-    --success: 152 60% 36%;
+    --success: 152 76% 27%;
     --success-foreground: 210 40% 98%;
 
     --warning: 38 92% 50%;
-    --warning-foreground: 214.6667 58.4416% 15.098%;
+    --warning-foreground: 224 22% 11%;
 
     --info: 211 92% 50%;
     --info-foreground: 210 40% 98%;
 
-    --border: 220 13% 91%;
-    --input: 220 13% 91%;
-    --ring: 221.2121 83.1933% 53.3333%;
+    --border: 217 24% 90%;
+    --input: 217 22% 86%;
+    --ring: 220 91% 49%;
 
     --font-size-micro: 0.75rem;
     --font-size-xs: 0.8125rem;
@@ -54,28 +54,30 @@
     --font-size-3xl: 2rem;
     --font-size-4xl: 2.5rem;
 
-    --radius: 0.5rem;
+    --radius: 0.75rem;
 
-    /* Navigation — enterprise navy */
-    --sidebar-background: 214.6667 58.4416% 15.098%;
-    --sidebar-foreground: 214 25% 82%;
-    --sidebar-primary: 221.2121 83.1933% 53.3333%;
+    /* Navigation */
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 221 14% 32%;
+    --sidebar-primary: 220 91% 49%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 215 48% 22%;
-    --sidebar-accent-foreground: 0 0% 100%;
-    --sidebar-border: 215 35% 28%;
-    --sidebar-ring: 221.2121 83.1933% 53.3333%;
+    --sidebar-accent: 216 40% 95%;
+    --sidebar-accent-foreground: 224 22% 11%;
+    --sidebar-border: 217 24% 91%;
+    --sidebar-ring: 220 91% 49%;
 
     /* Admin navigation shares the same brand palette */
-    --admin-sidebar-background: 214.6667 58.4416% 15.098%;
-    --admin-sidebar-accent: 221.2121 83.1933% 53.3333%;
+    --admin-sidebar-background: 0 0% 100%;
+    --admin-sidebar-accent: 220 91% 49%;
 
     /* Effects */
-    --shadow-sm: 0 1px 3px 0 hsl(var(--foreground) / 0.04);
-    --shadow-md: 0 4px 16px -4px hsl(var(--foreground) / 0.08);
-    --shadow-lg: 0 12px 32px -8px hsl(var(--foreground) / 0.12);
+    --shadow-sm: 0 1px 2px 0 hsl(220 60% 30% / 0.05);
+    --shadow-md: 0 6px 20px -6px hsl(220 80% 40% / 0.22);
+    --shadow-lg: 0 16px 40px -12px hsl(220 80% 40% / 0.35);
     --gradient-primary: linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--primary-glow)) 100%);
     --gradient-subtle: linear-gradient(180deg, hsl(220 20% 99%) 0%, hsl(220 20% 96%) 100%);
+
+    --gradient-brand: linear-gradient(104deg, #0b47dd, #0a62ec 60%, #0a78e0);
 
     --transition-base: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
@@ -131,7 +133,25 @@
 }
 
 @layer components {
-  .app-shell { letter-spacing: 0; }
+  .app-shell {
+    letter-spacing: 0;
+    background-image:
+      radial-gradient(60rem 40rem at 100% 0, hsl(214 100% 91% / 0.8), transparent 70%),
+      radial-gradient(50rem 36rem at 0 100%, hsl(208 100% 93% / 0.8), transparent 70%);
+    background-attachment: fixed;
+  }
+  /* A page eases in when it opens. Nothing is left behind once it ends, so sticky parts keep working. */
+  .app-shell main > * { animation: page-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .app-shell [data-variant="floating"] [data-sidebar="sidebar"] { border-radius: 1rem; }
+  .panel-in { animation: panel-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .dot-in { transform-box: fill-box; transform-origin: center; animation: dot-in 0.35s ease-out backwards; }
+  .bar-in { transform-box: fill-box; transform-origin: bottom; animation: bar-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .line-in { stroke-dasharray: 1; animation: line-in 0.9s ease-out backwards; }
+  .chart-fade { animation: chart-fade 0.6s ease-out 0.35s backwards; }
+  /* Chart text shrinks with the drawing, so it starts larger on a phone. */
+  .chart-label { font-size: 13px; }
+  @media (max-width: 639px) { .chart-label { font-size: 23px; } }
+  .ring-in { animation: ring-in 1s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
   .app-shell main > div:not([class*="flex"]) > .p-6 {
     padding: 1.5rem 2rem;
   }
@@ -143,17 +163,25 @@
     color: hsl(var(--sidebar-primary-foreground));
   }
   [data-sidebar="group-label"] {
-    font-size: 0.6875rem;
-    font-weight: 600;
-    text-transform: uppercase;
+    font-size: 0.8125rem;
+    font-weight: 500;
   }
   @media (max-width: 767px) {
     .app-shell main > div:not([class*="flex"]) > .p-6 { padding: 1rem; }
   }
 }
 
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes panel-in { from { opacity: 0; transform: translateY(16px); filter: blur(6px); } }
+@keyframes dot-in { from { opacity: 0; transform: scale(0); } }
+@keyframes bar-in { from { transform: scaleY(0); } }
+@keyframes line-in { from { stroke-dashoffset: 1; } }
+@keyframes chart-fade { from { opacity: 0; } }
+@keyframes ring-in { from { stroke-dasharray: 0 200; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
+    animation-delay: 0s !important;
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
@@ -188,6 +216,8 @@
   body {
     background: white !important;
     color: black !important;
+    /* Printed invoices keep the plain office font they have always used. */
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     font-size: 11pt;
   }
 
@@ -198,6 +228,7 @@
   .no-print,
   button,
   [data-sidebar],
+  .peer[data-side],
   [data-sonner-toaster],
   .toaster {
     display: none !important;
