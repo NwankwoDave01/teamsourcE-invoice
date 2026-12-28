@@ -23,3 +23,4 @@
 - Browser writes to companies are limited by column grants to the fields on the Settings page; team members and roles change only through the tenant-admin function.
 - Ask NRS about a sent invoice, and send payment updates, only through nrs-status, which never validates or signs. Unknown results are settled only by nrs_record_invoice_check: found means signed, a documented "not found" from the same business after 10 minutes means Rejected, anything else changes nothing. An NRS 409 is never a plain rejection.
 - invoices.nrs_payment_status is what was signed; later NRS payment state comes from nrs_invoice_checks and confirmed nrs_payment_updates. Payment messages are worked out by nrs_claim_payment_update from recorded payments, never typed in.
+- Show an invoice's NRS and payment state only through src/lib/invoiceState.ts: paid means marked on the invoice or recorded in accounting, and "Signed" needs a signing date and a real NRS reference.

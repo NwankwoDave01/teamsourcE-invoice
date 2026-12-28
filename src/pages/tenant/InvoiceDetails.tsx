@@ -15,7 +15,7 @@ import {
 import { PageHeader } from "@/components/shared/PageHeader";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { PaymentStatusBadge } from "@/components/shared/PaymentStatusBadge";
+import { InvoicePaymentPill } from "@/components/shared/StatePill";
 import { InvoicePayments } from "@/components/accounting/InvoicePayments";
 import { InvoiceAccountingReconciliation } from "@/components/accounting/InvoiceAccountingReconciliation";
 import { Button } from "@/components/ui/button";
@@ -305,7 +305,7 @@ export default function InvoiceDetails() {
                 <h2 className="text-xl font-semibold">{invoice.number}</h2>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <StatusBadge status={invoice.status} />
-                  <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
+                  <InvoicePaymentPill invoice={invoice} />
                   <span className="rounded-full border px-2.5 py-0.5 text-xs">Payment at NRS: {NRS_PAYMENT_LABELS[nrsPayment]}</span>
                   {!submissionRepeatsStatus(invoice.status, (invoice as { submission_status?: string | null }).submission_status) && (
                     <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />

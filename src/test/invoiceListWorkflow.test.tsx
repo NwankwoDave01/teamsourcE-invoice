@@ -196,12 +196,12 @@ describe("Invoices Page Workflow", () => {
     it("clicking a status pill updates the active status filter", () => {
       renderInvoices("/app/invoices");
 
-      const inReviewPill = screen.getByRole("button", { name: /^In Review/i });
-      fireEvent.click(inReviewPill);
+      const draftsTab = screen.getByRole("button", { name: /^Drafts/i });
+      fireEvent.click(draftsTab);
 
-      expect(inReviewPill.className).toContain("bg-primary");
-      const inReviewInvoices = mocks.invoices.filter((i) => i.status === "In Review");
-      for (const inv of inReviewInvoices) {
+      expect(draftsTab.className).toContain("bg-primary");
+      const waiting = mocks.invoices.filter((i) => ["Draft", "In Review"].includes(i.status));
+      for (const inv of waiting) {
         expect(screen.getByText(inv.number)).toBeInTheDocument();
       }
     });
@@ -218,18 +218,18 @@ describe("Invoices Page Workflow", () => {
   });
 
   describe("2. Client-side pagination", () => {
-    it("paginates 15 rows per page and displays accurate counts", () => {
+    it("paginates 8 rows per page and displays accurate counts", () => {
       renderInvoices("/app/invoices");
 
-      // Verify 15 rows on the first page
-      expectShowingText("Showing 1 to 15 of 20 invoices");
+      // Verify 8 rows on the first page
+      expectShowingText("Showing 1 to 8 of 20 invoices");
       const table = screen.getByRole("table");
       const page1Rows = within(table.querySelector("tbody")!).getAllByRole("row");
-      expect(page1Rows).toHaveLength(15);
+      expect(page1Rows).toHaveLength(8);
 
       expect(screen.getByText("INV-2026-001")).toBeInTheDocument();
-      expect(screen.getByText("INV-2026-015")).toBeInTheDocument();
-      expect(screen.queryByText("INV-2026-016")).not.toBeInTheDocument();
+      expect(screen.getByText("INV-2026-008")).toBeInTheDocument();
+      expect(screen.queryByText("INV-2026-009")).not.toBeInTheDocument();
 
       const prevBtn = screen.getByRole("button", { name: /previous/i });
       const nextBtn = screen.getByRole("button", { name: /next/i });
@@ -239,16 +239,18 @@ describe("Invoices Page Workflow", () => {
       // Navigation to the next page
       fireEvent.click(nextBtn);
 
-      // Verify correct count and rows on the final page
-      expectShowingText("Showing 16 to 20 of 20 invoices");
+      // Verify correct count and rows on the next page
+      expectShowingText("Showing 9 to 16 of 20 invoices");
       const page2Rows = within(table.querySelector("tbody")!).getAllByRole("row");
-      expect(page2Rows).toHaveLength(5);
+      expect(page2Rows).toHaveLength(8);
 
-      expect(screen.queryByText("INV-2026-015")).not.toBeInTheDocument();
+      expect(screen.queryByText("INV-2026-008")).not.toBeInTheDocument();
+      expect(screen.getByText("INV-2026-009")).toBeInTheDocument();
       expect(screen.getByText("INV-2026-016")).toBeInTheDocument();
-      expect(screen.getByText("INV-2026-020")).toBeInTheDocument();
 
       expect(prevBtn).toBeEnabled();
+      fireEvent.click(nextBtn);
+      expectShowingText("Showing 17 to 20 of 20 invoices");
       expect(nextBtn).toBeDisabled();
     });
 
@@ -260,16 +262,16 @@ describe("Invoices Page Workflow", () => {
 
       fireEvent.click(nextBtn);
 
-      expectShowingText("Showing 16 to 20 of 20 invoices");
-      expect(screen.queryByText("INV-2026-015")).not.toBeInTheDocument();
+      expectShowingText("Showing 9 to 16 of 20 invoices");
+      expect(screen.queryByText("INV-2026-008")).not.toBeInTheDocument();
+      expect(screen.getByText("INV-2026-009")).toBeInTheDocument();
       expect(screen.getByText("INV-2026-016")).toBeInTheDocument();
-      expect(screen.getByText("INV-2026-020")).toBeInTheDocument();
 
-      expect(nextBtn).toBeDisabled();
+      expect(nextBtn).toBeEnabled();
       expect(prevBtn).toBeEnabled();
 
       fireEvent.click(prevBtn);
-      expectShowingText("Showing 1 to 15 of 20 invoices");
+      expectShowingText("Showing 1 to 8 of 20 invoices");
       expect(prevBtn).toBeDisabled();
       expect(nextBtn).toBeEnabled();
     });
@@ -279,7 +281,7 @@ describe("Invoices Page Workflow", () => {
 
       const nextBtn = screen.getByRole("button", { name: /next/i });
       fireEvent.click(nextBtn);
-      expectShowingText("Showing 16 to 20 of 20 invoices");
+      expectShowingText("Showing 9 to 16 of 20 invoices");
 
       const searchInput = screen.getByPlaceholderText(/search invoice number/i);
       fireEvent.change(searchInput, { target: { value: "Customer A" } });

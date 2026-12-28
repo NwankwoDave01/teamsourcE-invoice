@@ -2,7 +2,7 @@ import { CalendarClock, ChevronRight, Plus, Receipt, type LucideIcon } from "luc
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { StatusBadge } from "@/components/shared/StatusBadge";
+import { InvoiceStagePill } from "@/components/shared/StatePill";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -137,7 +137,7 @@ function InvoiceDashboard({ invoices, showAccounting }: { invoices: Invoice[]; s
                   </span>
                   <span className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
                     <span>{invoice.number}</span>
-                    <StatusBadge status={invoice.status} />
+                    <InvoiceStagePill invoice={invoice} />
                   </span>
                 </Link>
               </li>
@@ -156,7 +156,7 @@ function InvoiceDashboard({ invoices, showAccounting }: { invoices: Invoice[]; s
                     <td className="max-w-52 truncate px-5 py-3.5 font-medium text-foreground">{invoice.customer_name}</td>
                     <td className="whitespace-nowrap px-5 py-3.5 tabular-nums text-muted-foreground">{formatDate(invoice.issue_date)}</td>
                     <td className="whitespace-nowrap px-5 py-3.5 tabular-nums text-muted-foreground">{formatDate(invoice.due_date)}</td>
-                    <td className="px-5 py-3.5"><StatusBadge status={invoice.status} /></td>
+                    <td className="px-5 py-3.5"><InvoiceStagePill invoice={invoice} /></td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-right font-semibold tabular-nums text-foreground">{formatCurrency(invoice.total, invoice.currency, 0)}</td>
                     <td className="px-5 py-3.5 text-right"><Link to={`/app/invoices/${invoice.id}`} aria-label={`View invoice ${invoice.number}`} className="inline-flex rounded-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" /></Link></td>
                   </tr>
