@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import type { CrmActivitySearchRow, CrmActivitySummary } from "@/integrations/supabase/appSchema";
+import type { CrmActivitySearchRow, CrmActivitySummary, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
 import { getActivityMarker } from "@/lib/crm/activityMarker";
 import { dueWords, type DueState } from "@/lib/crm/when";
 
@@ -58,24 +58,25 @@ export function useLongestWaitingLead(enabled: boolean) {
   });
 }
 
-/** How well the company keeps in touch with its active contacts. */
-export function useContactsAtAGlance(enabled: boolean) {
+export type ContactToReach = Pick<CrmContactSearchRow, "id" | "full_name" | "account_name" | "email" | "phone" | keyof CrmActivitySummary>;
+
+/** The active contacts who most need a call or message: late follow-ups first, then those with nothing planned who were left longest. */
+export function useContactsToReach(enabled: boolean) {
   const { companyId, user } = useAuth();
   return useQuery({
-    queryKey: ["crm-contacts", companyId, user?.id, "at-a-glance"],
+    queryKey: ["crm-contacts", companyId, user?.id, "to-reach"],
     enabled: Boolean(companyId && user && enabled),
     queryFn: async () => {
-      const active = () => supabase.from("crm_contacts_search").select("id", { count: "exact", head: true }).eq("company_id", companyId!).eq("is_active", true);
-      const [planned, late, none, quiet] = await Promise.all([
-        active().gt("open_activity_count", 0).eq("overdue_activity_count", 0),
-        active().gt("overdue_activity_count", 0),
-        active().eq("open_activity_count", 0),
-        supabase.from("crm_contacts_search").select("id,full_name,last_activity_at").eq("company_id", companyId!).eq("is_active", true)
-          .not("last_activity_at", "is", null).order("last_activity_at", { ascending: true }).limit(3),
+      const active = () => supabase.from("crm_contacts_search").select("*", { count: "exact" }).eq("company_id", companyId!).eq("is_active", true);
+      const [late, none, all] = await Promise.all([
+        active().gt("overdue_activity_count", 0).order("next_activity_due_at", { ascending: true }).limit(3),
+        active().eq("open_activity_count", 0).order("last_activity_at", { ascending: true, nullsFirst: true }).limit(3),
+        supabase.from("crm_contacts_search").select("id", { count: "exact", head: true }).eq("company_id", companyId!).eq("is_active", true),
       ]);
-      const failed = planned.error ?? late.error ?? none.error ?? quiet.error;
+      const failed = late.error ?? none.error ?? all.error;
       if (failed) throw failed;
-      return { planned: planned.count ?? 0, late: late.count ?? 0, none: none.count ?? 0, quiet: (quiet.data ?? []) as Array<{ id: string; full_name: string; last_activity_at: string }> };
+      const people = [...(late.data ?? []), ...(none.data ?? [])].slice(0, 3) as ContactToReach[];
+      return { people, late: late.count ?? 0, none: none.count ?? 0, total: all.count ?? 0 };
     },
   });
 }

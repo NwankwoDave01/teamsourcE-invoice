@@ -1,3 +1,4 @@
+import { currentPeople } from "@/lib/crm/listViews";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Clock3, Loader2, Plus } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -138,7 +139,7 @@ export default function CrmActivities() {
 
   const dynamicOptions = useMemo(() => ({
     users: [
-      ...(teamQuery.data?.members ?? []).map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),
+      ...currentPeople(teamQuery.data?.members).map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),
       ...(!canAssign && user ? [{ value: user.id, label: "Me" }] : []),
     ],
   }), [teamQuery.data?.members, canAssign, user]);

@@ -56,7 +56,7 @@ import type { CrmDealSearchRow, CrmDealStageHistory, CrmPipeline, CrmPipelineSta
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
-import { ownerGroups, withGroupFilter, type CrmGrouping } from "@/lib/crm/listViews";
+import { currentPeople, ownerGroups, withGroupFilter, type CrmGrouping } from "@/lib/crm/listViews";
 import { isRowClick } from "@/lib/crm/rowClick";
 import { celebrate, stageColor } from "@/lib/crm/boardMotion";
 import { formatCurrency } from "@/lib/format";
@@ -140,7 +140,7 @@ export default function CrmDeals() {
   const pipelines = pipelinesQuery.data ?? emptyPipelines;
   const stages = stagesQuery.data ?? emptyStages;
   const allMembers = teamQuery.data?.members ?? emptyMembers;
-  const members = allMembers.filter((member) => member.status === "Active");
+  const members = currentPeople(allMembers);
   const defaultPipelineId = pipelines.find((pipeline) => pipeline.is_default)?.id ?? pipelines[0]?.id ?? "";
   const [selectedPipelineId, setSelectedPipelineId] = useState("");
   const activePipelineId = selectedPipelineId || defaultPipelineId;

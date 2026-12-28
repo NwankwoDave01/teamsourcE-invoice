@@ -38,11 +38,13 @@ function TeamContent({ canManage }: { canManage: boolean }) {
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [role, setInviteRole] = useState<TenantRole>("staff_user");
+  const [showRemoved, setShowRemoved] = useState(false);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{ kind: "member" | "invitation"; id: string; name: string } | null>(null);
   const busy = invite.isPending || setRole.isPending || remove.isPending || revoke.isPending;
-  const members = (team.data?.members ?? []).filter((m) => `${m.email ?? ""} ${m.display_name ?? ""}`.toLowerCase().includes(search.toLowerCase()));
+  const removedCount = (team.data?.members ?? []).filter((m) => m.status === "Disabled").length;
+  const members = (team.data?.members ?? []).filter((m) => showRemoved || m.status !== "Disabled").filter((m) => `${m.email ?? ""} ${m.display_name ?? ""}`.toLowerCase().includes(search.toLowerCase()));
   const invitations = team.data?.invitations ?? [];
   const reportError = (cause: unknown) => {
     const message = cause instanceof Error ? cause.message : "Team change failed. Please refresh and try again.";
@@ -77,11 +79,12 @@ function TeamContent({ canManage }: { canManage: boolean }) {
               <tbody>{members.map((m) => <tr key={m.id} className="border-b border-border last:border-0">
                 <td className="px-5 py-3"><div className="flex items-center gap-3"><Avatar className="h-8 w-8 shrink-0"><AvatarFallback className="bg-secondary text-xs">{(m.display_name || m.email || "?").slice(0, 2).toUpperCase()}</AvatarFallback></Avatar><div><p className="font-medium">{m.display_name || m.email || "Unnamed member"}</p><p className="break-all text-muted-foreground">{m.email || "Email unavailable"}</p></div></div></td>
                 <td className="px-5 py-3">{tenantRoles.some((r) => r === m.role) && m.status === "Active" ? <RoleSelect value={m.role} onChange={(next) => void changeRole(m.user_id, next)} disabled={busy || team.isFetching} label={`Role for ${m.email || m.display_name}`} /> : <Badge variant="secondary">{teamRoleLabels[m.role] ?? m.role}</Badge>}</td>
-                <td className="px-5 py-3"><Badge variant="secondary">{m.status}</Badge></td><td className="px-5 py-3 text-muted-foreground">{dateLabel(m.last_active_at)}</td>
-                <td className="px-5 py-3"><Button variant="ghost" size="sm" className="gap-1.5 text-destructive" disabled={busy || team.isFetching || m.status === "Disabled"} onClick={() => { setError(null); setConfirmation({ kind: "member", id: m.user_id, name: m.email || m.display_name || "this member" }); }}><Trash2 className="h-4 w-4" />Remove</Button></td>
+                <td className="px-5 py-3"><Badge variant="secondary">{m.status === "Disabled" ? "Removed" : m.status}</Badge></td><td className="px-5 py-3 text-muted-foreground">{dateLabel(m.last_active_at)}</td>
+                <td className="px-5 py-3">{m.status !== "Disabled" && <Button variant="ghost" size="sm" className="gap-1.5 text-destructive" disabled={busy || team.isFetching} onClick={() => { setError(null); setConfirmation({ kind: "member", id: m.user_id, name: m.email || m.display_name || "this member" }); }}><Trash2 className="h-4 w-4" />Remove</Button>}</td>
               </tr>)}</tbody>
             </table></div>}
           </Card>
+          {removedCount > 0 && <Button variant="ghost" size="sm" aria-expanded={showRemoved} onClick={() => setShowRemoved((shown) => !shown)}>{showRemoved ? "Hide people you removed" : `Show ${removedCount} ${removedCount === 1 ? "person" : "people"} you removed`}</Button>}
           <h2 className="text-base font-semibold">Invitations</h2>
           {invitations.length === 0 ? <p className="text-sm text-muted-foreground">No invitations</p> : <div className="divide-y divide-border">{invitations.map((i) => <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium">{i.email}</p><p className="text-sm text-muted-foreground">{teamRoleLabels[i.role] ?? i.role} · {i.status} · Expires {dateLabel(i.expires_at)}</p></div>{["pending", "invited"].includes(i.status.toLowerCase()) && <Button variant="outline" size="sm" disabled={busy || team.isFetching} onClick={() => { setError(null); setConfirmation({ kind: "invitation", id: i.id, name: i.email }); }}>Revoke invitation</Button>}</div>)}</div>}
         </>}

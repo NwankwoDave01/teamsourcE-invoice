@@ -53,7 +53,7 @@ import { LEAD_STAGES } from "@/lib/crm/look";
 import { toLocalInput } from "@/lib/crm/activities";
 import { LEAD_SOURCES } from "@/lib/crm/leads";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
-import { OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
+import { currentPeople, OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
 
 const emptyLeads: CrmLeadSearchRow[] = [];
 const emptyMembers: TeamMember[] = [];
@@ -151,7 +151,7 @@ export default function CrmLeads() {
   const ownerName = (id: string | null) => id ? memberNames.get(id) ?? (id === user?.id ? "Me" : "Team member") : "Nobody";
   const dynamicOptions = useMemo(() => ({
     users: [
-      ...members.map((m) => ({ value: m.user_id, label: m.display_name || m.email || "Team member" })),
+      ...currentPeople(members).map((m) => ({ value: m.user_id, label: m.display_name || m.email || "Team member" })),
       ...(!canAssign && user ? [{ value: user.id, label: "Me" }] : []),
     ],
   }), [members, canAssign, user]);
@@ -168,7 +168,7 @@ export default function CrmLeads() {
 
   const groupings: CrmGrouping[] = [
     STATUS_GROUPING,
-    { key: "assigned_user_id", label: "Looked after by", groups: [OWNER_UNASSIGNED, ...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), assignmentTargets.map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" })))] },
+    { key: "assigned_user_id", label: "Looked after by", groups: [...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), assignmentTargets.map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))), OWNER_UNASSIGNED] },
   ];
   const { grouping, setGrouping } = useCrmGrouping("leads", groupings);
   const groupsByOwner = grouping.key === "assigned_user_id";

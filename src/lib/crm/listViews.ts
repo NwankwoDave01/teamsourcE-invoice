@@ -41,5 +41,10 @@ export const OWNER_UNASSIGNED: CrmGroup = { value: null, label: "Nobody" };
 export function ownerGroups(...lists: Array<Array<{ value: string; label: string }>>): CrmGroup[] {
   const people = new Map<string, string>();
   for (const person of lists.flat()) if (!people.has(person.value)) people.set(person.value, person.label);
-  return [...people.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  return [...people.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => Number(b.label === "Me") - Number(a.label === "Me") || a.label.localeCompare(b.label));
+}
+
+/** The people who can be chosen today. Someone whose access was removed keeps their name on old records, but is never offered again. */
+export function currentPeople<T extends { status?: string }>(members: T[] | undefined): T[] {
+  return (members ?? []).filter((member) => member.status === "Active");
 }
