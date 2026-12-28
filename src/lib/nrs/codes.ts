@@ -25,10 +25,10 @@ export const UNIT_CODE_OPTIONS: { code: string; label: string }[] = [
 ];
 
 export const TRANSACTION_TYPE_OPTIONS: { value: "B2B" | "B2C" | "B2G" | "G2B"; label: string }[] = [
-  { value: "B2B", label: "B2B — Business to business" },
-  { value: "B2C", label: "B2C — Business to consumer" },
-  { value: "B2G", label: "B2G — Business to government" },
-  { value: "G2B", label: "G2B — Government to business" },
+  { value: "B2B", label: "Sale to a business" },
+  { value: "B2C", label: "Sale to a person" },
+  { value: "B2G", label: "Sale to a government body" },
+  { value: "G2B", label: "Government selling to a business" },
 ];
 
 /** The usual transaction type for each kind of customer. The form lets people change it. */
@@ -49,21 +49,45 @@ export interface PickerOption {
 
 export const OPTIONS_SHOWN = 100;
 
-/** Exact code first, then names and codes that start with the words typed, then the rest. */
+/** Exact code first, then names and codes that start with the words typed, then whole words, then the rest. */
 export function searchOptions<T extends PickerOption>(options: readonly T[], search: string): T[] {
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return options.slice(0, OPTIONS_SHOWN);
   const typed = words.join(" ");
+  // "rice" should find rice before "liquorice".
+  const starts = words.map((word) => new RegExp(`(^|[^a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   const rank = (option: T) => {
     const code = option.code.toLowerCase();
     const label = option.label.toLowerCase();
     if (code === typed || label === typed) return 0;
     if (code.startsWith(typed) || label.startsWith(typed)) return 1;
-    return words.every((word) => code.includes(word) || label.includes(word)) ? 2 : 3;
+    if (starts.every((start) => start.test(label))) return 2;
+    return words.every((word) => code.includes(word) || label.includes(word)) ? 3 : 4;
   };
   return options.map((option) => ({ option, order: rank(option) }))
-    .filter(({ order }) => order < 3)
+    .filter(({ order }) => order < 4)
     .sort((a, b) => a.order - b.order)
     .slice(0, OPTIONS_SHOWN)
     .map(({ option }) => option);
+}
+
+/** Everyday units, shown before the other 2,000 or so on the NRS list. */
+const EVERYDAY_UNITS = ["EA", "H87", "XBG", "XCT", "XBX", "XPK", "XBO", "X3H", "KGM", "GRM", "TNE", "LTR", "MTR", "HUR", "DAY", "WEE", "MON", "ANN", "E51", "SET"];
+
+export function unitsForPicking<T extends PickerOption>(units: readonly T[]): T[] {
+  const order = new Map(EVERYDAY_UNITS.map((code, index) => [code, index]));
+  const place = (unit: T) => order.get(unit.code) ?? EVERYDAY_UNITS.length;
+  return units.map((unit) => ({ ...unit, label: capitalise(unit.label) })).sort((a, b) => place(a) - place(b));
+}
+
+/** "per bag", but "each" rather than "per each". */
+export const perUnit = (unit: string) => unit.toLowerCase() === "each" ? "each" : `per ${unit.toLowerCase()}`;
+
+export const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** NRS writes goods as "Cereals; rice, broken". Shows the item first and the group below it. */
+export function readableCode(option: PickerOption): { name: string; group: string | null } {
+  const at = option.label.indexOf("; ");
+  return at < 0 ? { name: option.label, group: null }
+    : { name: capitalise(option.label.slice(at + 2)), group: option.label.slice(0, at) };
 }

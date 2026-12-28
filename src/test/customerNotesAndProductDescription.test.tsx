@@ -40,6 +40,7 @@ vi.mock("@/hooks/useCompanyData", () => ({
   useCreateProduct: () => ({ mutateAsync: productMocks.createMutateAsync, isPending: false }),
   useUpdateProduct: () => ({ mutateAsync: productMocks.updateMutateAsync, isPending: false }),
   useInvoices: () => ({ data: [] }),
+  useCurrentCompany: () => ({ data: null, refetch: vi.fn() }),
   useInvoice: () => ({ data: null, isLoading: false }),
   useCustomers: () => ({ data: invoiceMocks.customers }),
   useProducts: () => ({ data: invoiceMocks.products }),
@@ -99,15 +100,15 @@ describe("CustomerForm internal notes persistence", () => {
     fireEvent.change(screen.getByPlaceholderText("e.g. Adeola Ventures Ltd"), {
       target: { value: "Test Corp" },
     });
-    fireEvent.change(screen.getByPlaceholderText("NG-XXXXXXXX"), {
+    fireEvent.change(screen.getByPlaceholderText("e.g. 12345678-0001"), {
       target: { value: "12345678-0001" },
     });
     fireEvent.change(
-      screen.getByPlaceholderText("Payment preferences, key contacts, special arrangements…"),
+      screen.getByPlaceholderText("Payment habits, who to call, special arrangements"),
       { target: { value: "Special VIP client - invoice NET 15" } }
     );
 
-    const submitButtons = screen.getAllByRole("button", { name: "Create customer" });
+    const submitButtons = screen.getAllByRole("button", { name: "Save customer" });
     fireEvent.click(submitButtons[0]);
 
     await waitFor(() => {
@@ -170,18 +171,18 @@ describe("ProductForm description persistence", () => {
     productMocks.existingProduct = null;
     renderWithProviders(<ProductForm mode="create" />);
 
-    fireEvent.change(screen.getByPlaceholderText("e.g. Premium Parboiled Rice 50kg"), {
+    fireEvent.change(screen.getByPlaceholderText("e.g. Long grain rice, 50kg"), {
       target: { value: "Premium Cement" },
     });
-    fireEvent.change(screen.getByPlaceholderText("e.g. SF-RICE-50"), {
+    fireEvent.change(screen.getByPlaceholderText("e.g. RICE-50"), {
       target: { value: "CEM-001" },
     });
     fireEvent.change(
-      screen.getByPlaceholderText("A short description that appears under the item name on invoices…"),
+      screen.getByPlaceholderText("e.g. Premium parboiled rice, 50kg bag"),
       { target: { value: "High grade portland cement for commercial construction" } }
     );
 
-    const submitButtons = screen.getAllByRole("button", { name: "Create product" });
+    const submitButtons = screen.getAllByRole("button", { name: "Save item" });
     fireEvent.click(submitButtons[0]);
 
     await waitFor(() => {
@@ -255,9 +256,7 @@ describe("CreateInvoice catalog product description adoption", () => {
 
     renderWithProviders(<CreateInvoice />);
 
-    // Click "Pick from catalog"
-    const pickButtons = screen.getAllByText(/Pick from catalog/i);
-    fireEvent.click(pickButtons[0]);
+    fireEvent.focus(screen.getByLabelText("Add a product or service"));
 
     // Select the product
     const option = await screen.findByText("Enterprise ERP License");
@@ -288,8 +287,7 @@ describe("CreateInvoice catalog product description adoption", () => {
 
     renderWithProviders(<CreateInvoice />);
 
-    const pickButtons = screen.getAllByText(/Pick from catalog/i);
-    fireEvent.click(pickButtons[0]);
+    fireEvent.focus(screen.getByLabelText("Add a product or service"));
 
     const option = await screen.findByText("Standard Keyboard");
     fireEvent.click(option);
