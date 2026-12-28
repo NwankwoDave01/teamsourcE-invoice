@@ -84,6 +84,16 @@ describe("tenant team management", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("tenant-admin", { body: { action: "remove_member", company_id: "company-a", user_id: "user-a" } }));
   });
+  it("keeps people whose access was removed out of sight until asked for", async () => {
+    const gone = { ...member, id: "member-b", user_id: "user-b", status: "Disabled", email: "gone@example.test", display_name: "Gone" };
+    mocks.invoke.mockImplementation(async () => ({ data: { ok: true, members: [member, gone], invitations: [] }, error: null }));
+    openTeam(); await screen.findByText("member@example.test");
+    expect(screen.queryByText("gone@example.test")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 person you removed" }));
+    expect(screen.getByText("gone@example.test")).toBeInTheDocument();
+    expect(screen.getByText("Removed")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+  });
   it("revokes a pending invitation only after confirmation", async () => {
     openTeam(); await screen.findByText("invitee@example.test");
     fireEvent.click(screen.getByRole("button", { name: "Revoke invitation" }));

@@ -1,3 +1,4 @@
+import { currentPeople } from "@/lib/crm/listViews";
 import { useMemo, useState } from "react";
 import { subDays, startOfMonth, startOfQuarter, startOfYear } from "date-fns";
 import { BarChart3, Download, FileText, Loader2, Plus, Trash2 } from "lucide-react";
@@ -182,7 +183,7 @@ export default function CrmReports() {
             <SelectTrigger className="h-9 w-[180px]" aria-label="Owner filter"><SelectValue placeholder="All owners" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All owners</SelectItem>
-              {(teamQuery.data?.members ?? []).map((m) => (
+              {currentPeople(teamQuery.data?.members).map((m) => (
                 <SelectItem key={m.user_id} value={m.user_id}>{m.display_name || m.email || "Team member"}</SelectItem>
               ))}
             </SelectContent>

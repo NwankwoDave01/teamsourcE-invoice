@@ -43,7 +43,7 @@ import { useCrmAccountsPage, useCrmAccountViewCounts, useCrmGroupCounts } from "
 import type { CrmAccountProfile, CrmAccountSearchRow } from "@/integrations/supabase/appSchema";
 import { ACCOUNT_CLASSIFICATIONS, ACCOUNT_LIST, ACCOUNT_STATUSES, ACCOUNT_VIEWS } from "@/lib/crm/accounts";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
-import { OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
+import { currentPeople, OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
 import { cn } from "@/lib/utils";
 
 const CLASSIFICATION_COLORS: Record<string, string> = {
@@ -121,7 +121,7 @@ export default function CrmAccounts() {
   const activeView = views.find((item) => JSON.stringify(item.filters) === JSON.stringify(filters))?.id ?? null;
 
   const people = useMemo(() => ownerGroups(
-    (teamQuery.data?.members ?? []).filter((member) => member.status === "Active").map((member) => ({ value: member.user_id, label: member.user_id === user?.id ? "Me" : member.display_name || member.email || "Team member" })),
+    currentPeople(teamQuery.data?.members).map((member) => ({ value: member.user_id, label: member.user_id === user?.id ? "Me" : member.display_name || member.email || "Team member" })),
     (targetsQuery.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" })),
     user ? [{ value: user.id, label: "Me" }] : [],
   ).flatMap((person) => person.value === null ? [] : [{ value: person.value, label: person.label }]), [teamQuery.data, targetsQuery.data, user]);

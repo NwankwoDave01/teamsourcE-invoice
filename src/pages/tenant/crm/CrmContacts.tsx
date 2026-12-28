@@ -49,7 +49,7 @@ import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/ap
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmFilterGroup, type CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
-import { OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
+import { currentPeople, OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
 
 const emptyContacts: CrmContactSearchRow[] = [];
 const emptyMembers: TeamMember[] = [];
@@ -124,7 +124,7 @@ export default function CrmContacts() {
   const previewId = previewContact?.id ?? null;
   const dynamicOptions = useMemo(() => ({
     users: [
-      ...members.map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),
+      ...currentPeople(members).map((member) => ({ value: member.user_id, label: member.display_name || member.email || "Team member" })),
       ...(!canAssign && user ? [{ value: user.id, label: "Me" }] : []),
     ],
   }), [members, canAssign, user]);
@@ -135,7 +135,7 @@ export default function CrmContacts() {
   useEffect(() => { setSelectedContactIds([]); }, [page, pageSize, search, filters, sort, activeOnly, view]);
 
   const groupings: CrmGrouping[] = [
-    { key: "assigned_user_id", label: "Looked after by", groups: [OWNER_UNASSIGNED, ...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), (assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" })))] },
+    { key: "assigned_user_id", label: "Looked after by", groups: [...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), (assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))), OWNER_UNASSIGNED] },
     ACTIVE_GROUPING,
   ];
   const { grouping, setGrouping } = useCrmGrouping("contacts", groupings);
@@ -293,7 +293,7 @@ export default function CrmContacts() {
       <CrmListMain listKey={view === "list" ? "contacts" : `contacts-${view}`} joined={showsPage} openFrom={view === "list" ? 1680 : Infinity}
         before={<>
           {contactsQuery.isError && contactsQuery.data && <RefreshFailedNotice subject="contacts" onRetry={() => void contactsQuery.refetch()} retrying={contactsQuery.isFetching} />}
-          {view === "list" && <CrmContactsPanel filters={filters} onFilter={applyFilters} />}
+          {view === "list" && <CrmContactsPanel filters={filters} onFilter={applyFilters} canPlan={canManage} />}
         </>}
         toolbar={
         <CrmSavedViewsToolbar
