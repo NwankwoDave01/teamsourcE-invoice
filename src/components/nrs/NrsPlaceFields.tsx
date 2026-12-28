@@ -10,12 +10,13 @@ import { NrsCodePicker } from "./NrsCodePicker";
  * is looked up when an invoice is sent. Typing stays possible outside Nigeria and until
  * the lists have been loaded from NRS.
  */
-export function NrsPlaceFields({ state, lga, country, onChange, labelClassName = "text-xs font-medium text-foreground" }: {
+export function NrsPlaceFields({ state, lga, country, onChange, labelClassName = "text-xs font-medium text-foreground", fieldClassName }: {
   state: string;
   lga: string;
   country: string;
   onChange: (place: { state: string; lga: string }) => void;
   labelClassName?: string;
+  fieldClassName?: string;
 }) {
   const { data: states } = useNrsMasterData("states");
   const { data: lgas } = useNrsMasterData("lgas");
@@ -34,26 +35,26 @@ export function NrsPlaceFields({ state, lga, country, onChange, labelClassName =
         <Label className={labelClassName}>State</Label>
         {useLists ? (
           <>
-            <NrsCodePicker label="State" value={currentState?.code ?? state} text={currentState?.label} options={places.states}
+            <NrsCodePicker className={fieldClassName} label="State" value={currentState?.code ?? state} text={currentState?.label} options={places.states}
               showCode={false} placeholder="Choose a state"
               onSelect={(option) => onChange({ state: option.label, lga: option.code === currentState?.code ? lga : "" })} />
             {!currentState && notListed(state, "state")}
           </>
         ) : (
-          <Input aria-label="State" value={state} onChange={(event) => onChange({ state: event.target.value, lga })} placeholder="e.g. Lagos" />
+          <Input className={fieldClassName} aria-label="State" value={state} onChange={(event) => onChange({ state: event.target.value, lga })} placeholder="e.g. Lagos" />
         )}
       </div>
       <div className="space-y-1.5">
         <Label className={labelClassName}>Local government (LGA)</Label>
         {useLists && places.lgas.length > 0 ? (
           <>
-            <NrsCodePicker label="Local government" value={currentLga?.code ?? lga} text={currentLga?.label} options={lgaOptions}
+            <NrsCodePicker className={fieldClassName} label="Local government" value={currentLga?.code ?? lga} text={currentLga?.label} options={lgaOptions}
               showCode={false} disabled={!currentState} placeholder={currentState ? "Choose a local government" : "Choose a state first"}
               onSelect={(option) => onChange({ state, lga: option.label })} />
             {currentState && !currentLga && notListed(lga, "local government")}
           </>
         ) : (
-          <Input aria-label="Local government" value={lga} onChange={(event) => onChange({ state, lga: event.target.value })} placeholder="Local government area" />
+          <Input className={fieldClassName} aria-label="Local government" value={lga} onChange={(event) => onChange({ state, lga: event.target.value })} placeholder="Local government area" />
         )}
       </div>
     </>

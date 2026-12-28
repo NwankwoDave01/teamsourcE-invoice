@@ -146,6 +146,7 @@
   .panel-in { animation: panel-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
   .dot-in { transform-box: fill-box; transform-origin: center; animation: dot-in 0.35s ease-out backwards; }
   .bar-in { transform-box: fill-box; transform-origin: bottom; animation: bar-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .grow-in { transform-origin: left; animation: grow-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
   .line-in { stroke-dasharray: 1; animation: line-in 0.9s ease-out backwards; }
   .chart-fade { animation: chart-fade 0.6s ease-out 0.35s backwards; }
   /* Chart text shrinks with the drawing, so it starts larger on a phone. */
@@ -211,6 +212,7 @@
 @keyframes panel-in { from { opacity: 0; transform: translateY(16px); filter: blur(6px); } }
 @keyframes dot-in { from { opacity: 0; transform: scale(0); } }
 @keyframes bar-in { from { transform: scaleY(0); } }
+@keyframes grow-in { from { transform: scaleX(0); } }
 @keyframes line-in { from { stroke-dashoffset: 1; } }
 @keyframes chart-fade { from { opacity: 0; } }
 @keyframes row-in { from { opacity: 0; translate: 0 6px; } }

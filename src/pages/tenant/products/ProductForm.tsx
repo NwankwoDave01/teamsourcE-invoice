@@ -1,910 +1,203 @@
-import {
-  ArrowLeft,
-  Box,
-  Hash,
-  Info,
-  Package,
-  Percent,
-  Save,
-  ShieldCheck,
-  StickyNote,
-  Tag,
-  Wallet,
-} from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
+import { Loader2, Package, Wrench } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
+import { CountUp } from "@/components/home/CountUp";
+import { NrsCodePicker } from "@/components/nrs/NrsCodePicker";
+import { NrsCodeSearch } from "@/components/nrs/NrsCodeSearch";
+import { ReadyCard } from "@/components/nrs/Readiness";
+import { ChoiceCards, FormField, FormSection } from "@/components/shared/FormParts";
+import { LoadError } from "@/components/shared/LoadError";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { formatNGN } from "@/lib/format";
-import {
-  useCreateProduct,
-  useProduct,
-  useUpdateProduct,
-  type DBProduct,
-} from "@/hooks/useCompanyData";
-import { cn } from "@/lib/utils";
-import { toast } from "sonner";
-import { useNrsMasterData } from "@/hooks/useNrsMasterData";
-import { NrsCodePicker } from "@/components/nrs/NrsCodePicker";
-import { UNIT_CODE_OPTIONS, unitText } from "@/lib/nrs/codes";
+import { Textarea } from "@/components/ui/textarea";
+import { useCreateProduct, useProduct, useUpdateProduct, type DBProduct } from "@/hooks/useCompanyData";
+import { useNrsMasterData, type NRSResource } from "@/hooks/useNrsMasterData";
+import { formatCurrency } from "@/lib/format";
+import { invoiceLineAmounts } from "@/lib/invoiceLineAmounts";
+import { UNIT_CODE_OPTIONS, unitsForPicking } from "@/lib/nrs/codes";
+import { productChecks } from "@/lib/nrs/readiness";
+import { vatPatch, vatText, vatType, STANDARD_VAT_RATE, type VatType } from "@/lib/nrs/vatChoices";
 
-const VALID_TAX_CATEGORY_CODES = new Set(["S", "Z", "E", "O"] as const);
+interface Draft {
+  name: string; sku: string; category: string; description: string; price: string; active: boolean;
+  unit: string; unit_code: string; tax_category: string; tax_rate: number;
+  item_type: "goods" | "service"; code: string; codeName: string;
+}
+const EMPTY: Draft = {
+  name: "", sku: "", category: "", description: "", price: "", active: true, unit: "Each", unit_code: "EA",
+  tax_category: "S", tax_rate: STANDARD_VAT_RATE, item_type: "goods", code: "", codeName: "",
+};
 
-type ValidTaxCategory = "S" | "Z" | "E" | "O";
-
-const DEFAULT_TAX_CATEGORIES: {
-  code: ValidTaxCategory;
-  label: string;
-}[] = [
-  { code: "S", label: "Standard Rated VAT (7.5%)" },
-  { code: "Z", label: "Zero Rated VAT (0%)" },
-  { code: "E", label: "VAT Exempt (0%)" },
-  { code: "O", label: "Out of Scope (0%)" },
-];
-
-interface ProductFormProps {
-  mode: "create" | "edit";
+function draftFrom(product: DBProduct): Draft {
+  const service = product.item_type === "service";
+  return {
+    name: product.name, sku: product.sku, category: product.category ?? "", description: product.description ?? "", price: String(product.price),
+    active: product.active, unit: product.unit ?? "", unit_code: product.unit_code ?? "EA", tax_category: product.tax_category ?? "S",
+    tax_rate: Number(product.tax_rate), item_type: service ? "service" : "goods",
+    code: (service ? product.isic_code : product.hsn_code ?? product.item_classification_code) ?? "",
+    codeName: (service ? product.service_category : product.product_category) ?? "",
+  };
 }
 
-function normalizeTaxCategory(
-  value: unknown,
-): ValidTaxCategory | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  const normalized = value.trim().toUpperCase();
-
-  return VALID_TAX_CATEGORY_CODES.has(
-    normalized as ValidTaxCategory,
-  )
-    ? (normalized as ValidTaxCategory)
-    : null;
+function recordFrom(draft: Draft) {
+  const service = draft.item_type === "service";
+  const code = draft.code.trim() || null;
+  const codeName = draft.codeName.trim().slice(0, 255) || null;
+  return {
+    name: draft.name.trim(), sku: draft.sku.trim(), category: draft.category.trim() || null, description: draft.description.trim() || null,
+    unit: draft.unit.trim() || null, unit_code: draft.unit_code, price: Number(draft.price || 0), active: draft.active,
+    tax_category: draft.tax_category as DBProduct["tax_category"], tax_rate: draft.tax_rate, item_type: draft.item_type,
+    item_classification_code: service ? null : code, hsn_code: service ? null : code, product_category: service ? null : codeName,
+    isic_code: service ? code : null, service_category: service ? codeName : null,
+  };
 }
 
-function normalizeTaxRate(value: unknown): number | null {
-  const numericValue =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && value.trim() !== ""
-        ? Number(value)
-        : null;
-
-  if (
-    numericValue === null ||
-    !Number.isFinite(numericValue) ||
-    numericValue < 0 ||
-    numericValue > 100
-  ) {
-    return null;
-  }
-
-  return numericValue;
-}
-
-export default function ProductForm({ mode }: ProductFormProps) {
+export default function ProductForm({ mode }: { mode: "create" | "edit" }) {
   const navigate = useNavigate();
   const { id } = useParams();
-
   const isEdit = mode === "edit";
+  const { data: existing, isLoading, isError, isFetching, refetch } = useProduct(isEdit ? id : undefined);
+  const create = useCreateProduct();
+  const update = useUpdateProduct();
+  const saving = create.isPending || update.isPending;
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const change = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
 
-  const { data: existing, isLoading } = useProduct(
-    isEdit ? id : undefined,
-  );
-
-  const createMut = useCreateProduct();
-  const updateMut = useUpdateProduct();
-
-  const [name, setName] = useState("");
-  const [sku, setSku] = useState("");
-  const [category, setCategory] = useState("");
-  const [description, setDescription] = useState("");
-  const [unit, setUnit] = useState("Bag");
-  const [price, setPrice] = useState<number>(0);
-  const [taxRate, setTaxRate] = useState<number>(7.5);
-  const [active, setActive] = useState(true);
-  const [unitCode, setUnitCode] = useState<string>("EA");
-  const [taxCategory, setTaxCategory] =
-    useState<ValidTaxCategory>("S");
-  const [itemType, setItemType] = useState<"goods" | "service">("goods");
-  const [classificationCode, setClassificationCode] = useState<string>("");
-  const [hsnCode, setHsnCode] = useState<string>("");
-  const [productCategory, setProductCategory] = useState<string>("");
-  const [isicCode, setIsicCode] = useState<string>("");
-  const [serviceCategory, setServiceCategory] = useState<string>("");
-
-  const { data: unitCodesRaw } =
-    useNrsMasterData("unit-codes");
-  const { data: taxCategoriesRaw } =
-    useNrsMasterData("tax-categories");
-  const { data: hsCodesRaw } =
-    useNrsMasterData("hs-codes");
-  const { data: serviceCodesRaw } =
-    useNrsMasterData("services-codes");
-
-  const unitCodes =
-    unitCodesRaw && unitCodesRaw.length > 0
-      ? unitCodesRaw
-      : UNIT_CODE_OPTIONS;
-
-  /*
-   * Only expose tax categories that the application/database
-   * actually supports. This prevents raw master-data values such
-   * as LOCAL_SALES_TAX from appearing in the product form.
-   */
-  const taxCategories = useMemo(() => {
-    if (!taxCategoriesRaw?.length) {
-      return DEFAULT_TAX_CATEGORIES;
-    }
-
-    const validOptions = taxCategoriesRaw
-      .map((option) => {
-        const code = normalizeTaxCategory(option.code);
-
-        if (!code) {
-          return null;
-        }
-
-        return {
-          code,
-          label: option.label,
-        };
-      })
-      .filter(
-        (
-          option,
-        ): option is {
-          code: ValidTaxCategory;
-          label: string;
-        } => option !== null,
-      );
-
-    return validOptions.length > 0
-      ? validOptions
-      : DEFAULT_TAX_CATEGORIES;
-  }, [taxCategoriesRaw]);
-
-  // NRS goods and service classifications are distinct resources. Never mix them.
-  const classificationOptions = useMemo(
-    () => itemType === "service" ? (serviceCodesRaw ?? []) : (hsCodesRaw ?? []),
-    [itemType, hsCodesRaw, serviceCodesRaw],
-  );
+  const { data: unitList } = useNrsMasterData("unit-codes");
+  const goods = useNrsMasterData("hs-codes");
+  const services = useNrsMasterData("services-codes");
+  const units = useMemo(() => unitsForPicking(unitList?.length ? unitList : UNIT_CODE_OPTIONS), [unitList]);
 
   useEffect(() => {
-    if (!existing) {
-      return;
-    }
+    if (isEdit && existing) setDraft(draftFrom(existing as DBProduct));
+  }, [isEdit, existing]);
 
-    const ex = existing as DBProduct;
+  const service = draft.item_type === "service";
+  const list = service ? services : goods;
+  const record = recordFrom(draft);
+  const vat = vatType(draft.tax_category);
+  const unitName = units.find((unit) => unit.code === draft.unit_code)?.label;
+  // Older items kept their own unit beside a different one for NRS.
+  const oldUnit = draft.unit && unitName && draft.unit.toLowerCase() !== unitName.toLowerCase() ? draft.unit : null;
+  const each = invoiceLineAmounts({ qty: 1, unit_price: record.price, tax_rate: draft.tax_rate, tax_category: draft.tax_category });
 
-    setName(existing.name);
-    setSku(existing.sku);
-    setCategory(existing.category ?? "");
-    setDescription(existing.description ?? "");
-    setUnit(existing.unit ?? "Bag");
-    setPrice(Number(existing.price));
-    setActive(existing.active);
-    setUnitCode(ex.unit_code ?? "EA");
-    const existingItemType = ex.item_type === "service" ? "service" : "goods";
-    setItemType(existingItemType);
-    setClassificationCode(existingItemType === "service"
-      ? (ex.isic_code ?? "")
-      : (ex.hsn_code ?? ex.item_classification_code ?? ""));
-    setHsnCode(ex.hsn_code ?? ex.item_classification_code ?? "");
-    setProductCategory(ex.product_category ?? "");
-    setIsicCode(ex.isic_code ?? "");
-    setServiceCategory(ex.service_category ?? "");
+  const chooseCode = (option: NRSResource) => change({ code: option.code, codeName: option.label });
 
-    const existingTaxCategory =
-      normalizeTaxCategory(ex.tax_category);
-
-    setTaxCategory(existingTaxCategory ?? "S");
-
-    const existingTaxRate = normalizeTaxRate(
-      existing.tax_rate,
-    );
-
-    setTaxRate(existingTaxRate ?? 7.5);
-  }, [existing]);
-
-  const title = isEdit ? "Edit product" : "Add product";
-
-  const pageDescription = isEdit
-    ? "Update catalog details, pricing, and tax rate."
-    : "Add a new product or service to your catalog.";
-
-  const handleSave = async () => {
-    const trimmedName = name.trim();
-    const trimmedSku = sku.trim();
-
-    if (!trimmedName || !trimmedSku) {
-      toast.error("Name and SKU are required");
-      return;
-    }
-
-    const normalizedTaxCategory =
-      normalizeTaxCategory(taxCategory);
-
-    if (!normalizedTaxCategory) {
-      toast.error(
-        "Invalid tax category. Please select S, Z, E, or O.",
-      );
-      return;
-    }
-
-    const normalizedTaxRate = normalizeTaxRate(taxRate);
-
-    if (normalizedTaxRate === null) {
-      toast.error(
-        "Tax rate must be a number between 0 and 100.",
-      );
-      return;
-    }
-
-    const normalizedUnitCode = unitCode.trim().toUpperCase();
-
-    if (!/^[A-Z0-9]{2,3}$/.test(normalizedUnitCode)) {
-      toast.error("Choose an NRS unit from the list");
-      return;
-    }
-
-    if (itemType === "service") {
-      if (!/^\d{4}$/.test(isicCode.trim())) {
-        toast.error("Service items require a valid four-digit ISIC code from the NRS service-codes resource.");
-        return;
-      }
-      if (!serviceCategory.trim() || serviceCategory.trim().length > 255) {
-        toast.error("Service category is required and must not exceed 255 characters.");
-        return;
-      }
-    } else {
-      if (hsnCode.trim().length > 7 || productCategory.trim().length > 255) {
-        toast.error("Goods HSN code must not exceed 7 characters and product category must not exceed 255 characters.");
-        return;
-      }
-    }
-
+  const save = async () => {
+    const problem = !record.name ? "Enter the item's name."
+      : !record.sku ? "Enter an item code. It can be anything short that you will recognise."
+        : !Number.isFinite(record.price) || record.price < 0 ? "Enter a price of zero or more."
+          : !vat ? "Choose the VAT type."
+            : service && !(/^\d{4}$/.test(record.isic_code ?? "") && record.service_category) ? "Choose what NRS calls this service."
+              : null;
+    if (problem) return void toast.error(problem);
     try {
-      const productData = {
-        name: trimmedName,
-        sku: trimmedSku,
-        category: category.trim() || null,
-        description: description.trim() || null,
-        unit: unit.trim() || "Bag",
-        price,
-        tax_rate: normalizedTaxRate,
-        active,
-        unit_code: normalizedUnitCode,
-        tax_category: normalizedTaxCategory,
-        item_type: itemType,
-        item_classification_code: itemType === "goods" ? (hsnCode.trim() || null) : null,
-        hsn_code: itemType === "goods" ? (hsnCode.trim() || null) : null,
-        product_category: itemType === "goods" ? (productCategory.trim() || null) : null,
-        isic_code: itemType === "service" ? isicCode.trim() : null,
-        service_category: itemType === "service" ? serviceCategory.trim() : null,
-      };
-
-      if (isEdit && id) {
-        await updateMut.mutateAsync({
-          id,
-          ...productData,
-        });
-
-        toast.success("Product updated");
-      } else {
-        await createMut.mutateAsync(productData);
-
-        toast.success("Product created");
-      }
-
+      if (isEdit && id) await update.mutateAsync({ id, ...record });
+      else await create.mutateAsync(record);
+      toast.success(isEdit ? "Item updated" : "Item added");
       navigate("/app/products");
-    } catch (e: unknown) {
-      const err =
-        e instanceof Error
-          ? e
-          : new Error("Failed to save product");
-
-      toast.error(
-        err.message || "Failed to save product",
-      );
+    } catch (error) {
+      const message = (error as { message?: string })?.message ?? "";
+      toast.error("The item wasn't saved", { description: message.includes("company_id_sku") ? `Another item already uses the code ${record.sku}.` : message || undefined });
     }
   };
 
-  const previewTotal =
-    price +
-    Math.round((price * taxRate) / 100);
+  const header = (ready: boolean) => (
+    <PageHeader title={isEdit ? "Edit product or service" : "Add product or service"}
+      description={isEdit ? "Changes apply to new invoices. Invoices already made stay as they were." : "Set it up once. Every invoice then fills itself in."}
+      actions={<>
+        <Button variant="outline" asChild><Link to="/app/products">Cancel</Link></Button>
+        {ready && <Button onClick={save} disabled={saving} className="gap-2">{saving && <Loader2 className="h-4 w-4 animate-spin" />}{isEdit ? "Save changes" : "Save item"}</Button>}
+      </>} />
+  );
 
-  const saving =
-    createMut.isPending || updateMut.isPending;
-
-  if (isEdit && isLoading) {
+  if (isEdit && !existing) {
     return (
-      <div className="p-6 text-sm text-muted-foreground">
-        Loading product…
+      <div>
+        {header(false)}
+        <div className="p-4 md:px-8 md:py-6">
+          <Card>{isLoading ? <p className="flex items-center justify-center py-20 text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading item…</p>
+            : isError ? <LoadError subject="this item" onRetry={() => void refetch()} retrying={isFetching} />
+              : <p className="py-20 text-center text-muted-foreground">This item no longer exists.</p>}</Card>
+        </div>
       </div>
     );
   }
 
   return (
     <div>
-      <PageHeader
-        title={title}
-        description={pageDescription}
-        breadcrumbs={[
-          { label: "Products" },
-          { label: isEdit ? "Edit" : "New" },
-        ]}
-        actions={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              asChild
-              className="gap-1.5"
-            >
-              <Link to="/app/products">
-                <ArrowLeft className="h-4 w-4" />
-                Cancel
-              </Link>
-            </Button>
-
-            <Button
-              size="sm"
-              onClick={handleSave}
-              disabled={saving}
-              className="gap-1.5"
-            >
-              <Save className="h-4 w-4" />
-              {isEdit
-                ? "Save changes"
-                : "Create product"}
-            </Button>
-          </>
-        }
-      />
-
-      <div className="grid gap-6 p-6 lg:grid-cols-3">
-        {/* ============================== MAIN COLUMN ============================== */}
-        <div className="space-y-6 lg:col-span-2">
-          {/* ----- Basic info ----- */}
-          <SectionCard
-            icon={Package}
-            title="Item details"
-            description="Identify the product or service in your catalog."
-          >
-            <div className="grid gap-5 md:grid-cols-2">
-              <Field label="Item name" required>
-                <Input
-                  value={name}
-                  onChange={(e) =>
-                    setName(e.target.value)
-                  }
-                  placeholder="e.g. Premium Parboiled Rice 50kg"
-                />
-              </Field>
-
-              <Field label="SKU" required>
-                <div className="relative">
-                  <Hash className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-
-                  <Input
-                    value={sku}
-                    onChange={(e) =>
-                      setSku(e.target.value)
-                    }
-                    placeholder="e.g. SF-RICE-50"
-                    className="pl-9 font-mono"
-                  />
-                </div>
-
-                <FieldHint>
-                  Unique stock-keeping identifier.
-                </FieldHint>
-              </Field>
-
-              <Field label="Category">
-                <div className="relative">
-                  <Tag className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-
-                  <Input
-                    value={category}
-                    onChange={(e) =>
-                      setCategory(e.target.value)
-                    }
-                    placeholder="e.g. Grains"
-                    className="pl-9"
-                  />
-                </div>
-              </Field>
-
-              <Field label="Unit of measure">
-                <Select
-                  value={unit}
-                  onValueChange={setUnit}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-
-                  <SelectContent>
-                    <SelectItem value="Bag">
-                      Bag
-                    </SelectItem>
-
-                    <SelectItem value="Carton">
-                      Carton
-                    </SelectItem>
-
-                    <SelectItem value="Jerry can">
-                      Jerry can
-                    </SelectItem>
-
-                    <SelectItem value="Trip">
-                      Trip
-                    </SelectItem>
-
-                    <SelectItem value="Hour">
-                      Hour
-                    </SelectItem>
-
-                    <SelectItem value="Piece">
-                      Piece
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <FieldHint>For your own lists. NRS receives the NRS unit below.</FieldHint>
-              </Field>
-
-              <Field label="NRS item type" required>
-                <Select value={itemType} onValueChange={(value) => {
-                  const nextItemType = value === "service" ? "service" : "goods";
-                  setItemType(nextItemType);
-                  setClassificationCode("");
-                  setHsnCode("");
-                  setProductCategory("");
-                  setIsicCode("");
-                  setServiceCategory("");
-                }}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="goods">Goods</SelectItem>
-                    <SelectItem value="service">Service</SelectItem>
-                  </SelectContent>
-                </Select>
-                <FieldHint>Choose the classification route required by NRS.</FieldHint>
-              </Field>
-
-              <Field label={itemType === "service" ? "NRS ISIC code" : "NRS HSN code"} required>
-                <NrsCodePicker
-                  label={itemType === "service" ? "NRS ISIC code" : "NRS HSN code"}
-                  value={classificationCode}
-                  options={classificationOptions}
-                  placeholder={itemType === "service" ? "Choose a service code" : "Choose a product code"}
-                  className="font-mono"
-                  onSelect={(option) => {
-                    setClassificationCode(option.code);
-                    if (itemType === "service") {
-                      setIsicCode(option.code);
-                      setServiceCategory(option.label);
-                    } else {
-                      setHsnCode(option.code);
-                      setProductCategory(option.label);
-                    }
-                    if (option.metadata) {
-                      const metadata = option.metadata as Record<string, unknown>;
-                      const normalizedMetadataCategory = normalizeTaxCategory(metadata.tax_category ?? metadata.tax_code ?? metadata.default_tax_code ?? metadata.default_tax_category);
-                      if (normalizedMetadataCategory) setTaxCategory(normalizedMetadataCategory);
-                      const normalizedMetadataRate = normalizeTaxRate(metadata.tax_rate ?? metadata.default_tax_rate);
-                      if (normalizedMetadataRate !== null) setTaxRate(normalizedMetadataRate);
-                    }
-                  }}
-                />
-                <FieldHint>{itemType === "service" ? "Choose from the NRS services-codes resource. ISIC must contain exactly four digits." : "Choose from the NRS hs-codes resource."}</FieldHint>
-              </Field>
-
-              <Field label={itemType === "service" ? "Service category" : "Product category"} required>
-                <Input maxLength={255} value={itemType === "service" ? serviceCategory : productCategory}
-                  onChange={(e) => itemType === "service" ? setServiceCategory(e.target.value) : setProductCategory(e.target.value)}
-                  placeholder={itemType === "service" ? "Describe the service category" : "Describe the goods category"} />
-                <FieldHint>Required by NRS; maximum 255 characters.</FieldHint>
-              </Field>
+      {header(true)}
+      <div className="grid items-start gap-5 p-4 md:px-8 md:py-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-5">
+          <FormSection title="What are you selling?">
+            <ChoiceCards label="Goods or service" value={draft.item_type} onChange={(item_type) => change({ item_type, code: "", codeName: "" })} choices={[
+              { value: "goods", title: "Goods", text: "Something you hand over", icon: Package },
+              { value: "service", title: "Service", text: "Work you do for someone", icon: Wrench },
+            ]} />
+            <div className="mt-5 grid gap-5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+              <FormField label="Name">{(fieldId) => <Input id={fieldId} value={draft.name} onChange={(event) => change({ name: event.target.value })} placeholder={service ? "e.g. Delivery within Lagos" : "e.g. Long grain rice, 50kg"} className="h-11 bg-card" />}</FormField>
+              <FormField label="Your item code">{(fieldId) => <Input id={fieldId} value={draft.sku} onChange={(event) => change({ sku: event.target.value })} placeholder={service ? "e.g. DEL-LAG" : "e.g. RICE-50"} className="h-11 bg-card" />}</FormField>
             </div>
-          </SectionCard>
+          </FormSection>
 
-          {/* ----- Pricing ----- */}
-          <SectionCard
-            icon={Wallet}
-            title="Pricing & tax"
-            description="How this item is billed on invoices."
-          >
-            <div className="grid gap-5 md:grid-cols-2">
-              <Field
-                label="Unit price (NGN)"
-                required
-              >
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground">
-                    ₦
-                  </span>
+          <FormSection title="What does NRS call it?" note="Type an everyday word. We search the official NRS list for you.">
+            <NrsCodeSearch key={draft.item_type} label="Search the NRS list" value={draft.code} category={draft.codeName} options={list.data ?? []} loading={list.isLoading} onSelect={chooseCode} />
+          </FormSection>
 
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={price}
-                    onChange={(e) =>
-                      setPrice(
-                        Number(e.target.value),
-                      )
-                    }
-                    placeholder="0"
-                    className="pl-7 tabular-nums"
-                  />
-                </div>
-              </Field>
-
-              <Field label="Tax rate (%)" required>
-                <div className="relative">
-                  <Percent className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-
-                  <Input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.1"
-                    value={taxRate}
-                    onChange={(e) =>
-                      setTaxRate(
-                        Number(e.target.value),
-                      )
-                    }
-                    className="pl-9 tabular-nums"
-                  />
-                </div>
-
-                <FieldHint>
-                  Standard Nigerian VAT is 7.5%.
-                </FieldHint>
-              </Field>
-
-              <Field label="NRS unit" required>
-                <NrsCodePicker
-                  label="NRS unit"
-                  value={unitCode}
-                  text={unitText(unitCodes, unitCode)}
-                  options={unitCodes}
-                  placeholder="Choose a unit"
-                  onSelect={(option) => setUnitCode(option.code)}
-                />
-                <FieldHint>Sent to NRS on every invoice.</FieldHint>
-              </Field>
-
-              <Field label="Tax category">
-                <Select
-                  value={taxCategory}
-                  onValueChange={(value) => {
-                    const normalized =
-                      normalizeTaxCategory(value);
-
-                    if (normalized) {
-                      setTaxCategory(normalized);
-                    }
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-
-                  <SelectContent>
-                    {taxCategories.map((option) => (
-                      <SelectItem
-                        key={option.code}
-                        value={option.code}
-                      >
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <FieldHint>
-                  Only S, Z, E, or O can be stored.
-                </FieldHint>
-              </Field>
-            </div>
-
-            <div className="mt-5 flex items-center justify-between rounded-lg border border-border bg-muted/30 px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <Box className="h-4 w-4 text-muted-foreground" />
-
-                <div>
-                  <p className="text-xs font-medium text-foreground">
-                    Active in catalog
-                  </p>
-
-                  <p className="text-[11px] text-muted-foreground">
-                    Inactive items can't be added to
-                    new invoices.
-                  </p>
-                </div>
-              </div>
-
-              <Switch
-                checked={active}
-                onCheckedChange={setActive}
-              />
-            </div>
-          </SectionCard>
-
-          {/* ----- Description ----- */}
-          <SectionCard
-            icon={StickyNote}
-            title="Description"
-            description="Optional details shown on invoice line items."
-          >
-            <Field label="Item description">
-              <Textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="A short description that appears under the item name on invoices…"
-                rows={4}
-                className="resize-none"
-              />
-            </Field>
-          </SectionCard>
-        </div>
-
-        {/* ============================== SIDEBAR (sticky) ============================== */}
-        <div className="space-y-6">
-          <div className="sticky top-20 space-y-6">
-            {/* Summary */}
-            <Card className="overflow-hidden border-border shadow-elegant">
-              <div className="flex items-center justify-between border-b border-border bg-muted/30 px-5 py-3">
-                <h2 className="text-sm font-semibold">
-                  {isEdit
-                    ? "Item summary"
-                    : "New item"}
-                </h2>
-
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {isEdit
-                    ? "Editing"
-                    : "Draft"}
-                </span>
-              </div>
-
-              {isEdit && existing ? (
-                <>
-                  <div className="space-y-3 px-5 py-4 text-sm">
-                    <SummaryRow
-                      label="Unit price"
-                      value={formatNGN(price)}
-                    />
-
-                    <SummaryRow
-                      label={`VAT (${taxRate}%)`}
-                      value={formatNGN(
-                        Math.round(
-                          (price * taxRate) / 100,
-                        ),
-                      )}
-                    />
+          <FormSection title="Price and VAT">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <FormField label="Price before VAT">
+                {(fieldId) => (
+                  <div className="relative">
+                    <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">₦</span>
+                    <Input id={fieldId} type="number" inputMode="decimal" min="0" step="0.01" value={draft.price} onChange={(event) => change({ price: event.target.value })} placeholder="0.00" className="h-11 bg-card pl-8 tabular-nums" />
                   </div>
-
-                  <div className="border-t border-border bg-gradient-to-br from-primary/5 to-primary/10 px-5 py-4">
-                    <div className="flex items-baseline justify-between">
-                      <div>
-                        <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                          Billed total
-                        </p>
-
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          Per {unit.toLowerCase()}
-                        </p>
-                      </div>
-
-                      <p className="text-2xl font-semibold tabular-nums text-foreground">
-                        {formatNGN(previewTotal)}
-                      </p>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="space-y-2 px-5 py-4 text-sm text-muted-foreground">
-                  <p>
-                    Fill in the details on the left
-                    to add this item to your catalog.
-                  </p>
-
-                  <p className="text-xs">
-                    Active items will be available
-                    when creating invoices.
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-2 border-t border-border p-4">
-                <Button
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="w-full gap-1.5"
-                  size="sm"
-                >
-                  <Save className="h-4 w-4" />
-
-                  {isEdit
-                    ? "Save changes"
-                    : "Create product"}
-                </Button>
-
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  asChild
-                  className="w-full gap-1.5 text-muted-foreground"
-                >
-                  <Link to="/app/products">
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                    Back to products
-                  </Link>
-                </Button>
+                )}
+              </FormField>
+              <div className="min-w-0 space-y-1.5">
+                <p className="text-sm font-medium">Sold by the</p>
+                <NrsCodePicker label="Sold by the" value={draft.unit_code} text={unitName} options={units} showCode={false} placeholder="Choose a unit" className="h-11 bg-card" onSelect={(option) => change({ unit_code: option.code, unit: option.label })} />
+                {oldUnit && <p className="text-sm text-muted-foreground">Your list says "{oldUnit}", but NRS gets "{unitName}". Choose the unit again to make them match.</p>}
               </div>
-            </Card>
+            </div>
+            <p className="mb-1.5 mt-5 text-sm font-medium">VAT</p>
+            <ChoiceCards<VatType> label="VAT" value={vat} onChange={(type) => change(vatPatch(type))} className="sm:grid-cols-3" choices={[
+              { value: "S", title: "Standard", text: `${vat === "S" ? draft.tax_rate : STANDARD_VAT_RATE}%` },
+              { value: "Z", title: "Zero rated", text: "0%" },
+              { value: "E", title: "Exempt", text: "No VAT" },
+            ]} />
+            {!vat && <p className="mt-2 text-sm font-medium text-amber-800 dark:text-amber-300">This item was saved as "Out of scope", which NRS doesn't accept. Choose one of these.</p>}
+          </FormSection>
 
-            {/* Tips */}
-            <Card className="p-5 shadow-elegant-sm">
-              <div className="mb-4 flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-success" />
+          <FormSection title="More details" note="All optional.">
+            <div className="grid gap-5">
+              <FormField label="Words for the invoice" hint="Printed instead of the name when you fill this in.">{(fieldId) => <Textarea id={fieldId} rows={2} value={draft.description} onChange={(event) => change({ description: event.target.value })} placeholder="e.g. Premium parboiled rice, 50kg bag" className="resize-none bg-card" />}</FormField>
+              <FormField label="Your own group" hint="Helps you filter your list. NRS doesn't see it." className="sm:max-w-sm">{(fieldId) => <Input id={fieldId} value={draft.category} onChange={(event) => change({ category: event.target.value })} placeholder="e.g. Grains" className="h-11 bg-card" />}</FormField>
+              <label className="flex items-center justify-between gap-4 rounded-xl bg-muted/50 p-4 text-sm">
+                <span><span className="block font-medium">Active</span><span className="text-muted-foreground">Switch off to stop offering it on new invoices.</span></span>
+                <Switch checked={draft.active} onCheckedChange={(active) => change({ active })} />
+              </label>
+            </div>
+          </FormSection>
+        </div>
 
-                <h2 className="text-sm font-semibold">
-                  Catalog tips
-                </h2>
-              </div>
-
-              <ul className="space-y-2.5 text-sm">
-                <CheckRow label="Use unique, scannable SKUs" />
-                <CheckRow label="Match tax rate to product class" />
-                <CheckRow label="Keep descriptions concise" />
-              </ul>
-            </Card>
-          </div>
+        <div className="space-y-5 xl:sticky xl:top-4">
+          <Card className="panel-in border-0 bg-gradient-brand p-6 text-white shadow-elegant-lg">
+            <p className="text-sm text-white/90">Your customer pays</p>
+            <p className="mt-1 break-words text-3xl font-semibold tracking-tight"><CountUp value={each.total} format={(value) => formatCurrency(value.toFixed(2))} /></p>
+            <p className="text-sm text-white/90">{unitName && unitName !== "Each" ? `for each ${unitName.toLowerCase()}` : "for each one"}</p>
+            <dl className="mt-5 space-y-2 border-t border-white/25 pt-4 text-sm">
+              <div className="flex justify-between gap-3"><dt>Price</dt><dd className="tabular-nums">{formatCurrency(each.net.toFixed(2))}</dd></div>
+              <div className="flex justify-between gap-3"><dt>{vat === "S" ? `VAT ${draft.tax_rate}%` : `VAT (${vatText(draft.tax_category, 0).toLowerCase()})`}</dt><dd className="tabular-nums">{formatCurrency(each.tax.toFixed(2))}</dd></div>
+            </dl>
+          </Card>
+          <ReadyCard rows={productChecks(record)} note={(ready) => ready ? "This item can go on any invoice." : service ? "Choose the NRS code to save this service." : "You can save now, but it needs all of this before it can go on an invoice."} />
         </div>
       </div>
     </div>
-  );
-}
-
-/* ----------------------------- Helper components ----------------------------- */
-
-function SectionCard({
-  icon: Icon,
-  title,
-  description,
-  children,
-}: {
-  icon: typeof Package;
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card className="overflow-hidden shadow-elegant-sm">
-      <div className="flex items-start justify-between gap-4 border-b border-border bg-muted/20 px-5 py-4">
-        <div className="flex items-start gap-3">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-            <Icon className="h-4 w-4" />
-          </span>
-
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">
-              {title}
-            </h2>
-
-            {description && (
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {description}
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="p-5">
-        {children}
-      </div>
-    </Card>
-  );
-}
-
-function Field({
-  label,
-  required,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-foreground">
-        {label}
-
-        {required && (
-          <span className="ml-0.5 text-destructive">
-            *
-          </span>
-        )}
-      </Label>
-
-      {children}
-    </div>
-  );
-}
-
-function FieldHint({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-      <Info className="h-3 w-3" />
-      {children}
-    </p>
-  );
-}
-
-function SummaryRow({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-muted-foreground">
-        {label}
-      </span>
-
-      <span className="font-medium text-foreground tabular-nums">
-        {value}
-      </span>
-    </div>
-  );
-}
-
-function CheckRow({
-  label,
-}: {
-  label: string;
-}) {
-  return (
-    <li className="flex items-center gap-2.5">
-      <span
-        className={cn(
-          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-info/15 text-info",
-        )}
-      >
-        <Info className="h-3 w-3" />
-      </span>
-
-      <span className="text-sm text-foreground">
-        {label}
-      </span>
-    </li>
   );
 }

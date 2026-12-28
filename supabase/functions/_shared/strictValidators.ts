@@ -41,7 +41,8 @@ function isRealDate(value: unknown): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function checkParty(source: AnyRow | null, field: string, label: string): StrictIssue[] {
+/** Exported so the customer pages show what is missing with these same rules. */
+export function checkParty(source: AnyRow | null, field: string, label: string): StrictIssue[] {
   const issues: StrictIssue[] = [];
   const tin = partyTin(source);
   if (!tin) issues.push(e(`${field}.tin`, "TIN_REQUIRED", `${label} TIN is missing.`));
@@ -68,7 +69,8 @@ function checkParty(source: AnyRow | null, field: string, label: string): Strict
   return issues;
 }
 
-function checkLine(line: AnyRow, index: number): StrictIssue[] {
+/** Exported so the product pages show what is missing with these same rules. */
+export function checkLine(line: AnyRow, index: number): StrictIssue[] {
   const issues: StrictIssue[] = [];
   const add = (field: string, code: string, message: string) =>
     issues.push(e(`line[${index}].${field}`, code, `Line ${index + 1}: ${message}`));

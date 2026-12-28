@@ -24,7 +24,20 @@ import { moduleIcon } from "@/lib/crm/moduleIcons";
 import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
-type Item = { title: string; url: string; icon: LucideIcon; end?: boolean };
+/** Menu icon colours, dark enough to read on the white menu. The open page's icon is white on the blue highlight. */
+const TONES = {
+  blue: "text-blue-600 dark:text-blue-400",
+  green: "text-emerald-600 dark:text-emerald-400",
+  amber: "text-amber-600 dark:text-amber-400",
+  violet: "text-violet-600 dark:text-violet-400",
+  rose: "text-rose-600 dark:text-rose-400",
+  cyan: "text-cyan-600 dark:text-cyan-400",
+  orange: "text-orange-600 dark:text-orange-400",
+  pink: "text-fuchsia-600 dark:text-fuchsia-400",
+  lime: "text-lime-700 dark:text-lime-400",
+};
+
+type Item = { title: string; url: string; icon: LucideIcon; tone: string; end?: boolean };
 type Folder = { title: string; items: Item[] };
 
 const FOLDERS_KEY = "tsflow-sidebar-folders";
@@ -77,46 +90,46 @@ export function TenantSidebar() {
   const canManagePipelines = Boolean(crmAccess?.canManagePipelines);
 
   const globalItems: Item[] = [
-    { title: "Home", url: "/app/dashboard", icon: Home },
-    ...(canAccessCrm ? [{ title: "Activities", url: "/app/crm/activities", icon: CalendarCheck2 }] : []),
-    { title: "Reports", url: "/app/reports", icon: LineChart },
-    ...(canManageTeam ? [{ title: "Team", url: "/app/team", icon: UserCog }] : []),
-    { title: "Audit Logs", url: "/app/audit-logs", icon: ScrollText },
+    { title: "Home", url: "/app/dashboard", icon: Home, tone: TONES.blue },
+    ...(canAccessCrm ? [{ title: "Activities", url: "/app/crm/activities", icon: CalendarCheck2, tone: TONES.green }] : []),
+    { title: "Reports", url: "/app/reports", icon: LineChart, tone: TONES.amber },
+    ...(canManageTeam ? [{ title: "Team", url: "/app/team", icon: UserCog, tone: TONES.violet }] : []),
+    { title: "Audit Logs", url: "/app/audit-logs", icon: ScrollText, tone: TONES.rose },
   ];
 
   const folders: Folder[] = [
     ...(canAccessCrm ? [{
       title: "Sales",
       items: [
-        { title: "Overview", url: "/app/crm", icon: LayoutDashboard, end: true },
-        { title: "Leads", url: "/app/crm/leads", icon: UserPlus },
-        { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound },
-        { title: "Accounts", url: "/app/crm/accounts", icon: Building2 },
-        { title: "Deals", url: "/app/crm/deals", icon: Handshake },
-        ...visibleModules.map((module) => ({ title: module.label, url: modulePath(module.module_key), icon: moduleIcon(module.icon) })),
-        { title: "Sales Reports", url: "/app/crm/reports", icon: BarChart3 },
-        ...(crmAccess?.canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package }] : []),
+        { title: "Overview", url: "/app/crm", icon: LayoutDashboard, tone: TONES.blue, end: true },
+        { title: "Leads", url: "/app/crm/leads", icon: UserPlus, tone: TONES.amber },
+        { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, tone: TONES.green },
+        { title: "Accounts", url: "/app/crm/accounts", icon: Building2, tone: TONES.violet },
+        { title: "Deals", url: "/app/crm/deals", icon: Handshake, tone: TONES.rose },
+        ...visibleModules.map((module) => ({ title: module.label, url: modulePath(module.module_key), icon: moduleIcon(module.icon), tone: TONES.lime })),
+        { title: "Sales Reports", url: "/app/crm/reports", icon: BarChart3, tone: TONES.cyan },
+        ...(crmAccess?.canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, tone: TONES.orange }] : []),
         // Administrators reach these from Setup; everyone else still needs a way in.
-        ...(canManagePipelines && !canOpenSetup ? [{ title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch }] : []),
-        ...(!canOpenSetup ? [{ title: "Automation", url: "/app/crm/automation", icon: Workflow }] : []),
+        ...(canManagePipelines && !canOpenSetup ? [{ title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch, tone: TONES.lime }] : []),
+        ...(!canOpenSetup ? [{ title: "Automation", url: "/app/crm/automation", icon: Workflow, tone: TONES.pink }] : []),
       ],
     }] : []),
     {
       title: "Invoicing",
       items: [
-        { title: "Invoices", url: "/app/invoices", icon: FileText },
-        { title: "Customers", url: "/app/customers", icon: Users },
-        { title: "Products", url: "/app/products", icon: Package },
+        { title: "Invoices", url: "/app/invoices", icon: FileText, tone: TONES.blue },
+        { title: "Customers", url: "/app/customers", icon: Users, tone: TONES.green },
+        { title: "Products", url: "/app/products", icon: Package, tone: TONES.orange },
       ],
     },
     ...(canAccessAccounting && accountingOn ? [{
       title: "Accounting",
       items: [
-        { title: "Waiting list", url: "/app/accounting/waiting", icon: Hourglass },
-        { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen },
-        { title: "Journal entries", url: "/app/accounting/journals", icon: BookOpenCheck },
-        { title: "Financial reports", url: "/app/accounting/reports", icon: PieChart },
-        { title: "Accounting setup", url: "/app/accounting/setup", icon: Landmark },
+        { title: "Waiting list", url: "/app/accounting/waiting", icon: Hourglass, tone: TONES.amber },
+        { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen, tone: TONES.violet },
+        { title: "Journal entries", url: "/app/accounting/journals", icon: BookOpenCheck, tone: TONES.green },
+        { title: "Financial reports", url: "/app/accounting/reports", icon: PieChart, tone: TONES.cyan },
+        { title: "Accounting setup", url: "/app/accounting/setup", icon: Landmark, tone: TONES.rose },
       ],
     }] : []),
   ];
@@ -161,7 +174,7 @@ export function TenantSidebar() {
             className="relative flex items-center gap-3 rounded-md text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-transparent data-[active=true]:text-sidebar-primary-foreground data-[active=true]:hover:bg-transparent"
             activeClassName="font-medium"
           >
-            <item.icon aria-hidden="true" className={cn("h-4 w-4 shrink-0", active ? "text-sidebar-primary-foreground" : "text-sidebar-foreground/80")} />
+            <item.icon aria-hidden="true" className={cn("h-[1.125rem] w-[1.125rem] shrink-0 fill-current [fill-opacity:0.14]", active ? "text-sidebar-primary-foreground" : item.tone)} />
             <span>{item.title}</span>
           </NavLink>
         </SidebarMenuButton>

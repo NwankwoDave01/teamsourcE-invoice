@@ -1,572 +1,110 @@
 import { useEffect, useState } from "react";
-import {
-  ArrowLeft,
-  Building2,
-  Hash,
-  Info,
-  Loader2,
-  Mail,
-  MapPin,
-  Phone,
-  Save,
-  ShieldCheck,
-  StickyNote,
-  UserCheck,
-} from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
+import { CustomerFields } from "@/components/customers/CustomerFields";
+import { ReadyCard } from "@/components/nrs/Readiness";
+import { FormField, FormSection } from "@/components/shared/FormParts";
+import { LoadError } from "@/components/shared/LoadError";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  useCustomer,
-  useCreateCustomer,
-  useUpdateCustomer,
-  useInvoices,
-  type DBCustomer,
-} from "@/hooks/useCompanyData";
-import { NrsPlaceFields } from "@/components/nrs/NrsPlaceFields";
+import { useCreateCustomer, useCustomer, useCustomers, useInvoices, useUpdateCustomer, type DBCustomer } from "@/hooks/useCompanyData";
+import { customerRecord, customerSaveProblem, draftFromCustomer, emptyCustomer, type CustomerDraft } from "@/lib/customerDraft";
+import { customerMoney } from "@/lib/customerMoney";
 import { formatNGN } from "@/lib/format";
-import { cn } from "@/lib/utils";
-import { toast } from "sonner";
+import { customerChecks, isConsumer } from "@/lib/nrs/readiness";
 
-interface CustomerFormProps {
-  mode: "create" | "edit";
-}
-
-type FormState = {
-  name: string;
-  tin: string;
-  status: "Active" | "Invited" | "Disabled";
-  city: string;
-  email: string;
-  phone: string;
-  buyer_type: "business" | "individual" | "government" | "foreign";
-  rc_number: string;
-  address_line1: string;
-  address_line2: string;
-  state: string;
-  lga: string;
-  postcode: string;
-  country_code: string;
-  notes: string;
-};
-
-export default function CustomerForm({ mode }: CustomerFormProps) {
+export default function CustomerForm({ mode }: { mode: "create" | "edit" }) {
   const navigate = useNavigate();
   const { id } = useParams();
   const isEdit = mode === "edit";
-  const { data: existing, isLoading } = useCustomer(isEdit ? id : undefined);
-  const { data: invoices = [] } = useInvoices();
+  const { data: existing, isLoading, isError, isFetching, refetch } = useCustomer(isEdit ? id : undefined);
+  const { data: customers = [] } = useCustomers();
+  const { data: invoices } = useInvoices();
   const create = useCreateCustomer();
   const update = useUpdateCustomer();
-  
-  const [regMode, setRegMode] = useState<"tin" | "cac">("tin");
-
-  const [form, setForm] = useState<FormState>({
-    name: "", tin: "", status: "Active", city: "", email: "", phone: "",
-    buyer_type: "business", rc_number: "", address_line1: "", address_line2: "",
-    state: "", lga: "", postcode: "", country_code: "NG", notes: "",
-  });
+  const saving = create.isPending || update.isPending;
+  const [draft, setDraft] = useState<CustomerDraft>(emptyCustomer);
+  const change = (patch: Partial<CustomerDraft>) => setDraft((current) => ({ ...current, ...patch }));
 
   useEffect(() => {
-    if (existing) {
-      const ex = existing as DBCustomer;
-      setForm({
-        name: existing.name,
-        tin: existing.tin ?? "",
-        status: (existing.status as "Active" | "Invited" | "Disabled") ?? "Active",
-        city: existing.city ?? "",
-        email: existing.email ?? "",
-        phone: existing.phone ?? "",
-        buyer_type: (ex.buyer_type as FormState["buyer_type"]) ?? "business",
-        rc_number: ex.rc_number ?? "",
-        address_line1: ex.address_line1 ?? "",
-        address_line2: ex.address_line2 ?? "",
-        state: ex.state ?? "",
-        lga: ex.lga ?? "",
-        postcode: ex.postcode ?? "",
-        country_code: ex.country_code ?? "NG",
-        notes: ex.notes ?? "",
-      });
-      
-      if (ex.rc_number && ex.rc_number.startsWith("RN-")) {
-        setRegMode("cac");
-      } else if (existing.tin) {
-        setRegMode("tin");
-      }
-    }
-  }, [existing]);
+    if (isEdit && existing) setDraft(draftFromCustomer(existing as DBCustomer));
+  }, [isEdit, existing]);
 
-  // NRS does not ask for a consumer's TIN or address.
-  const consumer = form.buyer_type === "individual";
+  const record = customerRecord(draft);
+  const money = isEdit && id && invoices ? customerMoney(invoices, new Date()).get(id) ?? { count: 0, owed: 0, otherCurrency: false } : null;
 
-  const set = <K extends keyof FormState>(k: K) => (v: FormState[K]) => setForm({ ...form, [k]: v });
-
-  const title = isEdit ? "Edit customer" : "Add customer";
-  const description = isEdit
-    ? "Update billing and contact details for this customer."
-    : "Create a new customer to start issuing invoices.";
-
-  const handleSave = async () => {
-    if (!form.name.trim()) {
-      toast.error("Customer name is required");
-      return;
-    }
+  const save = async () => {
+    const problem = customerSaveProblem(draft);
+    if (problem) return void toast.error(problem);
     try {
-      const payload = {
-        ...form,
-        notes: form.notes.trim() || null,
-      };
-      if (regMode === "cac") {
-        payload.tin = "";
-        if (payload.rc_number && !payload.rc_number.startsWith("RN-")) {
-          payload.rc_number = `RN-${payload.rc_number}`;
-        }
-      } else {
-        if (!payload.tin.trim() && !consumer) {
-          toast.error("Enter the customer's TIN, or use their CAC number");
-          return;
-        }
-      }
-
-      if (isEdit && id) {
-        await update.mutateAsync({ id, ...(payload as Partial<DBCustomer>) });
-      } else {
-        await create.mutateAsync({ ...(payload as Partial<DBCustomer> & { name: string }) });
-      }
-      toast.success(isEdit ? "Customer updated" : "Customer created");
+      if (isEdit && id) await update.mutateAsync({ id, ...record });
+      else await create.mutateAsync(record);
+      toast.success(isEdit ? "Customer updated" : "Customer added");
       navigate("/app/customers");
-    } catch (e: unknown) {
-      const err = e as Error;
-      toast.error("Save failed", { description: err.message });
+    } catch (error) {
+      toast.error("The customer wasn't saved", { description: error instanceof Error ? error.message : undefined });
     }
   };
 
-  // Stats for edit mode
-  const stats = (() => {
-    if (!isEdit || !id) return null;
-    let count = 0, outstanding = 0;
-    for (const inv of invoices) {
-      if (inv.customer_id === id) {
-        count += 1;
-        if (["Submitted", "Validated", "Approved", "Ready"].includes(inv.status)) {
-          outstanding += Number(inv.total);
-        }
-      }
-    }
-    return { count, outstanding };
-  })();
+  const header = (ready: boolean) => (
+    <PageHeader
+      title={isEdit ? "Edit customer" : "Add customer"}
+      description={isEdit ? "Changes apply to new invoices. Invoices already sent stay as they were." : "Choose the type first. We then ask only for what that type needs."}
+      actions={<>
+        <Button variant="outline" asChild><Link to="/app/customers">Cancel</Link></Button>
+        {ready && <Button onClick={save} disabled={saving} className="gap-2">{saving && <Loader2 className="h-4 w-4 animate-spin" />}{isEdit ? "Save changes" : "Save customer"}</Button>}
+      </>}
+    />
+  );
 
-  const saving = create.isPending || update.isPending;
+  if (isEdit && !existing) {
+    return (
+      <div>
+        {header(false)}
+        <div className="p-4 md:px-8 md:py-6">
+          <Card>{isLoading ? <p className="flex items-center justify-center py-20 text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading customer…</p>
+            : isError ? <LoadError subject="this customer" onRetry={() => void refetch()} retrying={isFetching} />
+              : <p className="py-20 text-center text-muted-foreground">This customer no longer exists.</p>}</Card>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
-      <PageHeader
-        title={title}
-        description={description}
-        breadcrumbs={[{ label: "Customers" }, { label: isEdit ? "Edit" : "New" }]}
-        actions={
-          <>
-            <Button variant="ghost" size="sm" asChild className="gap-1.5">
-              <Link to="/app/customers">
-                <ArrowLeft className="h-4 w-4" />
-                Cancel
-              </Link>
-            </Button>
-            <Button size="sm" onClick={handleSave} disabled={saving} className="gap-1.5">
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              {isEdit ? "Save changes" : "Create customer"}
-            </Button>
-          </>
-        }
-      />
-
-      {isEdit && isLoading ? (
-        <div className="flex items-center justify-center py-24 text-muted-foreground">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading customer…
-        </div>
-      ) : (
-      <div className="grid gap-6 p-6 lg:grid-cols-3">
-        {/* ============================== MAIN COLUMN ============================== */}
-        <div className="space-y-6 lg:col-span-2">
-          {/* ----- Business profile ----- */}
-          <SectionCard
-            icon={Building2}
-            title="Business profile"
-            description="Legal name and tax identification."
-          >
-            {/* Registration Mode Segmented Toggle */}
-            <div className="mb-6 flex rounded-md bg-muted p-1 max-w-md border border-border shadow-sm">
-              <button
-                type="button"
-                onClick={() => {
-                  setRegMode("tin");
-                  if (form.rc_number.startsWith("RN-")) {
-                    setForm(prev => ({ ...prev, rc_number: prev.rc_number.slice(3) }));
-                  }
-                }}
-                className={cn(
-                  "flex-1 rounded-[4px] py-1.5 text-xs font-semibold transition-all",
-                  regMode === "tin"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted-foreground/5"
-                )}
-              >
-                Use Corporate TIN
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRegMode("cac");
-                  setForm(prev => ({ ...prev, tin: "" }));
-                }}
-                className={cn(
-                  "flex-1 rounded-[4px] py-1.5 text-xs font-semibold transition-all",
-                  regMode === "cac"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted-foreground/5"
-                )}
-              >
-                Register via CAC Incorporation Number
-              </button>
-            </div>
-
-            <div className="grid gap-5 md:grid-cols-2">
-              <Field label="Customer name" required>
-                <Input
-                  value={form.name}
-                  onChange={(e) => set("name")(e.target.value)}
-                  placeholder="e.g. Adeola Ventures Ltd"
-                />
-              </Field>
-
-              <Field label="Tax Identification Number (TIN)" required={regMode === "tin" && !consumer}>
-                <div className="relative">
-                    <Hash className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={form.tin}
-                      onChange={(e) => {
-                        set("tin")(e.target.value);
-                      }}
-                      placeholder="NG-XXXXXXXX"
-                      className="pl-9 font-mono"
-                      disabled={regMode === "cac"}
-                    />
-                </div>
-                <FieldHint>
-                  {regMode === "cac"
-                    ? "TIN is disabled in CAC registration mode."
-                    : consumer
-                      ? "Optional for individuals."
-                      : "Sent to NRS with every invoice for this customer."}
-                </FieldHint>
-              </Field>
-
-              <Field label="Status">
-                <Select value={form.status} onValueChange={(v) => set("status")(v as FormState["status"])}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Active">Active</SelectItem>
-                    <SelectItem value="Disabled">Disabled</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-
-              <Field label="City">
-                <div className="relative">
-                  <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={form.city}
-                    onChange={(e) => set("city")(e.target.value)}
-                    placeholder="e.g. Lagos"
-                    className="pl-9"
-                  />
-                </div>
-              </Field>
-
-              <Field label="Buyer type">
-                <Select value={form.buyer_type} onValueChange={(v) => set("buyer_type")(v as FormState["buyer_type"])}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="business">Business</SelectItem>
-                    <SelectItem value="individual">Individual</SelectItem>
-                    <SelectItem value="government">Government</SelectItem>
-                    <SelectItem value="foreign">Foreign</SelectItem>
-                  </SelectContent>
-                </Select>
-                <FieldHint>Used for NRS B2B / B2C / B2G classification.</FieldHint>
-              </Field>
-
-              <Field label={regMode === "cac" ? "CAC Incorporation Number" : "RC number"}>
-                <div className="relative">
-                  <Hash className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={form.rc_number}
-                    onChange={(e) => set("rc_number")(e.target.value)}
-                    placeholder={regMode === "cac" ? "RN-XXXXXXX" : "RC-XXXXXXX"}
-                    className="pl-9 font-mono"
-                  />
-                </div>
-                {regMode === "cac" && (
-                  <FieldHint>Requires CAC incorporation number. Will be saved with 'RN-' prefix.</FieldHint>
-                )}
-              </Field>
-            </div>
-          </SectionCard>
-
-          {/* ----- Registered address ----- */}
-          <SectionCard
-            icon={MapPin}
-            title="Registered address"
-            description={consumer ? "Optional for individuals." : "NRS needs this for businesses and government bodies."}
-          >
-            <div className="grid gap-5 md:grid-cols-2">
-              <Field label="Address line 1">
-                <Input
-                  value={form.address_line1}
-                  onChange={(e) => set("address_line1")(e.target.value)}
-                  placeholder="Street address"
-                />
-              </Field>
-              <Field label="Address line 2">
-                <Input
-                  value={form.address_line2}
-                  onChange={(e) => set("address_line2")(e.target.value)}
-                  placeholder="Suite, building, floor (optional)"
-                />
-              </Field>
-              <NrsPlaceFields state={form.state} lga={form.lga} country={form.country_code}
-                onChange={(place) => setForm((prev) => ({ ...prev, ...place }))} />
-              <Field label="Postcode">
-                <Input
-                  value={form.postcode}
-                  onChange={(e) => set("postcode")(e.target.value)}
-                  placeholder="e.g. 100001"
-                />
-              </Field>
-              <Field label="Country code">
-                <Input
-                  value={form.country_code}
-                  onChange={(e) => set("country_code")(e.target.value.toUpperCase())}
-                  placeholder="NG"
-                  maxLength={2}
-                  className="font-mono uppercase"
-                />
-                <FieldHint>ISO 3166-1 alpha-2 (e.g. NG).</FieldHint>
-              </Field>
-            </div>
-          </SectionCard>
-
-          {/* ----- Contact ----- */}
-          <SectionCard
-            icon={UserCheck}
-            title="Primary contact"
-            description="Who should we send invoices and reminders to?"
-          >
-            <div className="grid gap-5 md:grid-cols-2">
-              <Field label="Email address">
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    type="email"
-                    value={form.email}
-                    onChange={(e) => set("email")(e.target.value)}
-                    placeholder="billing@company.com"
-                    className="pl-9"
-                  />
-                </div>
-              </Field>
-              <Field label="Phone number">
-                <div className="relative">
-                  <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={form.phone}
-                    onChange={(e) => set("phone")(e.target.value)}
-                    placeholder="+234 800 000 0000"
-                    className="pl-9"
-                  />
-                </div>
-              </Field>
-            </div>
-          </SectionCard>
-
-          {/* ----- Notes ----- */}
-          <SectionCard
-            icon={StickyNote}
-            title="Internal notes"
-            description="Only visible to your team — not shown on invoices."
-          >
-            <Field label="Notes">
-              <Textarea
-                value={form.notes}
-                onChange={(e) => set("notes")(e.target.value)}
-                placeholder="Payment preferences, key contacts, special arrangements…"
-                rows={4}
-                className="resize-none"
-              />
-            </Field>
-          </SectionCard>
-        </div>
-
-        {/* ============================== SIDEBAR (sticky) ============================== */}
-        <div className="space-y-6">
-          <div className="sticky top-20 space-y-6">
-            {/* Summary */}
-            <Card className="overflow-hidden border-border shadow-elegant">
-              <div className="flex items-center justify-between border-b border-border bg-muted/30 px-5 py-3">
-                <h2 className="text-sm font-semibold">
-                  {isEdit ? "Customer summary" : "New customer"}
-                </h2>
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {isEdit ? "Editing" : "Draft"}
-                </span>
-              </div>
-
-              {isEdit && existing ? (
-                <div className="space-y-3 px-5 py-4 text-sm">
-                  <SummaryRow label="Outstanding" value={formatNGN(stats?.outstanding ?? 0)} />
-                  <SummaryRow label="Invoices issued" value={String(stats?.count ?? 0)} />
-                  <SummaryRow label="Status" value={form.status} />
-                </div>
-              ) : (
-                <div className="space-y-2 px-5 py-4 text-sm text-muted-foreground">
-                  <p>Fill in the details on the left to register this customer.</p>
-                  <p className="text-xs">
-                    You'll be able to issue invoices to them right after saving.
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-2 border-t border-border p-4">
-                <Button onClick={handleSave} disabled={saving} className="w-full gap-1.5" size="sm">
-                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  {isEdit ? "Save changes" : "Create customer"}
-                </Button>
-                <Button variant="ghost" size="sm" asChild className="w-full gap-1.5 text-muted-foreground">
-                  <Link to="/app/customers">
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                    Back to customers
-                  </Link>
-                </Button>
-              </div>
-            </Card>
-
-            {/* Compliance */}
-            <Card className="p-5 shadow-elegant-sm">
-              <div className="mb-4 flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-success" />
-                <h2 className="text-sm font-semibold">Best practices</h2>
-              </div>
-              <ul className="space-y-2.5 text-sm">
-                <CheckRow label="Capture TIN before first invoice" />
-                <CheckRow label="Confirm billing email is monitored" />
-                <CheckRow label="Keep contact phone up to date" />
-              </ul>
-            </Card>
-          </div>
-        </div>
-      </div>
-      )}
-    </div>
-  );
-}
-
-/* ----------------------------- Helper components ----------------------------- */
-
-function SectionCard({
-  icon: Icon,
-  title,
-  description,
-  children,
-}: {
-  icon: typeof Building2;
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card className="overflow-hidden shadow-elegant-sm">
-      <div className="flex items-start justify-between gap-4 border-b border-border bg-muted/20 px-5 py-4">
-        <div className="flex items-start gap-3">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-            <Icon className="h-4 w-4" />
-          </span>
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-            {description && (
-              <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+      {header(true)}
+      <div className="grid items-start gap-5 p-4 md:px-8 md:py-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-5">
+          <CustomerFields draft={draft} onChange={change} customers={customers} ownId={isEdit ? id : undefined} />
+          <FormSection title="For your team" note="Customers never see this.">
+            <FormField label="Notes" optional>
+              {(fieldId) => <Textarea id={fieldId} rows={3} value={draft.notes} onChange={(event) => change({ notes: event.target.value })} placeholder="Payment habits, who to call, special arrangements" className="resize-none bg-card" />}
+            </FormField>
+            {isEdit && (
+              <label className="mt-5 flex items-center justify-between gap-4 rounded-xl bg-muted/50 p-4 text-sm">
+                <span><span className="block font-medium">Active customer</span><span className="text-muted-foreground">Switch off to mark that you no longer sell to them.</span></span>
+                <Switch checked={draft.status !== "Disabled"} onCheckedChange={(on) => change({ status: on ? "Active" : "Disabled" })} />
+              </label>
             )}
-          </div>
+          </FormSection>
+        </div>
+        <div className="space-y-5 xl:sticky xl:top-4">
+          {money && (
+            <Card className="panel-in border-0 bg-gradient-brand p-6 text-white shadow-elegant-lg">
+              <p className="text-sm text-white/90">Owes you</p>
+              <p className="mt-1 text-3xl font-semibold tracking-tight">{formatNGN(money.owed)}</p>
+              <p className="mt-1 text-sm text-white/90">{money.otherCurrency ? "Plus invoices in other currencies. " : ""}{money.count} {money.count === 1 ? "invoice" : "invoices"} so far</p>
+            </Card>
+          )}
+          <ReadyCard rows={customerChecks(record)} note={(ready) => ready
+            ? isConsumer(record) ? "You can invoice this person now." : "You can send this customer invoices through NRS."
+            : "You can save now and add the rest later. NRS needs all of it before you send an invoice."} />
         </div>
       </div>
-      <div className="p-5">{children}</div>
-    </Card>
-  );
-}
-
-function Field({
-  label,
-  required,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-foreground">
-        {label}
-        {required && <span className="ml-0.5 text-destructive">*</span>}
-      </Label>
-      {children}
     </div>
-  );
-}
-
-function FieldHint({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-      <Info className="h-3 w-3" />
-      {children}
-    </p>
-  );
-}
-
-function SummaryRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium text-foreground tabular-nums">{value}</span>
-    </div>
-  );
-}
-
-function CheckRow({ label }: { label: string }) {
-  return (
-    <li className="flex items-center gap-2.5">
-      <span
-        className={cn(
-          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-info/15 text-info",
-        )}
-      >
-        <Info className="h-3 w-3" />
-      </span>
-      <span className="text-sm text-foreground">{label}</span>
-    </li>
   );
 }

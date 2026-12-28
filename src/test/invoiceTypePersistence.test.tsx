@@ -4,6 +4,11 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CreateInvoice from "@/pages/tenant/CreateInvoice";
 
+global.ResizeObserver = class ResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 window.HTMLElement.prototype.hasPointerCapture = () => false;
 window.HTMLElement.prototype.setPointerCapture = () => {};
 window.HTMLElement.prototype.releasePointerCapture = () => {};
@@ -16,8 +21,11 @@ const invoiceMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/useCompanyData", () => ({
-  useCustomers: () => ({ data: [{ id: "customer-1", name: "Customer One" }] }),
-  useProducts: () => ({ data: [] }),
+  useCustomers: () => ({ data: [{ id: "customer-1", name: "Customer One", buyer_type: "business" }] }),
+  useProducts: () => ({ data: [{ id: "product-1", name: "Rice", sku: "RICE", price: 100, tax_rate: 7.5, tax_category: "S", unit_code: "EA", item_type: "goods", hsn_code: "1006.30", product_category: "Rice", active: true }] }),
+  useCurrentCompany: () => ({ data: null, refetch: vi.fn() }),
+  useCreateCustomer: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdateCustomer: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useInvoices: () => ({ data: [] }),
   useInvoice: () => ({ data: invoiceMocks.sourceInvoice, isLoading: false }),
   useCreateInvoice: () => ({ mutateAsync: invoiceMocks.createMutateAsync, isPending: false }),
@@ -61,9 +69,9 @@ function renderInvoice(path: string) {
 }
 
 async function saveDraft(editing = false) {
-  const description = screen.getByPlaceholderText("Description of goods or services *");
-  fireEvent.change(description, { target: { value: "Test line item" } });
-  fireEvent.click(screen.getAllByRole("button", { name: editing ? "Save changes" : "Save draft" })[0]);
+  fireEvent.focus(screen.getByLabelText("Add a product or service"));
+  fireEvent.click(await screen.findByText("Rice"));
+  fireEvent.click(screen.getByRole("button", { name: editing ? "Save changes" : "Save as draft" }));
   await waitFor(() => {
     expect(editing ? invoiceMocks.updateMutateAsync : invoiceMocks.createMutateAsync).toHaveBeenCalled();
   });
@@ -91,6 +99,8 @@ const sourceInvoice = (invoiceType: string) => ({
     unit_code: "EA",
     tax_category: "S",
     discount_amount: 0,
+    hsn_code: "1006.30",
+    product_category: "Rice",
   }],
 });
 
@@ -105,13 +115,42 @@ afterEach(() => {
   queryClient?.clear();
 });
 
-describe("invoice type selection and persistence", () => {
-  it("defaults new invoices to the displayed Commercial Invoice code 381", async () => {
+describe("what the invoice form decides for you", () => {
+  it("never picks a customer, and says so when saving", () => {
     renderInvoice("/app/invoices/new");
+    fireEvent.click(screen.getByRole("button", { name: "Create invoice" }));
+    expect(screen.getAllByRole("alert")[0]).toHaveTextContent("Choose a customer first.");
+    expect(invoiceMocks.createMutateAsync).not.toHaveBeenCalled();
+  });
 
-    await waitFor(() => expect(screen.getByText("Commercial Invoice")).toBeInTheDocument());
-    expect(screen.getByText("Invoice type").parentElement?.querySelector("[role=combobox]"))
-      .toHaveTextContent("Commercial Invoice");
+  it("keeps the type of sale and payment status saved on an invoice, and starts a copy as unpaid", async () => {
+    invoiceMocks.sourceInvoice = { ...sourceInvoice("381"), transaction_type: "G2B", nrs_payment_status: "PAID" };
+    renderInvoice("/app/invoices/source-invoice/edit");
+    await saveDraft(true);
+    expect(invoiceMocks.updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ transaction_type: "G2B", nrs_payment_status: "PAID" }));
+
+    cleanup();
+    renderInvoice("/app/invoices/new?duplicate=source-invoice");
+    await saveDraft();
+    expect(invoiceMocks.createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ transaction_type: "G2B", nrs_payment_status: "PENDING" }));
+  });
+
+  it("opens the item instead of saving when its NRS code is missing", async () => {
+    renderInvoice("/app/invoices/new?customer=customer-1");
+    const search = screen.getByLabelText("Add a product or service");
+    fireEvent.change(search, { target: { value: "Welding" } });
+    fireEvent.click(await screen.findByText('Add "Welding" for this invoice only'));
+    fireEvent.click(screen.getByRole("button", { name: "Create invoice" }));
+    expect(screen.getByRole("button", { name: "Choose the NRS code" })).toHaveAttribute("aria-expanded", "true");
+    expect(invoiceMocks.createMutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("invoice type selection and persistence", () => {
+  it("defaults new invoices to a sales invoice, code 381", async () => {
+    renderInvoice("/app/invoices/new?customer=customer-1");
+
+    expect(screen.getByRole("button", { name: "Sales invoice" })).toHaveAttribute("aria-pressed", "true");
 
     await saveDraft();
 
@@ -121,12 +160,9 @@ describe("invoice type selection and persistence", () => {
   });
 
   it("saves the displayed Credit Note as NRS code 380", async () => {
-    renderInvoice("/app/invoices/new");
+    renderInvoice("/app/invoices/new?customer=customer-1");
 
-    const trigger = screen.getByText("Invoice type").parentElement?.querySelector("[role=combobox]");
-    expect(trigger).not.toBeNull();
-    fireEvent.keyDown(trigger!, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "Credit Note" }));
+    fireEvent.click(screen.getByRole("button", { name: "Credit note" }));
 
     await saveDraft();
 
@@ -136,11 +172,10 @@ describe("invoice type selection and persistence", () => {
   });
 
   it("does not offer unsupported legacy catalogue code 325", async () => {
-    renderInvoice("/app/invoices/new");
+    renderInvoice("/app/invoices/new?customer=customer-1");
 
-    const trigger = screen.getByText("Invoice type").parentElement?.querySelector("[role=combobox]");
-    expect(trigger).not.toBeNull();
-    fireEvent.keyDown(trigger!, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: /More options/ }));
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Document type" }), { key: "Enter" });
 
     const proformaOption = await screen.findByRole("option", { name: "Proforma Invoice" });
     expect(screen.getAllByRole("option", { name: "Proforma Invoice" })).toHaveLength(1);
