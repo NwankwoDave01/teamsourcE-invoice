@@ -34,6 +34,7 @@ import {
   useInvoices,
   type DBCustomer,
 } from "@/hooks/useCompanyData";
+import { NrsPlaceFields } from "@/components/nrs/NrsPlaceFields";
 import { formatNGN } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -106,6 +107,9 @@ export default function CustomerForm({ mode }: CustomerFormProps) {
     }
   }, [existing]);
 
+  // NRS does not ask for a consumer's TIN or address.
+  const consumer = form.buyer_type === "individual";
+
   const set = <K extends keyof FormState>(k: K) => (v: FormState[K]) => setForm({ ...form, [k]: v });
 
   const title = isEdit ? "Edit customer" : "Add customer";
@@ -129,8 +133,8 @@ export default function CustomerForm({ mode }: CustomerFormProps) {
           payload.rc_number = `RN-${payload.rc_number}`;
         }
       } else {
-        if (!payload.tin.trim()) {
-          toast.error("Tax Identification Number (TIN) is required in TIN mode");
+        if (!payload.tin.trim() && !consumer) {
+          toast.error("Enter the customer's TIN, or use their CAC number");
           return;
         }
       }
@@ -246,7 +250,7 @@ export default function CustomerForm({ mode }: CustomerFormProps) {
                 />
               </Field>
 
-              <Field label="Tax Identification Number (TIN)" required={regMode === "tin"}>
+              <Field label="Tax Identification Number (TIN)" required={regMode === "tin" && !consumer}>
                 <div className="relative">
                     <Hash className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -262,7 +266,9 @@ export default function CustomerForm({ mode }: CustomerFormProps) {
                 <FieldHint>
                   {regMode === "cac"
                     ? "TIN is disabled in CAC registration mode."
-                    : "Used in the NRS invoice payload and validated during NRS invoice processing."}
+                    : consumer
+                      ? "Optional for individuals."
+                      : "Sent to NRS with every invoice for this customer."}
                 </FieldHint>
               </Field>
 
@@ -326,7 +332,7 @@ export default function CustomerForm({ mode }: CustomerFormProps) {
           <SectionCard
             icon={MapPin}
             title="Registered address"
-            description="Required by NRS for B2B and B2G transactions."
+            description={consumer ? "Optional for individuals." : "NRS needs this for businesses and government bodies."}
           >
             <div className="grid gap-5 md:grid-cols-2">
               <Field label="Address line 1">
@@ -343,20 +349,8 @@ export default function CustomerForm({ mode }: CustomerFormProps) {
                   placeholder="Suite, building, floor (optional)"
                 />
               </Field>
-              <Field label="State">
-                <Input
-                  value={form.state}
-                  onChange={(e) => set("state")(e.target.value)}
-                  placeholder="e.g. Lagos"
-                />
-              </Field>
-              <Field label="LGA">
-                <Input
-                  value={form.lga}
-                  onChange={(e) => set("lga")(e.target.value)}
-                  placeholder="Local Government Area"
-                />
-              </Field>
+              <NrsPlaceFields state={form.state} lga={form.lga} country={form.country_code}
+                onChange={(place) => setForm((prev) => ({ ...prev, ...place }))} />
               <Field label="Postcode">
                 <Input
                   value={form.postcode}

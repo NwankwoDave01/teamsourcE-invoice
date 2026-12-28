@@ -40,6 +40,9 @@ interface RpcArgs extends Record<string, unknown> {
   p_lines: Array<Record<string, unknown>>;
 }
 
+// The database refuses lines without an NRS code.
+const goods = { hsn_code: "9401.00", product_category: "Seats" };
+
 const dbMock = vi.hoisted(() => ({
   invoices: [] as MockInvoice[],
   invoiceLines: [] as MockInvoiceLine[],
@@ -203,6 +206,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
           qty: 2,
           unit_price: 50000,
           tax_rate: 7.5,
+          ...goods,
         },
       ],
     };
@@ -260,6 +264,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
           tax_rate: 7.5,
           unit_code: "EA",
           tax_category: "S",
+          ...goods,
         },
       ],
     });
@@ -301,7 +306,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
           customer_name: "Changed Name",
           issue_date: "2026-10-21",
           due_date: "2026-11-21",
-          lines: [{ description: "Some Item", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+          lines: [{ description: "Some Item", qty: 1, unit_price: 100, tax_rate: 7.5, ...goods }],
         }),
       ).rejects.toThrow(`Cannot edit invoice in '${status}' stage. External compliance processing has begun.`);
 
@@ -334,7 +339,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Customer",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "   ", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+        lines: [{ description: "   ", qty: 1, unit_price: 100, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Line description cannot be empty (item #1)");
 
@@ -346,7 +351,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Customer",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "Valid Description", qty: 0, unit_price: 100, tax_rate: 7.5 }],
+        lines: [{ description: "Valid Description", qty: 0, unit_price: 100, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Line quantity must be greater than zero (item #1)");
 
@@ -358,7 +363,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Customer",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "Valid Description", qty: 1, unit_price: -50, tax_rate: 7.5 }],
+        lines: [{ description: "Valid Description", qty: 1, unit_price: -50, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Line unit price cannot be negative (item #1)");
 
@@ -390,7 +395,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Attempted Cross-Tenant Update",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Invoice not found or access denied.");
 
@@ -487,7 +492,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
       customer_name: "Staff Draft Edit",
       issue_date: "2026-10-20",
       due_date: "2026-11-20",
-      lines: [{ description: "Staff Item", qty: 2, unit_price: 100, tax_rate: 7.5 }],
+      lines: [{ description: "Staff Item", qty: 2, unit_price: 100, tax_rate: 7.5, ...goods }],
     });
 
     expect(updated).toBeDefined();
@@ -511,7 +516,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Staff Non-Draft Edit",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "Staff Item", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+        lines: [{ description: "Staff Item", qty: 1, unit_price: 100, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Access denied: staff users can only edit draft invoices.");
 
@@ -531,7 +536,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Unauthorized Attempt",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Access denied: user lacks invoice edit permission for this company.");
 
@@ -555,7 +560,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Customer",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Access denied: user lacks invoice edit permission for company company-test-1");
   });
@@ -580,7 +585,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
       customer_name: "Finance Officer Edit",
       issue_date: "2026-10-20",
       due_date: "2026-11-20",
-      lines: [{ description: "Finance Item", qty: 1, unit_price: 500, tax_rate: 7.5 }],
+      lines: [{ description: "Finance Item", qty: 1, unit_price: 500, tax_rate: 7.5, ...goods }],
     });
 
     expect(updated).toBeDefined();
@@ -637,7 +642,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
         customer_name: "Customer",
         issue_date: "2026-10-20",
         due_date: "2026-11-20",
-        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+        lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5, ...goods }],
       }),
     ).rejects.toThrow("Customer cust-other-tenant does not belong to company company-test-1");
 
@@ -663,10 +668,20 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
             qty: 1,
             unit_price: 100,
             tax_rate: 7.5,
+            ...goods,
           },
         ],
       }),
     ).rejects.toThrow("Product prod-other-tenant does not belong to company company-test-1 (item position 1)");
+  });
+
+  it("does not try to save a line without an NRS product code", async () => {
+    const { result } = renderHook(() => useUpdateInvoice(), { wrapper: createWrapper() });
+    await expect(result.current.mutateAsync({
+      id: "inv-test-001", number: "INV-2026-0001", customer_name: "Customer", issue_date: "2026-10-20", due_date: "2026-11-20",
+      lines: [{ description: "Item", qty: 1, unit_price: 100, tax_rate: 7.5 }],
+    })).rejects.toThrow("Line 1 needs an NRS product code and category");
+    expect(dbMock.rpcCalls).toHaveLength(0);
   });
 
   it("preserves invoice number and correctly maps NRS fields and line totals", async () => {
@@ -697,6 +712,7 @@ describe("Atomic Invoice and Invoice Lines Update", () => {
           discount_amount: 2000,
           tax_category: "S",
           unit_code: "EA",
+          ...goods,
         },
       ],
     });

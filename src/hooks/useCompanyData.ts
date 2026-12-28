@@ -244,6 +244,21 @@ export function useInvoice(id: string | undefined) {
   });
 }
 
+/** The database refuses lines without a code, but only after the invoice itself is saved. */
+function requireLineClassification(lines: Array<{
+  item_type?: string; hsn_code?: string | null; item_classification_code?: string | null;
+  product_category?: string | null; isic_code?: string | null; service_category?: string | null;
+}>) {
+  lines.forEach((line, index) => {
+    const service = line.item_type === "service";
+    const code = (service ? line.isic_code : line.hsn_code?.trim() || line.item_classification_code)?.trim() ?? "";
+    const category = service ? line.service_category : line.product_category;
+    if (!(service ? /^\d{4}$/ : /^\d{4}(\.\d{2})?$/).test(code) || !category?.trim()) {
+      throw new Error(`Line ${index + 1} needs an NRS ${service ? "service" : "product"} code and category before it can be saved.`);
+    }
+  });
+}
+
 export function useCreateInvoice() {
   const { companyId, user } = useAuth();
   const qc = useQueryClient();
@@ -264,6 +279,7 @@ export function useCreateInvoice() {
       nrs_payment_status?: NrsInvoicePaymentStatus;
       exchange_rate?: number | null;
       currency?: string;
+      original_invoice_id?: string | null;
       lines: Array<{
         product_id?: string | null;
         description: string;
@@ -281,6 +297,7 @@ export function useCreateInvoice() {
         service_category?: string | null;
       }>;
     }) => {
+      requireLineClassification(input.lines);
       const subtotal = input.lines.reduce(
         (s, l) => s + (l.qty * l.unit_price - (l.discount_amount ?? 0)),
         0,
@@ -310,6 +327,7 @@ export function useCreateInvoice() {
           subtotal,
           tax,
           total,
+          discount_total: input.lines.reduce((sum, line) => sum + (line.discount_amount ?? 0), 0),
           created_by: user?.id,
           status: "Draft",
           ...(input.invoice_type ? { invoice_type: input.invoice_type } : {}),
@@ -320,6 +338,7 @@ export function useCreateInvoice() {
           nrs_payment_status: input.nrs_payment_status ?? "PENDING",
           ...(input.exchange_rate != null ? { exchange_rate: input.exchange_rate } : {}),
           ...(input.currency ? { currency: input.currency } : {}),
+          ...(input.original_invoice_id ? { original_invoice_id: input.original_invoice_id } : {}),
         })
         .select()
         .single();
@@ -383,6 +402,7 @@ export function useUpdateInvoice() {
       nrs_payment_status?: NrsInvoicePaymentStatus;
       exchange_rate?: number | null;
       currency?: string;
+      original_invoice_id?: string | null;
       lines: Array<{
         product_id?: string | null;
         description: string;
@@ -455,6 +475,7 @@ export function useUpdateInvoice() {
           throw new Error(`Line discount cannot be negative (item #${i + 1})`);
         }
       }
+      requireLineClassification(input.lines);
 
       const subtotal = input.lines.reduce(
         (s, l) => s + (l.qty * l.unit_price - (l.discount_amount ?? 0)),
@@ -490,6 +511,7 @@ export function useUpdateInvoice() {
         ...(input.nrs_payment_status ? { nrs_payment_status: input.nrs_payment_status } : {}),
         exchange_rate: input.exchange_rate ?? null,
         currency: input.currency ?? null,
+        original_invoice_id: input.original_invoice_id ?? null,
       };
 
       const linesPayload = input.lines.map((l, i) => {

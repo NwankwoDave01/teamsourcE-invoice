@@ -118,10 +118,16 @@ Deno.serve(async (req: Request) => {
       { type: "tax-categories", path: "/api/v1/invoice/resources/tax-categories" },
       { type: "hs-codes", path: "/api/v1/invoice/resources/hs-codes" },
       { type: "services-codes", path: "/api/v1/invoice/resources/services-codes" },
+      { type: "states", path: "/api/v1/invoice/resources/states" },
+      { type: "lgas", path: "/api/v1/invoice/resources/lgas" },
+      { type: "unit-codes", path: "/api/v1/invoice/resources/invoice-quantity-codes" },
     ];
+    // These resources carry a short name and, for units, a long description.
+    const labelledByName = new Set(["states", "lgas", "unit-codes"]);
 
     const results: Array<Record<string, unknown>> = [];
     for (const ep of endpoints) {
+      const startedAt = new Date().toISOString();
       let response: Response;
       try {
         response = await fetch(baseUrl + ep.path, {
@@ -173,7 +179,9 @@ Deno.serve(async (req: Request) => {
         }
         const row = sanitizeNrsResponse(item as Record<string, unknown>, [secrets[0].api_key, secrets[0].api_secret]);
         const code = row.hscode ?? row.id ?? row.code ?? row.hsn_code ?? row.service_code;
-        const label = row.description ?? row.name ?? row.product_category ?? code;
+        const label = labelledByName.has(ep.type)
+          ? row.name ?? row.description ?? code
+          : row.description ?? row.name ?? row.product_category ?? code;
         if (code === undefined || code === null || String(code).trim() === "") {
           itemFailures++;
           missingCodeCount++;
@@ -203,6 +211,13 @@ Deno.serve(async (req: Request) => {
         } else {
           upsertCount += batch.length;
         }
+      }
+      // Units began as a hand-typed starter list. Once the whole NRS list is saved,
+      // drop the codes NRS does not have.
+      if (ep.type === "unit-codes" && upsertCount && !itemFailures) {
+        const { error } = await admin.from("nrs_master_data").delete()
+          .eq("resource_type", ep.type).lt("updated_at", startedAt);
+        if (error) console.error("[NRS-SYNC] Old unit codes could not be removed");
       }
       results.push({
         type: ep.type,

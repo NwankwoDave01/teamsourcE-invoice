@@ -6,8 +6,8 @@ import {
   validateNrsInvoiceAmounts,
 } from "../../supabase/functions/_shared/invoiceMonetaryTotals";
 
-const submitFunction = readFileSync(
-  resolve(process.cwd(), "supabase/functions/nrs-submit/index.ts"),
+const payloadBuilder = readFileSync(
+  resolve(process.cwd(), "supabase/functions/_shared/nrsMap.ts"),
   "utf8",
 );
 
@@ -52,7 +52,7 @@ describe("NRS invoice monetary totals", () => {
   });
 
   it("uses the net invoice lines for the header total without a second allowance", () => {
-    expect(submitFunction).toMatch(/legal_monetary_total:\s*createNrsMonetaryTotals\(\s*subtotal,\s*taxTotal,\s*\)/);
-    expect(submitFunction).not.toMatch(/allowance_charge\s*:/);
+    expect(payloadBuilder).toMatch(/legal_monetary_total:\s*createNrsMonetaryTotals\(subtotal, taxTotal\)/);
+    expect(payloadBuilder).not.toMatch(/allowance_charge\s*:/);
   });
 });

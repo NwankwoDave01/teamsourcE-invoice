@@ -7,15 +7,22 @@
 
 export type TaxCategoryShort = "S" | "Z" | "E" | "O";
 
-export const TAX_CATEGORY_ID: Record<TaxCategoryShort, string> = {
+/** Codes from the NRS tax-categories resource. NRS lists none for out-of-scope supplies. */
+export const TAX_CATEGORY_ID: Record<TaxCategoryShort, string | null> = {
   S: "STANDARD_VAT",
-  Z: "ZERO_RATED",
-  E: "VAT_EXEMPT",
-  O: "OUT_OF_SCOPE",
+  Z: "ZERO_VAT",
+  E: "EXEMPTED",
+  O: null,
 };
+
+export const OUT_OF_SCOPE_MESSAGE =
+  "NRS has no tax code for \"Out of scope\". Choose Standard, Zero rated or Exempt before sending.";
 
 const LONG_TO_SHORT: Record<string, TaxCategoryShort> = {
   STANDARD_VAT: "S",
+  ZERO_VAT: "Z",
+  EXEMPTED: "E",
+  // Names this app used before it followed the NRS list.
   ZERO_RATED: "Z",
   VAT_EXEMPT: "E",
   OUT_OF_SCOPE: "O",
@@ -29,7 +36,7 @@ export function normalizeTaxCategory(value: unknown): TaxCategoryShort | null {
   return LONG_TO_SHORT[v] ?? null;
 }
 
-/** NRS tax category ID for a raw stored value; null when invalid. */
+/** NRS tax category ID for a raw stored value; null when NRS has no code for it. */
 export function taxCategoryId(value: unknown): string | null {
   const short = normalizeTaxCategory(value);
   return short ? TAX_CATEGORY_ID[short] : null;

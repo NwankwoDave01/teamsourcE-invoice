@@ -35,6 +35,7 @@ import { toast } from "sonner";
 import { NrsPayloadPreviewDialog } from "@/components/nrs/NrsPayloadPreviewDialog";
 import { InvoiceRejectionNotice } from "@/components/nrs/InvoiceRejectionNotice";
 import { canReopenRejected } from "@/lib/nrs/invoiceProtection";
+import { useNrsCheck } from "@/hooks/useNrsCheck";
 import { useNrsSubmit } from "@/hooks/useNrsSubmit";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNrsSubmissionHistory } from "@/hooks/useNrsSubmissionHistory";
@@ -79,6 +80,8 @@ const MANUAL_REJECTION_STATUSES: readonly DBInvoiceStatus[] = [
 export default function InvoiceDetails() {
   const { id } = useParams();
   const { data: invoice, isLoading, isError, isFetching, refetch: refetchInvoice } = useInvoice(id);
+  const { data: nrsIssues } = useNrsCheck(invoice);
+  const { data: original } = useInvoice(invoice?.original_invoice_id ?? undefined);
   const { data: customer } = useCustomer(invoice?.customer_id ?? undefined);
   const { data: company } = useCurrentCompany();
   const updateStatus = useUpdateInvoiceStatus();
@@ -149,6 +152,9 @@ export default function InvoiceDetails() {
   const nextStatus = NEXT_STATUS[invoice.status];
   const nextLabel = NEXT_LABEL[invoice.status];
   const blocked = submissionBlockReason(invoice, companyId, history.isSuccess && !history.isFetching ? history.data : undefined, hasDeviceAttempt(user?.id, companyId, invoice.id, invoice.nrs_reopen_count ?? 0));
+
+  const problems = (nrsIssues ?? []).filter((issue) => issue.severity === "error");
+  const warnings = (nrsIssues ?? []).filter((issue) => issue.severity === "warning");
 
   const advance = async () => {
     if (!canManage) {
@@ -267,7 +273,7 @@ export default function InvoiceDetails() {
               Preview NRS Payload
             </Button>
             {canManage && invoice.status !== "Confirmed" && invoice.status !== "Rejected" && (nextStatus || invoice.status === "Ready") && (
-              <Button size="sm" onClick={advance} disabled={updateStatus.isPending || submitting || (invoice.status === "Ready" && Boolean(blocked))} className="gap-1.5">
+              <Button size="sm" onClick={advance} disabled={updateStatus.isPending || submitting || (invoice.status === "Ready" && (Boolean(blocked) || problems.length > 0))} className="gap-1.5">
                 <Send className="h-4 w-4" />
                 {nextLabel}
               </Button>
@@ -328,6 +334,19 @@ export default function InvoiceDetails() {
             </div>
 
             <InvoiceRejectionNotice invoice={invoice} customerId={invoice.customer_id} className="mt-6" />
+            {nrsIssues && nrsIssues.length > 0 && (
+              <section aria-label="Before you send" className="mt-6 rounded-md border border-warning/30 bg-warning/5 p-4 text-sm">
+                <h3 className="font-semibold">{problems.length ? "Correct these before sending to NRS" : "Check before sending to NRS"}</h3>
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  {[...problems, ...warnings].map((issue) => <li key={`${issue.field}-${issue.code}-${issue.message}`} className="break-words">{issue.message}</li>)}
+                </ul>
+                <p className="mt-3 text-muted-foreground">
+                  {invoice.customer_id && <><Link className="font-medium text-foreground underline underline-offset-4" to={`/app/customers/${invoice.customer_id}/edit`}>Customer record</Link> · </>}
+                  <Link className="font-medium text-foreground underline underline-offset-4" to={`/app/invoices/${invoice.id}/edit`}>Edit invoice</Link>{" · "}
+                  <Link className="font-medium text-foreground underline underline-offset-4" to="/app/settings">Company settings</Link>
+                </p>
+              </section>
+            )}
             {invoice.status === "Ready" && blocked && <p role="alert" className="mt-4 text-sm text-warning">{blocked} Backend safeguards remain authoritative across devices.</p>}
             {lastResult && lastResult.kind !== "success" && (
               <div role="alert" className={cn("mt-6 rounded-md border p-4 text-sm", lastResult.kind === "unconfirmed" ? "border-warning/30 bg-warning/5" : "border-destructive/30 bg-destructive/5")}>
@@ -392,6 +411,14 @@ export default function InvoiceDetails() {
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Payment means</p>
                     <p className="mt-1 text-sm">{inv.payment_means_code ?? "—"}</p>
                   </div>
+                  {inv.original_invoice_id && (
+                    <div>
+                      <p className="text-xs uppercase tracking-wide text-muted-foreground">Original invoice</p>
+                      <Link className="mt-1 inline-block text-sm font-medium underline underline-offset-4" to={`/app/invoices/${inv.original_invoice_id}`}>
+                        {original?.number ?? "Open original"}
+                      </Link>
+                    </div>
+                  )}
                   {inv.exchange_rate != null && (
                     <div>
                       <p className="text-xs uppercase tracking-wide text-muted-foreground">Exchange rate</p>

@@ -11,8 +11,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useCurrentCompany, useUpdateCompany } from "@/hooks/useCompanyData";
 import type { NrsCompanyExtra } from "@/integrations/supabase/nrsTypes";
 import { useAuth } from "@/contexts/AuthContext";
+import { NrsPlaceFields } from "@/components/nrs/NrsPlaceFields";
 import { toast } from "sonner";
 import { Link, useSearchParams } from "react-router-dom";
+import { NrsListsCard } from "@/components/nrs/NrsListsCard";
 import { TaxpayerCredentials } from "@/components/nrs/TaxpayerCredentials";
 import {
   validateNrsBaseUrl,
@@ -250,12 +252,9 @@ export default function Settings() {
                 <Field label="City">
                   <Input value={form.city} onChange={(e) => set("city")(e.target.value)} placeholder="e.g. Lagos" />
                 </Field>
-                <Field label="State">
-                  <Input value={form.state} onChange={(e) => set("state")(e.target.value)} placeholder="e.g. Lagos" />
-                </Field>
-                <Field label="LGA">
-                  <Input value={form.lga} onChange={(e) => set("lga")(e.target.value)} placeholder="Local Government Area" />
-                </Field>
+                <NrsPlaceFields state={form.state} lga={form.lga} country={form.country_code}
+                  labelClassName="text-xs font-medium text-muted-foreground"
+                  onChange={(place) => setForm((prev) => ({ ...prev, ...place }))} />
                 <Field label="Postcode">
                   <Input value={form.postcode} onChange={(e) => set("postcode")(e.target.value)} placeholder="e.g. 100001" />
                 </Field>
@@ -465,6 +464,10 @@ export default function Settings() {
                     environment={nrsCompany?.nrs_environment ?? "sandbox"}
                     environmentUnsaved={update.isPending || nrs.nrs_environment !== (nrsCompany?.nrs_environment ?? "sandbox")}
                   />}
+
+                  {company && company.id === companyId && (isCompanyAdmin || roles.includes("finance_officer")) && (
+                    <NrsListsCard key={companyId} companyId={companyId} />
+                  )}
 
                    <Card className="space-y-4 border-border bg-card/40 p-5 shadow-elegant-xs">
                     <div>
