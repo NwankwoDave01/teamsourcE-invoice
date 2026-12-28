@@ -188,6 +188,15 @@ describe("nrs-submit", () => {
     expect(nrs).not.toHaveBeenCalled();
   });
 
+  it.each(["validate", "sign"])("does not call the invoice rejected when NRS already has it (%s)", async (step) => {
+    nrs.mockImplementation(async (url) => url.endsWith(step)
+      ? new Response(JSON.stringify({ message: "IRN already registered" }), { status: 409 })
+      : new Response(JSON.stringify({ code: 200, data: { ok: true } })));
+    expect((await submit()).body).toMatchObject({ ok: false, outcome: "unknown", retry_safe: false });
+    expect(world.invoice).toMatchObject({ status: "Validated", submission_status: "timeout" });
+    expect(world.attempts).toMatchObject([{ status: "unknown" }]);
+  });
+
   it("releases the invoice when NRS cannot be reached before signing", async () => {
     nrs.mockRejectedValue(new Error("offline"));
     expect((await submit()).body).toMatchObject({ ok: false, retry_safe: true });

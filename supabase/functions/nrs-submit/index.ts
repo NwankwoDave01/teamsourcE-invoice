@@ -4,6 +4,7 @@ import QRCode from "npm:qrcode@1.5.4";
 import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
 import { mapNrsInvoicePayload } from "../_shared/nrsMap.ts";
 import type { NrsPlace } from "../_shared/nrsLocation.ts";
+import { nrsMayHoldInvoice } from "../_shared/nrsReplies.ts";
 import { nrsSubmissionGate } from "../_shared/nrsSubmissionGate.ts";
 import { validateForNrsStrict } from "../_shared/strictValidators.ts";
 
@@ -1039,6 +1040,21 @@ Deno.serve(async (request) => {
           `NRS validation failed (HTTP ${validateResponse.status})`,
         );
 
+      // NRS says it already has this invoice: ask it before anything is sent again.
+      if (nrsMayHoldInvoice(validateResponse.status)) {
+        await db.from("invoices").update({
+          status: "Validated", submission_status: "timeout",
+          submission_response: { stage: "nrs_validate", outcome: "unknown", http_status: validateResponse.status, response: validateData },
+        }).eq("id", invoiceId);
+        await db.rpc("nrs_finish_submission_attempt", {
+          _attempt_id: attemptId, _status: "unknown", _stage: "nrs_validate", _irn: irn,
+          _http_status: validateResponse.status, _response_summary: validateData,
+          _error_code: "NRS_MAY_HOLD_INVOICE", _error_message: message,
+        });
+        return json({ ok: false, stage: "nrs_validate", outcome: "unknown", retry_safe: false,
+          error: "NRS may already have this invoice. Check with NRS before sending it again.", details: validateData }, 502);
+      }
+
       await db.from("invoices").update({
         status: "Rejected", submission_status: "rejected",
         submission_response: { stage: "nrs_validate", http_status: validateResponse.status, response: validateData },
@@ -1211,6 +1227,7 @@ Deno.serve(async (request) => {
       // Preserve the validated state and require reconciliation before any retry.
       const outcomeUnknown =
         signResponse.status >= 500 ||
+        nrsMayHoldInvoice(signResponse.status) ||
         /try again later|unable to complete this operation|temporar|timed? ?out|duplicate request/i.test(detailText);
 
       if (outcomeUnknown) {

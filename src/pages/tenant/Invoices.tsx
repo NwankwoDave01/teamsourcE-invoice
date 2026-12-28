@@ -502,7 +502,7 @@ export default function Invoices() {
       if (failed > 0) toast.error(`${failed} failed — open each invoice for details`);
       if (unconfirmed > 0)
         toast.warning(
-          `1 result unconfirmed — batch stopped. ${notRun} not sent. Do not resubmit until status is reviewed.`,
+          `1 result unconfirmed — batch stopped. ${notRun} not sent. Open that invoice and use Check with NRS.`,
         );
       if (skipped > 0) toast.message(`Skipped ${skipped} not eligible`);
       setSelected(new Set());
