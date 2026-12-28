@@ -1,8 +1,8 @@
-import { CalendarClock, Check, CheckCircle2, History, MessageSquareText } from "lucide-react";
+import { Check } from "lucide-react";
 import { format } from "date-fns";
-import { Badge } from "@/components/ui/badge";
+import { CrmDue, CrmKindTile } from "@/components/crm/CrmLook";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { dueWords, shortDay } from "@/lib/crm/when";
 
 export type CrmTimelineItem = {
   id: string;
@@ -11,15 +11,18 @@ export type CrmTimelineItem = {
   description?: string | null;
   occurredAt: string;
   dueAt?: string | null;
+  /** The type of activity, such as Call. */
   badge?: string | null;
   completed?: boolean;
   /** Offer "Mark done" on this open activity. */
   canComplete?: boolean;
 };
 
-function safeDate(value: string) {
+const KINDS = { stage_change: "move", created: "added", converted: "customer" } as const;
+
+function exactly(value: string) {
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "Date unavailable" : format(parsed, "MMM d, yyyy · h:mm a");
+  return Number.isNaN(parsed.getTime()) ? undefined : format(parsed, "d MMM yyyy, h:mm aaa");
 }
 
 export function CrmTimeline({ items, emptyMessage, onComplete, isSaving = false }: {
@@ -28,40 +31,27 @@ export function CrmTimeline({ items, emptyMessage, onComplete, isSaving = false 
   onComplete?: (id: string) => void;
   isSaving?: boolean;
 }) {
-  if (items.length === 0) {
-    return <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">{emptyMessage}</CardContent></Card>;
-  }
-
+  if (items.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">{emptyMessage}</p>;
   return (
-    <ol className="relative flex flex-col gap-0" aria-label="Record timeline">
-      {items.map((item, index) => {
-        const Icon = item.kind === "stage_change" ? History : item.kind === "created" || item.kind === "converted" ? CheckCircle2 : item.completed ? CheckCircle2 : MessageSquareText;
+    <ol className="divide-y divide-border" aria-label="Record timeline">
+      {items.map((item) => {
+        const due = item.dueAt && !item.completed ? dueWords(item.dueAt) : null;
         return (
-          <li key={`${item.kind}-${item.id}`} className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-3 pb-6 last:pb-0">
-            {index < items.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-[0.9375rem] top-8 w-px bg-border" />}
-            <span className="relative z-10 flex size-8 items-center justify-center rounded-full border bg-background text-muted-foreground">
-              <Icon className="h-4 w-4" />
-            </span>
-            <div className="min-w-0 rounded-lg border bg-card p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <h3 className="font-medium">{item.title}</h3>
-                  {item.badge && <Badge variant="outline">{item.badge}</Badge>}
-                  {item.kind === "activity" && <Badge variant={item.completed ? "outline" : "secondary"}>{item.completed ? "Completed" : "Open"}</Badge>}
-                </div>
-                <time className="shrink-0 text-xs text-muted-foreground">{safeDate(item.occurredAt)}</time>
-              </div>
-              {item.description && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{item.description}</p>}
-              {item.dueAt && (
-                <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {item.completed ? <CheckCircle2 className="h-3.5 w-3.5" /> : <CalendarClock className="h-3.5 w-3.5" />}
-                  Due {safeDate(item.dueAt)}
+          <li key={`${item.kind}-${item.id}`} className="flex items-start gap-3 py-3.5 first:pt-0 last:pb-0">
+            <CrmKindTile kind={item.kind === "activity" ? item.badge ?? "Note" : KINDS[item.kind]} />
+            <div className="min-w-0 flex-1">
+              <h3 className="break-words text-sm font-semibold">{item.title}</h3>
+              {item.kind === "activity" && (
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {item.badge ?? "Activity"} · {item.completed ? "Done" : due ? <CrmDue state={due.state} label={due.label} title={exactly(item.dueAt!)} /> : "Not done yet"}
                 </p>
               )}
+              {item.description && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{item.description}</p>}
               {onComplete && item.canComplete && !item.completed && (
-                <Button type="button" size="sm" variant="outline" className="mt-3 flex h-8" disabled={isSaving} onClick={() => onComplete(item.id)}><Check className="mr-1 h-3.5 w-3.5" />Mark done</Button>
+                <Button type="button" size="sm" variant="outline" className="mt-2 h-8" disabled={isSaving} onClick={() => onComplete(item.id)}><Check className="mr-1 h-3.5 w-3.5" />Mark done</Button>
               )}
             </div>
+            <time dateTime={item.occurredAt} title={exactly(item.occurredAt)} className="shrink-0 text-xs text-muted-foreground">{shortDay(item.occurredAt) || "No date"}</time>
           </li>
         );
       })}

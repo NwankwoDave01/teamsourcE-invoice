@@ -27,7 +27,7 @@ vi.mock("@/hooks/useCrmDeals", () => ({
   useCrmPipelineStages: () => ({ data: stages() }), useCrmPipelines: () => ({ data: [{ id: "p", name: "Sales" }] }),
   useCrmPipelineStageRequirements: () => ({ data: mocks.requirements }), useMoveCrmDealStage: () => ({ mutateAsync: mocks.move, isPending: false }), useUpdateCrmDeal: idle,
 }));
-vi.mock("@/hooks/useCrmEnterprise", () => ({ useUpsertCrmAccountProfile: () => ({ mutateAsync: mocks.saveProfile, isPending: false }) }));
+vi.mock("@/hooks/useCrmEnterprise", () => ({ useCrmNotes: () => ({ data: { rows: [{ id: "n1" }] } }), useCrmAttachments: () => ({ data: { rows: [] } }), useUpsertCrmAccountProfile: () => ({ mutateAsync: mocks.saveProfile, isPending: false }) }));
 vi.mock("@/components/crm/CrmApprovalPanel", () => ({ CrmApprovalPanel: () => null }));
 vi.mock("@/components/crm/CrmNotesPanel", () => ({ CrmNotesPanel: () => null }));
 vi.mock("@/components/crm/CrmAttachmentsPanel", () => ({ CrmAttachmentsPanel: () => null }));
@@ -58,7 +58,7 @@ describe("deal page", () => {
 
   it("asks for a reason before marking a deal lost", async () => {
     open();
-    fireEvent.click(bar().getByRole("button", { name: "Move to Lost" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as Lost" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(mocks.move).not.toHaveBeenCalled();
   });
@@ -67,6 +67,7 @@ describe("deal page", () => {
     mocks.roles = ["staff_user"];
     open();
     expect(bar().queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Move this deal" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit deal" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
   });
@@ -75,10 +76,19 @@ describe("deal page", () => {
     open();
     const timeline = screen.getByRole("list", { name: "Record timeline" });
     expect(timeline).toHaveTextContent("Intro call");
-    expect(timeline).toHaveTextContent("Stage changed: Qualify → Proposal");
+    expect(timeline).toHaveTextContent("Moved from Qualify to Proposal");
     expect(screen.queryByRole("tab", { name: "Emails" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Notes 1" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
     await waitFor(() => expect(mocks.done).toHaveBeenCalledWith({ id: "act", completed_at: expect.any(String) }));
+  });
+});
+
+describe("deal page buttons", () => {
+  it("moves on to the next stage in one press", async () => {
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Negotiate" , description: "" }));
+    await waitFor(() => expect(mocks.move).toHaveBeenCalledWith({ dealId: "d1", stageId: "s3" }));
   });
 });
 

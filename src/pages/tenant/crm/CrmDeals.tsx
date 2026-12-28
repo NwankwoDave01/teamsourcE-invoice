@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmDeleteRecordsDialog } from "@/components/crm/CrmDeleteRecordsDialog";
+import { CrmAvatar, CrmBulkBar, CrmPill } from "@/components/crm/CrmLook";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
@@ -16,6 +17,9 @@ import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCus
 import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
+import { CrmNextStepCell, CrmStepButton } from "@/components/crm/CrmNextStep";
+import { useCrmRowNextSteps } from "@/hooks/useCrmListPanels";
+import { useMarkActivityDone } from "@/hooks/useMarkActivityDone";
 import { CrmActivityMarker } from "@/components/crm/CrmActivityMarker";
 import { CrmEditableCell, type CrmCellEdit } from "@/components/crm/CrmEditableCell";
 import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
@@ -26,7 +30,6 @@ import { CrmTableView, type CrmTableColumn } from "@/components/crm/views/CrmTab
 import { CrmViewSwitcher } from "@/components/crm/views/CrmViewSwitcher";
 import { DealPreview } from "@/components/crm/CrmRecordPreviews";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -55,10 +58,12 @@ import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, t
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 import { ownerGroups, withGroupFilter, type CrmGrouping } from "@/lib/crm/listViews";
 import { isRowClick } from "@/lib/crm/rowClick";
-import { celebrate } from "@/lib/crm/boardMotion";
+import { celebrate, stageColor } from "@/lib/crm/boardMotion";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
+import { initialsOf } from "@/lib/crm/look";
+import { shortDay } from "@/lib/crm/when";
 import { DEFAULT_CRM_BOARD_CARD_FIELDS, formatStageAge, getMissingStageRequiredFields, type CrmBoardCardField, type CrmPipelineStageRequirement } from "@/lib/crm/pipelineExperience";
 
 const emptyHistory: CrmDealStageHistory[] = [];
@@ -83,19 +88,10 @@ function currencyTotals(items: MoneyItem[]) {
   for (const item of items) totals.set(item.currency, (totals.get(item.currency) ?? 0) + Number(item.amount || 0));
   return totals.size ? [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => money(amount, currency)).join(" · ") : money(0, "NGN");
 }
-function initialsOf(name: string) {
-  return name.split(/\s+/).filter((part) => /^[\p{L}\p{N}]/u.test(part)).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
-}
-/** Leaves the year out when it is this year or the date is close, so it fits on a card. */
-function shortDate(value: string) {
-  const parsed = new Date(value.length === 10 ? `${value}T00:00:00` : value);
-  const near = Math.abs(parsed.getTime() - Date.now()) < 180 * 86_400_000 || parsed.getFullYear() === new Date().getFullYear();
-  return format(parsed, near ? "d MMM" : "d MMM yyyy");
-}
 function dateLabel(value: string | null) {
   if (!value) return "No close date";
   const parsed = new Date(`${value}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? "No close date" : format(parsed, "MMM d, yyyy");
+  return Number.isNaN(parsed.getTime()) ? "No close date" : format(parsed, "d MMM yyyy");
 }
 
 type DealCell = "title" | "amount" | "stage_id" | "owner_id" | "expected_close_date";
@@ -173,6 +169,8 @@ export default function CrmDeals() {
   const openDeal = view === "split" ? deals.find((deal) => deal.id === previewSnapshot?.id) ?? deals[0] : previewSnapshot;
   const previewDeal = openDeal && (previewDetailQuery.data?.id === openDeal.id ? previewDetailQuery.data : openDeal);
   const dealIds = useMemo(() => deals.map((deal) => deal.id), [deals]);
+  const nextStep = useCrmRowNextSteps("deal_id", dealIds, view === "list");
+  const { markDone, isSaving } = useMarkActivityDone();
   const customColumns = useCrmCustomColumns("deals", dealIds, visibleColumns, view === "table");
   const totalFilteredDeals = dealsQuery.data?.totalCount ?? 0;
   const pageCount = dealsQuery.data?.pageCount ?? 1;
@@ -199,7 +197,7 @@ export default function CrmDeals() {
 
   const groupings: CrmGrouping[] = [
     { key: "stage_id", label: "Stage", groups: activeStages.map((stage) => ({ value: stage.id, label: stage.name })) },
-    { key: "owner_id", label: "Owner", groups: ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), (assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))) },
+    { key: "owner_id", label: "Looked after by", groups: ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), (assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))) },
     { key: "currency", label: "Currency", groups: ["NGN", "USD", "GBP", "EUR"].map((currency) => ({ value: currency, label: currency })) },
   ];
   const { grouping, setGrouping } = useCrmGrouping("deals", groupings);
@@ -444,13 +442,18 @@ export default function CrmDeals() {
     <div className="mt-3 border-t border-border pt-3">
       {historyQuery.isLoading ? <p className="text-xs text-muted-foreground">Loading stage history…</p>
         : history.length === 0 ? <p className="text-xs text-muted-foreground">No stage history recorded.</p>
-          : <ol className="flex flex-col gap-2">{history.map((item) => <li key={item.id} className="flex items-start justify-between gap-3 text-xs"><span className="min-w-0 text-muted-foreground">{item.from_stage_id ? stageById.get(item.from_stage_id)?.name ?? "Previous stage" : "Deal created"} <ArrowDownUp className="mx-1 inline h-3 w-3" /> {stageById.get(item.to_stage_id)?.name ?? "Stage"}{item.change_reason ? ` · ${item.change_reason}` : ""}{item.transition_checklist?.length ? <span className="mt-1 block text-muted-foreground">Checklist completed: {item.transition_checklist.map((entry) => entry.label).join(", ")}</span> : null}</span><span className="shrink-0 text-muted-foreground">{format(new Date(item.changed_at), "MMM d, yyyy")}</span></li>)}</ol>}
+          : <ol className="flex flex-col gap-2">{history.map((item) => <li key={item.id} className="flex items-start justify-between gap-3 text-xs"><span className="min-w-0 text-muted-foreground">{item.from_stage_id ? stageById.get(item.from_stage_id)?.name ?? "Previous stage" : "Deal created"} <ArrowDownUp className="mx-1 inline h-3 w-3" /> {stageById.get(item.to_stage_id)?.name ?? "Stage"}{item.change_reason ? ` · ${item.change_reason}` : ""}{item.transition_checklist?.length ? <span className="mt-1 block text-muted-foreground">Checklist completed: {item.transition_checklist.map((entry) => entry.label).join(", ")}</span> : null}</span><span className="shrink-0 text-muted-foreground">{format(new Date(item.changed_at), "d MMM yyyy")}</span></li>)}</ol>}
     </div>
   );
 
   const canEditDeal = (deal: CrmDealSearchRow) => isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id);
   const isClosed = (deal: CrmDealSearchRow) => { const stage = stageById.get(deal.stage_id); return Boolean(stage?.is_won || stage?.is_lost); };
   const ownerName = (id: string) => memberNames.get(id) ?? (id === user?.id ? "Me" : "Owner");
+
+  const renderStage = (stageId: string) => {
+    const stage = stageById.get(stageId);
+    return stage ? <CrmPill label={stage.name} color={stageColor(stage, stages.filter((item) => item.pipeline_id === stage.pipeline_id))} /> : <span className="text-muted-foreground">Unknown</span>;
+  };
 
   const cellEdit = (field: DealCell, deal: CrmDealSearchRow): CrmCellEdit | null => {
     if (!canEditDeal(deal)) return null;
@@ -496,8 +499,8 @@ export default function CrmDeals() {
   const renderDealCard = (deal: CrmDealSearchRow) => {
     const show = (field: CrmBoardCardField) => boardFields.includes(field);
     const dates = [
-      show("expected_close_date") ? deal.expected_close_date ? `Closes ${shortDate(deal.expected_close_date)}` : "No close date" : null,
-      show("created_at") ? `Created ${shortDate(deal.created_at)}` : null,
+      show("expected_close_date") ? deal.expected_close_date ? `Closes ${shortDay(deal.expected_close_date)}` : "No close date" : null,
+      show("created_at") ? `Added ${shortDay(deal.created_at)}` : null,
     ].filter(Boolean).join(" · ");
     const owner = ownerName(deal.owner_id);
     return (
@@ -556,14 +559,14 @@ export default function CrmDeals() {
   const onSort = (next: CrmSortConfig) => { setSort(next); setDealPage(1); };
   const tableColumns: Array<CrmTableColumn<CrmDealSearchRow>> = [
     { key: "amount", label: "Amount", sortField: "amount", align: "right", edit: (deal) => cellEdit("amount", deal), cell: (deal) => money(Number(deal.amount), deal.currency) },
-    { key: "stage", label: "Stage", edit: (deal) => cellEdit("stage_id", deal), cell: (deal) => { const stage = stageById.get(deal.stage_id); return <Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown"}</Badge>; } },
-    { key: "account", label: "Account", sortField: "account_name", cell: (deal) => deal.account_name },
+    { key: "stage", label: "Stage", edit: (deal) => cellEdit("stage_id", deal), cell: (deal) => renderStage(deal.stage_id) },
+    { key: "account", label: "Company", sortField: "account_name", cell: (deal) => deal.account_name },
     { key: "contact", label: "Contact", cell: (deal) => deal.contact_name },
     { key: "owner_id", label: "Owner", edit: (deal) => cellEdit("owner_id", deal), cell: (deal) => ownerName(deal.owner_id) },
-    { key: "expected_close_date", label: "Expected close", sortField: "expected_close_date", edit: (deal) => cellEdit("expected_close_date", deal), cell: (deal) => deal.expected_close_date && dateLabel(deal.expected_close_date) },
-    { key: "next", label: "Next activity", cell: (deal) => isClosed(deal) ? null : <CrmActivityMarker summary={deal} /> },
+    { key: "expected_close_date", label: "Should close", sortField: "expected_close_date", edit: (deal) => cellEdit("expected_close_date", deal), cell: (deal) => deal.expected_close_date && dateLabel(deal.expected_close_date) },
+    { key: "next", label: "Next step", cell: (deal) => isClosed(deal) ? null : <CrmActivityMarker summary={deal} /> },
     { key: "description", label: "Description", cell: (deal) => deal.description },
-    { key: "created_at", label: "Created", sortField: "created_at", cell: (deal) => format(new Date(deal.created_at), "MMM d, yyyy") },
+    { key: "created_at", label: "Created", sortField: "created_at", cell: (deal) => format(new Date(deal.created_at), "d MMM yyyy") },
     ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), edit: (deal: CrmDealSearchRow) => customEdit(deal, field), cell: (deal: CrmDealSearchRow) => customColumns.cell(deal.id, field) })),
   ];
   const preview = previewDeal && (
@@ -581,12 +584,12 @@ export default function CrmDeals() {
     />
   );
 
-  const createAction = canCreate ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Create deal</Button> : undefined;
+  const createAction = canCreate ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add deal</Button> : undefined;
 
   return <div>
-    <PageHeader title="Deals" description="Move opportunities through your pipeline and see what needs attention." actionsInToolbar actions={createAction} />
+    <PageHeader title="Deals" />
     <CrmNavigation />
-    <CrmListMain listKey={`deals-${view}`} openFrom={view === "list" ? 1536 : Infinity}
+    <CrmListMain joined={showsPage && !loading && Boolean(activePipeline)} listKey={`deals-${view}`} openFrom={view === "list" ? 1536 : Infinity}
       before={<>
       {failed && <RefreshFailedNotice subject="some deal information" onRetry={retryAll} />}
 
@@ -595,9 +598,8 @@ export default function CrmDeals() {
         <dl aria-label="Pipeline summary" className="flex flex-wrap items-center gap-x-3 min-[1400px]:gap-x-4 gap-y-1 text-sm">
           {[
             { label: "Open", value: pipelineValueLabel, note: `${openDealCount} ${openDealCount === 1 ? "deal" : "deals"}` },
-            { label: "Forecast", value: weightedForecastLabel, title: "Open value multiplied by how likely each stage is to close" },
-            { label: "Win rate", value: winRateLabel, title: closedDeals ? `${wonDealCount} won of ${closedDeals} closed` : "No closed deals yet" },
-            { label: "Past close", value: String(dateMetrics.overdue), title: "Open deals past their expected close date", alert: dateMetrics.overdue > 0 },
+            { label: "Likely to win", value: weightedForecastLabel, title: "Open value multiplied by how likely each stage is to close" },
+            { label: "Past close date", value: String(dateMetrics.overdue), title: "Open deals whose expected close date has passed", alert: dateMetrics.overdue > 0 },
           ].map((item) => (
             <div key={item.label} className="flex items-baseline gap-1.5" title={item.title}>
               <dt className="text-muted-foreground">{item.label}</dt>
@@ -606,10 +608,11 @@ export default function CrmDeals() {
           ))}
         </dl>
         <div className="flex items-center gap-2 md:ml-auto">
-          <Button type="button" size="sm" variant="ghost" className="h-9" aria-expanded={insightsOpen} aria-controls="deal-insights" onClick={() => setInsightsOpen((value) => !value)}>
-            <BarChart3 className="mr-1.5 h-4 w-4" />Insights<ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", insightsOpen && "rotate-180")} />
+          <Button type="button" size="sm" variant="ghost" className="h-9" aria-label="Insights" title="Insights" aria-expanded={insightsOpen} aria-controls="deal-insights" onClick={() => setInsightsOpen((value) => !value)}>
+            <BarChart3 className="h-4 w-4 min-[1440px]:mr-1.5" /><span className="hidden min-[1440px]:inline">Insights</span><ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", insightsOpen && "rotate-180")} />
           </Button>
           {activePipelineId && <CrmPipelineExperienceControls key={activePipelineId} asMenu pipelineId={activePipelineId} stages={activeStages} canManage={canManagePipelines} showBoardFields={view === "kanban"} />}
+          {createAction}
         </div>
       </div>
 
@@ -620,6 +623,7 @@ export default function CrmDeals() {
               {[
                 { label: "Won", value: wonValueLabel, note: `${wonDealCount} deals` },
                 { label: "Lost", value: lostValueLabel, note: `${lostDealCount} deals` },
+                { label: "Win rate", value: winRateLabel, note: closedDeals ? `${wonDealCount} of ${closedDeals} closed` : "none closed yet" },
                 { label: "Closing in 30 days", value: String(dateMetrics.closeSoon), note: "open deals" },
               ].map((item) => <div key={item.label} className="flex items-baseline justify-between gap-3"><dt className="text-muted-foreground">{item.label}</dt><dd className="text-right font-semibold tabular-nums">{metricsReady ? item.value : "—"} <span className="font-normal text-muted-foreground">{item.note}</span></dd></div>)}
             </dl>
@@ -628,19 +632,19 @@ export default function CrmDeals() {
         {activeStages.map((stage) => { const count = stageCounts.get(stage.id) ?? 0; const share = pipelineDealCount ? Math.round(count / pipelineDealCount * 100) : 0; return <div key={stage.id} className="flex flex-col gap-2"><div className="flex items-center justify-between gap-2 text-sm"><span className="font-medium">{stage.name}</span><span className="text-muted-foreground tabular-nums">{count} · {share}%</span></div><div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={`${stage.name} deal distribution`} aria-valuenow={count} aria-valuemin={0} aria-valuemax={Math.max(pipelineDealCount, 1)}><div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} /></div></div>; })}
           </CardContent></Card>
           <Card className="lg:col-span-3"><CardHeader className="pb-3"><CardTitle className="text-base">Salesperson performance</CardTitle><CardDescription>Totals by deal owner for this pipeline. Currencies are never combined.</CardDescription></CardHeader><CardContent>
-        {ownerPerformance.length === 0 ? <p className="py-5 text-sm text-muted-foreground">Sales performance will appear when deals are assigned to team members.</p> : <div className="relative overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Owner</th><th className="px-3 py-3">Deals</th><th className="px-3 py-3">Open value</th><th className="px-3 py-3">Won value</th><th className="px-3 py-3">Lost value</th><th className="px-3 py-3">Win rate</th></tr></thead><tbody>{ownerPerformance.map(([ownerId, stats]) => <tr key={ownerId} className="border-b last:border-0"><td className="px-3 py-3 font-medium">{memberNames.get(ownerId) ?? (ownerId === user?.id ? "Me" : "Team member")}</td><td className="px-3 py-3 tabular-nums">{stats.count}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.open)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.won)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.lost)}</td><td className="px-3 py-3 tabular-nums">{stats.wonCount + stats.lostCount ? `${Math.round(stats.wonCount / (stats.wonCount + stats.lostCount) * 100)}%` : "—"}</td></tr>)}</tbody></table></div>}
+        {ownerPerformance.length === 0 ? <p className="py-5 text-sm text-muted-foreground">Sales performance will appear when deals are assigned to team members.</p> : <div className="relative overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="px-3 py-3">Owner</th><th className="px-3 py-3">Deals</th><th className="px-3 py-3">Open value</th><th className="px-3 py-3">Won value</th><th className="px-3 py-3">Lost value</th><th className="px-3 py-3">Win rate</th></tr></thead><tbody>{ownerPerformance.map(([ownerId, stats]) => <tr key={ownerId} className="border-b last:border-0"><td className="px-3 py-3 font-medium">{memberNames.get(ownerId) ?? (ownerId === user?.id ? "Me" : "Team member")}</td><td className="px-3 py-3 tabular-nums">{stats.count}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.open)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.won)}</td><td className="px-3 py-3 tabular-nums">{currencyTotals(stats.lost)}</td><td className="px-3 py-3 tabular-nums">{stats.wonCount + stats.lostCount ? `${Math.round(stats.wonCount / (stats.wonCount + stats.lostCount) * 100)}%` : "—"}</td></tr>)}</tbody></table></div>}
           </CardContent></Card>
         </section>
       )}
 
       </>}
       toolbar={
-      <CrmSavedViewsToolbar moduleKey="deals" action={createAction} search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Filter deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} customColumns={customColumns.columns} showColumnSelector={view === "list"} showSort={view !== "chart"} exportWhere={activePipelineId ? { pipeline_id: activePipelineId } : undefined} dynamicOptions={dynamicOptions}>
+      <CrmSavedViewsToolbar moduleKey="deals" search={search} onSearchChange={(value) => { setSearch(value); setDealPage(1); }} searchPlaceholder="Search deals…" filters={filters} onFiltersChange={(value) => { setFilters(value); setDealPage(1); }} sort={sort} onSortChange={(value) => { setSort(value); setDealPage(1); }} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} customColumns={customColumns.columns} showColumnSelector={view === "list"} showSort={view !== "chart"} exportWhere={activePipelineId ? { pipeline_id: activePipelineId } : undefined} dynamicOptions={dynamicOptions}>
         <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setPreviewSnapshot(null); }} />
       </CrmSavedViewsToolbar>
       }
     >
-       {view === "list" && selectedDealIds.length > 0 && <Card className="flex flex-wrap items-center gap-2 p-3">
+       {view === "list" && selectedDealIds.length > 0 && <CrmBulkBar>
          <span className="mr-2 text-sm font-medium">{selectedDealIds.length} selected (maximum 50)</span>
          <Select value={bulkDealStageId} onValueChange={setBulkDealStageId}>
            <SelectTrigger className="h-9 w-52" aria-label="Bulk move deals to stage"><SelectValue placeholder="Move to open stage" /></SelectTrigger>
@@ -657,7 +661,7 @@ export default function CrmDeals() {
          {canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting({ ids: selectedDealIds, name: selectedDealIds.length === 1 ? "1 deal" : `${selectedDealIds.length} deals` })}>Delete</Button>}
          <Button size="sm" variant="ghost" onClick={() => setSelectedDealIds([])}>Clear selection</Button>
          <span className="w-full text-xs text-muted-foreground">Batch stage changes support ordinary open stages only. Won/Lost stages and stages with required fields or checklists must be completed one deal at a time.</span>
-       </Card>}
+       </CrmBulkBar>}
 
       {loading ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading deals</div>
         : !activePipeline ? (failed
@@ -697,7 +701,7 @@ export default function CrmDeals() {
             }}
             empty={empty}
           />
-        ) : <Card className="overflow-hidden">
+        ) : <>
           {dealsQuery.isError && !dealsQuery.data ? <LoadError subject="deals" onRetry={() => void dealsQuery.refetch()} retrying={dealsQuery.isFetching} />
             : totalFilteredDeals === 0 ? empty : <>
               {view === "table" ? (
@@ -705,41 +709,38 @@ export default function CrmDeals() {
               ) : view === "split" ? (
                 <CrmSplitView
                   label="Deals"
-                  items={deals.map((deal) => ({ id: deal.id, title: deal.title, subtitle: [deal.account_name, money(Number(deal.amount), deal.currency)].filter(Boolean).join(" · "), badge: <Badge variant="secondary">{stageById.get(deal.stage_id)?.name ?? "Unknown"}</Badge> }))}
+                  items={deals.map((deal) => ({ id: deal.id, title: deal.title, subtitle: [deal.account_name, money(Number(deal.amount), deal.currency)].filter(Boolean).join(" · "), badge: renderStage(deal.stage_id) }))}
                   selectedId={previewDeal?.id ?? null}
                   onSelect={(id) => setPreviewSnapshot(deals.find((deal) => deal.id === id) ?? null)}
                 >
                   {preview}
                 </CrmSplitView>
               ) : <div className="relative overflow-x-auto"><table className="w-full min-w-[850px] text-sm">
-                <thead className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr>
-                  <th scope="col" className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={allSelectableDealsSelected} onCheckedChange={(checked) => setSelectedDealIds(checked ? [...selectableDealIds] : [])} aria-label="Select up to 50 editable deals on this page" /></th>
-                  <CrmSortHeader field="title" sort={sort} onSort={onSort} className="px-3 py-2">Deal</CrmSortHeader>
-                  {visibleColumns.includes("account_id") && <CrmSortHeader field="account_name" sort={sort} onSort={onSort} className="px-3 py-2">Account</CrmSortHeader>}
-                  {visibleColumns.includes("stage_id") && <th scope="col" className="px-3 py-2 font-medium">Stage</th>}
-                  {visibleColumns.includes("amount") && <CrmSortHeader field="amount" sort={sort} onSort={onSort} className="px-3 py-2 text-right">Amount</CrmSortHeader>}
-                  <th scope="col" className="px-3 py-2 whitespace-nowrap font-medium">Next activity</th>
-                  {visibleColumns.includes("owner_id") && <th scope="col" className="px-3 py-2 font-medium">Owner</th>}
-                  {visibleColumns.includes("expected_close_date") && <CrmSortHeader field="expected_close_date" sort={sort} onSort={onSort} className="px-3 py-2">Closes</CrmSortHeader>}
-                  {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-3 py-2">Created</CrmSortHeader>}
-                  {customColumns.visible.map((field) => <CrmSortHeader key={field.id} field={customColumnKey(field.field_key)} sort={sort} onSort={onSort} className="px-3 py-2">{field.label}</CrmSortHeader>)}
-                  <th scope="col" className="px-3 py-2"><span className="sr-only">Actions</span></th>
+                <thead className="border-b text-left text-xs text-muted-foreground"><tr>
+                  <th scope="col" className="w-10 px-3 py-2.5 [&>button]:block"><Checkbox checked={allSelectableDealsSelected} onCheckedChange={(checked) => setSelectedDealIds(checked ? [...selectableDealIds] : [])} aria-label="Select up to 50 editable deals on this page" /></th>
+                  <CrmSortHeader field="title" sort={sort} onSort={onSort} className="px-3 py-2.5">Deal</CrmSortHeader>
+                  {visibleColumns.includes("stage_id") && <th scope="col" className="px-3 py-2.5 font-medium">Stage</th>}
+                  {visibleColumns.includes("amount") && <CrmSortHeader field="amount" sort={sort} onSort={onSort} className="px-3 py-2.5 text-right">Amount</CrmSortHeader>}
+                  <th scope="col" className="px-3 py-2.5 whitespace-nowrap font-medium">Next step</th>
+                  {visibleColumns.includes("owner_id") && <th scope="col" className="px-3 py-2.5 whitespace-nowrap font-medium">Looked after by</th>}
+                  {visibleColumns.includes("expected_close_date") && <CrmSortHeader field="expected_close_date" sort={sort} onSort={onSort} className="px-3 py-2.5">Should close</CrmSortHeader>}
+                  {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-3 py-2.5">Added</CrmSortHeader>}
+                  {customColumns.visible.map((field) => <CrmSortHeader key={field.id} field={customColumnKey(field.field_key)} sort={sort} onSort={onSort} className="px-3 py-2.5">{field.label}</CrmSortHeader>)}
+                  <th scope="col" className="px-3 py-2.5"><span className="sr-only">Actions</span></th>
                 </tr></thead>
                 <tbody>{deals.map((deal) => {
-                  const stage = stageById.get(deal.stage_id);
                   return <Fragment key={deal.id}>
-                    <tr onClick={(event) => { if (isRowClick(event)) setPreviewSnapshot(deal); }} data-state={previewSnapshot?.id === deal.id ? "selected" : undefined} className="cursor-pointer border-b last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
-                      <td className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={selectedDealIds.includes(deal.id)} disabled={!canEditDeal(deal) || isClosed(deal) || (selectedDealIds.length >= 50 && !selectedDealIds.includes(deal.id))} onCheckedChange={(checked) => setSelectedDealIds((current) => checked ? [...current, deal.id] : current.filter((id) => id !== deal.id))} aria-label={`Select ${deal.title}`} /></td>
-                      <td className="max-w-52 px-3 py-2"><CrmEditableCell edit={cellEdit("title", deal)}><Link className="block truncate font-medium text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></CrmEditableCell>{deal.description && <p className="mt-0.5 truncate text-xs text-muted-foreground">{deal.description}</p>}</td>
-                      {visibleColumns.includes("account_id") && <td className="max-w-44 truncate px-3 py-2" title={deal.account_name ?? undefined}>{deal.account_name ?? "Account"}</td>}
-                      {visibleColumns.includes("stage_id") && <td className="px-3 py-2"><CrmEditableCell edit={cellEdit("stage_id", deal)}><Badge className="whitespace-nowrap" variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown"}</Badge></CrmEditableCell></td>}
-                      {visibleColumns.includes("amount") && <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums"><CrmEditableCell alignRight edit={cellEdit("amount", deal)}>{money(Number(deal.amount), deal.currency)}</CrmEditableCell></td>}
-                      <td className="px-3 py-2">{isClosed(deal) ? "—" : <CrmActivityMarker summary={deal} />}</td>
-                      {visibleColumns.includes("owner_id") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit("owner_id", deal)}>{ownerName(deal.owner_id)}</CrmEditableCell></td>}
-                      {visibleColumns.includes("expected_close_date") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit("expected_close_date", deal)}>{deal.expected_close_date ? dateLabel(deal.expected_close_date) : "—"}</CrmEditableCell></td>}
-                      {visibleColumns.includes("created_at") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{format(new Date(deal.created_at), "MMM d, yyyy")}</td>}
-                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2 text-muted-foreground" title={customColumns.cell(deal.id, field)}><CrmEditableCell edit={customEdit(deal, field)}>{customColumns.cell(deal.id, field)}</CrmEditableCell></td>)}
-                      <td className="px-3 py-2"><div className="flex justify-end">{renderDealMenu(deal)}</div></td>
+                    <tr onClick={(event) => { if (isRowClick(event)) setPreviewSnapshot(deal); }} data-state={previewSnapshot?.id === deal.id ? "selected" : undefined} className="cursor-pointer border-b last:border-0 hover:bg-muted/40 data-[state=selected]:bg-primary/5">
+                      <td className="w-10 px-3 py-2.5 [&>button]:block"><Checkbox checked={selectedDealIds.includes(deal.id)} disabled={!canEditDeal(deal) || isClosed(deal) || (selectedDealIds.length >= 50 && !selectedDealIds.includes(deal.id))} onCheckedChange={(checked) => setSelectedDealIds((current) => checked ? [...current, deal.id] : current.filter((id) => id !== deal.id))} aria-label={`Select ${deal.title}`} /></td>
+                      <td className="max-w-72 px-3 py-2.5"><div className="flex items-center gap-3"><CrmAvatar name={deal.account_name ?? deal.title} /><div className="min-w-0 flex-1"><CrmEditableCell edit={cellEdit("title", deal)}><Link className="block truncate font-semibold hover:text-primary hover:underline" title={deal.description ?? undefined} to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link></CrmEditableCell>{visibleColumns.includes("account_id") && <p className="truncate text-xs text-muted-foreground">{deal.account_name ?? "Customer"}</p>}</div></div></td>
+                      {visibleColumns.includes("stage_id") && <td className="px-3 py-2.5"><CrmEditableCell edit={cellEdit("stage_id", deal)}>{renderStage(deal.stage_id)}</CrmEditableCell></td>}
+                      {visibleColumns.includes("amount") && <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums"><CrmEditableCell alignRight edit={cellEdit("amount", deal)}>{money(Number(deal.amount), deal.currency)}</CrmEditableCell></td>}
+                      <td className="px-3 py-2.5">{isClosed(deal) ? <span className="text-muted-foreground">—</span> : <CrmNextStepCell step={nextStep(deal)} />}</td>
+                      {visibleColumns.includes("owner_id") && <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground"><CrmEditableCell edit={cellEdit("owner_id", deal)}>{ownerName(deal.owner_id)}</CrmEditableCell></td>}
+                      {visibleColumns.includes("expected_close_date") && <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground"><CrmEditableCell edit={cellEdit("expected_close_date", deal)}>{deal.expected_close_date ? dateLabel(deal.expected_close_date) : "—"}</CrmEditableCell></td>}
+                      {visibleColumns.includes("created_at") && <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">{format(new Date(deal.created_at), "d MMM yyyy")}</td>}
+                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2.5 text-muted-foreground" title={customColumns.cell(deal.id, field)}><CrmEditableCell edit={customEdit(deal, field)}>{customColumns.cell(deal.id, field)}</CrmEditableCell></td>)}
+                      <td className="px-3 py-2.5"><div className="flex items-center justify-end gap-1">{!isClosed(deal) && canEditDeal(deal) && <CrmStepButton step={nextStep(deal)} name={deal.title} planTo={`/app/crm/deals/${deal.id}`} onDone={markDone} disabled={isSaving} />}{renderDealMenu(deal)}</div></td>
                     </tr>
                     {expandedHistory === deal.id && <tr className="border-b"><td colSpan={10 + customColumns.visible.length} className="px-4 pb-3">{renderHistory()}</td></tr>}
                   </Fragment>;
@@ -747,7 +748,7 @@ export default function CrmDeals() {
               </table></div>}
               <CrmPagination page={dealPage} pageSize={dealPageSize} totalCount={totalFilteredDeals} onPageChange={setDealPage} onPageSizeChange={(size) => { setDealPageSize(size); setDealPage(1); }} />
             </>}
-        </Card>}
+        </>}
     </CrmListMain>
 
     {view !== "split" && preview}

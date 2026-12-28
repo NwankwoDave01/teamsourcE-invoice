@@ -39,7 +39,7 @@ vi.mock("@/hooks/useCrmPagedLists", () => {
   const rows = ["Acme", "Beta"].map((name, index) => ({ id: `acc${index}`, name, email: null, phone: null, tin: null, city: null, state: null, status: "Active", classification: "Standard", industry: null, website: null, account_owner_id: null, contact_count: 2, open_deal_count: 1, won_deal_count: 0, last_activity_at: null, created_at: "2026-12-01T09:00:00Z" }));
   return {
     useCrmAccountsPage: (options: unknown) => { mocks.page(options); return { data: { rows, totalCount: 2, pageCount: 1 }, isLoading: false, isError: false }; },
-    useCrmAccountViewCounts: () => ({ data: { all: 2 } }),
+    useCrmAccountViewCounts: () => ({ data: { all: 2, "open-deals": 2 } }),
     useCrmGroupCounts: () => ({ data: undefined, isLoading: false, isError: false }),
   };
 });
@@ -183,7 +183,7 @@ describe("accounts list", () => {
 
   it("applies a ready-made view and exports exactly that list", async () => {
     open(<CrmAccounts />);
-    fireEvent.click(screen.getByRole("button", { name: /^With Open Deals/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^With open deals/ }));
     expect(lastPage().filters.conditions).toMatchObject([{ field: "open_deal_count", operator: "gt", value: 0 }]);
     fireEvent.keyDown(screen.getByRole("button", { name: "More list actions" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Export this list" }));

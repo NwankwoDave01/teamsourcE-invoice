@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Loader2, Plus, Settings2 } from "lucide-react";
@@ -24,7 +25,7 @@ import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { CrmAvatar, CrmBulkBar } from "@/components/crm/CrmLook";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -67,7 +68,8 @@ function readColumns(key: string): string[] | null {
 }
 
 function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: CrmRecordField[] }) {
-  const { user } = useAuth();
+  const { user, companyId } = useAuth();
+  const queryClient = useQueryClient();
   const access = useCrmAccess().data;
   const canCustomize = Boolean(access?.canCustomize);
   const moduleKey = module.module_key;
@@ -129,8 +131,11 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
       if (groupField) await save.mutateAsync({ id: record.id, values: { [groupField.field_key]: groupToValue(groupField, group) } });
       else await assign.mutateAsync({ ids: [record.id], ownerId: group.value! });
       toast.success(`${recordTitle(record)} moved to ${group.label}`);
+      await queryClient.invalidateQueries({ queryKey: ["crm-module-records", companyId] }, { cancelRefetch: false });
+      return true;
     } catch (error) {
       toast.error("The record could not be moved", { description: error instanceof Error ? error.message : "Check your access and try again." });
+      return false;
     }
   };
 
@@ -208,26 +213,27 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
 
   return (
     <div>
-      <PageHeader title={module.label} description={module.description || `Every ${singular} your company tracks.`} actionsInToolbar actions={createButton} />
+      <PageHeader title={module.label} description={module.description || `Every ${singular} your company tracks.`} actions={createButton} />
       <CrmNavigation />
       <CrmListMain
         listKey={view === "list" ? `module:${moduleKey}` : `module:${moduleKey}-${view}`}
+        joined={showsPage}
         openFrom={view === "list" ? 1536 : Infinity}
         before={recordsQuery.isError && recordsQuery.data && <RefreshFailedNotice subject={noun.many} onRetry={() => void recordsQuery.refetch()} retrying={recordsQuery.isFetching} />}
         toolbar={
-          <div className="space-y-3">
+            <CrmListControls
+              tabs={
             <CrmViewTabs
               label={`${module.label} views`}
               views={views}
               activeId={activeView}
               onSelect={(id) => { setFilters(views.find((item) => item.id === id)!.build(user?.id ?? "")); setPage(1); }}
-              action={createButton}
             />
-            <CrmListControls
+              }
               definition={definition}
               search={search}
               onSearchChange={(value) => { setSearch(value); setPage(1); }}
-              searchPlaceholder={`Filter ${noun.many}…`}
+              searchPlaceholder={`Search ${noun.many}…`}
               filters={filters}
               onFiltersChange={(next) => { setFilters(next); setPage(1); }}
               onClear={clear}
@@ -238,19 +244,14 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
               visibleColumns={visibleColumns}
               onVisibleColumnsChange={setColumns}
               dynamicOptions={dynamicOptions}
-              trailing={canCustomize && (
-                <Button asChild variant="ghost" size="icon" className="h-9 w-9">
-                  <Link to={`/app/crm/setup?section=modules&panel=fields&module=${moduleKey}`} aria-label={`Set up ${module.label} fields`} title="Set up fields"><Settings2 className="h-4 w-4" /></Link>
-                </Button>
-              )}
+              menu={canCustomize && <DropdownMenuItem asChild><Link to={`/app/crm/setup?section=modules&panel=fields&module=${moduleKey}`}><Settings2 className="mr-2 h-4 w-4" /> Set up fields</Link></DropdownMenuItem>}
             >
               <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setOpenRecord(null); }} />
             </CrmListControls>
-          </div>
         }
       >
         {selectedIds.length > 0 && (
-          <Card className="flex flex-wrap items-center gap-2 p-3">
+          <CrmBulkBar>
             <span className="mr-2 text-sm font-medium">{selectedIds.length} selected (maximum 50)</span>
             {canAssign && <>
               <Select value={bulkOwner} onValueChange={setBulkOwner}>
@@ -261,7 +262,7 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
             </>}
             {canCustomize && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleteTarget({ ids: selectedIds, name: `${selectedIds.length} ${selectedIds.length === 1 ? noun.one : noun.many}` })}>Delete</Button>}
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>Clear selection</Button>
-          </Card>
+          </CrmBulkBar>
         )}
 
         {view === "kanban" ? (
@@ -277,8 +278,8 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
               href: modulePath(moduleKey, record.id),
               lines: [
                 ...recordSummary(record, fields.filter((field) => field.field_key !== grouping.key), 3).map((item) => `${item.label}: ${item.text}`),
-                groupField ? ownerName(record) : null,
               ],
+              footer: groupField ? <span className="truncate">{ownerName(record)}</span> : undefined,
               menu: editItem(record),
             })}
             canMove={(record) => record.can_write && (groupField ? groupField.can_write : canAssign)}
@@ -309,7 +310,7 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
             empty={empty}
           />
         ) : (
-          <Card className="overflow-hidden">
+          <>
             {recordsQuery.isLoading ? <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading {noun.many}</div>
               : recordsQuery.isError && !recordsQuery.data ? <LoadError subject={noun.many} onRetry={() => void recordsQuery.refetch()} retrying={recordsQuery.isFetching} />
                 : records.length === 0 ? empty
@@ -328,7 +329,7 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
                     ) : (
                       <div className="relative overflow-x-auto">
                         <table className="w-full min-w-[720px] text-sm">
-                          <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                          <thead className="border-b border-border text-left text-xs text-muted-foreground">
                             <tr>
                               <th scope="col" className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={allSelected} disabled={selectable.length === 0} onCheckedChange={(checked) => setSelectedIds(checked ? selectable : [])} aria-label={`Select up to 50 ${noun.many} on this page`} /></th>
                               <CrmSortHeader field="title" sort={sort} onSort={onSort} className="px-4 py-2">{singularOf(module)} name</CrmSortHeader>
@@ -342,7 +343,7 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
                               return (
                                 <tr key={record.id} onClick={(event) => { if (isRowClick(event)) setOpenRecord(record); }} data-state={shown?.id === record.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
                                   <td className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={selectedIds.includes(record.id)} disabled={!selectable.includes(record.id)} onCheckedChange={(checked) => setSelectedIds((current) => checked ? [...current, record.id] : current.filter((id) => id !== record.id))} aria-label={`Select ${title}`} /></td>
-                                  <td className="max-w-64 px-4 py-2"><Link to={modulePath(moduleKey, record.id)} className="block truncate font-medium text-primary hover:underline">{title}</Link></td>
+                                  <td className="max-w-64 px-4 py-2.5"><div className="flex items-center gap-3"><CrmAvatar name={title} /><Link to={modulePath(moduleKey, record.id)} className="block min-w-0 truncate font-semibold hover:text-primary hover:underline">{title}</Link></div></td>
                                   {listColumns.map((column) => <td key={column.key} className={column.align === "right" ? "whitespace-nowrap px-4 py-2 text-right tabular-nums" : "max-w-52 truncate px-4 py-2 text-muted-foreground"}>{column.cell(record) || "—"}</td>)}
                                   <td className="px-4 py-2">
                                     <div className="flex justify-end">
@@ -363,7 +364,7 @@ function ModuleRecords({ module, fields }: { module: CrmCustomModule; fields: Cr
                     )}
                     <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
                   </>}
-          </Card>
+          </>
         )}
       </CrmListMain>
 

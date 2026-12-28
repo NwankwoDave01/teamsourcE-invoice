@@ -33,8 +33,8 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
           { value: "New", label: "New" },
           { value: "Contacted", label: "Contacted" },
           { value: "Qualified", label: "Qualified" },
-          { value: "Unqualified", label: "Unqualified" },
-          { value: "Converted", label: "Converted" },
+          { value: "Unqualified", label: "Not a good fit" },
+          { value: "Converted", label: "Customer" },
         ],
       },
       { key: "assigned_user_id", column: "assigned_user_id", label: "Assigned user", type: "select", nullable: true, sortable: false, optionsSource: "users" },
@@ -52,25 +52,26 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
     ],
     columns: [
       { key: "full_name", label: "Lead", locked: true, defaultVisible: true },
-      { key: "business_name", label: "Business", defaultVisible: true },
-      { key: "contact", label: "Contact", defaultVisible: true },
-      { key: "source", label: "Source", defaultVisible: true },
-      { key: "assigned_user_id", label: "Owner", defaultVisible: true },
-      { key: "status", label: "Status", defaultVisible: true },
+      { key: "business_name", label: "Company", defaultVisible: true },
+      { key: "contact", label: "Email and phone", defaultVisible: false },
+      { key: "source", label: "Came from", defaultVisible: true },
+      { key: "last_activity_at", label: "Last activity", defaultVisible: true },
+      { key: "status", label: "Stage", defaultVisible: true },
+      { key: "assigned_user_id", label: "Looked after by", defaultVisible: false },
       { key: "follow_up_at", label: "Follow-up", defaultVisible: false },
       { key: "created_at", label: "Created", defaultVisible: false },
     ],
     standardViews: [
       {
         id: "std:leads:all",
-        name: "All Records",
+        name: "All",
         description: "Every lead accessible in this company",
         buildFilters: () => createEmptyFilterConfig(),
         sort: { field: "created_at", direction: "desc" },
       },
       {
         id: "std:leads:mine",
-        name: "My Records",
+        name: "Mine",
         description: "Leads assigned to you",
         buildFilters: (userId) =>
           userId
@@ -79,8 +80,22 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
         sort: { field: "created_at", direction: "desc" },
       },
       {
+        id: "std:leads:new",
+        name: "New",
+        description: "Leads that have not yet been contacted",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-lead-new", field: "status", operator: "is", value: "New" }] }),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
+        id: "std:leads:overdue-activity",
+        name: "Late",
+        description: "Leads with an overdue open activity",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-lead-overdue-activity", field: "overdue_activity_count", operator: "gt", value: 0 }] }),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
         id: "std:leads:recent",
-        name: "Recently Created",
+        name: "Added this month",
         description: "Leads created this month",
         buildFilters: () => ({
           version: 1,
@@ -91,7 +106,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
       },
       {
         id: "std:leads:modified",
-        name: "Recently Modified",
+        name: "Changed this week",
         description: "Leads updated this week",
         buildFilters: () => ({
           version: 1,
@@ -101,31 +116,17 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
         sort: { field: "updated_at", direction: "desc" },
       },
       {
-        id: "std:leads:new",
-        name: "New Leads",
-        description: "Leads that have not yet been contacted",
-        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-lead-new", field: "status", operator: "is", value: "New" }] }),
-        sort: { field: "created_at", direction: "desc" },
-      },
-      {
         id: "std:leads:overdue-follow-ups",
-        name: "Overdue Follow-ups",
+        name: "Follow-up date passed",
         description: "Leads with a follow-up date that has passed",
         buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-lead-overdue-follow-up", field: "follow_up_at", operator: "is_overdue" }] }),
         sort: { field: "follow_up_at", direction: "asc" },
       },
       {
         id: "std:leads:no-activity",
-        name: "No Logged Activity",
+        name: "Never contacted",
         description: "Leads without any visible related activity",
         buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-lead-no-activity", field: "related_activity_count", operator: "equals", value: 0 }] }),
-        sort: { field: "created_at", direction: "desc" },
-      },
-      {
-        id: "std:leads:overdue-activity",
-        name: "Overdue Activities",
-        description: "Leads with an overdue open activity",
-        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-lead-overdue-activity", field: "overdue_activity_count", operator: "gt", value: 0 }] }),
         sort: { field: "created_at", direction: "desc" },
       },
     ],
@@ -168,24 +169,25 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
     ],
     columns: [
       { key: "full_name", label: "Contact", locked: true, defaultVisible: true },
-      { key: "customer_id", label: "Account", defaultVisible: true },
-      { key: "job_title", label: "Role / Department", defaultVisible: true },
-      { key: "contact_info", label: "Email & Phone", defaultVisible: true },
-      { key: "assigned_user_id", label: "Owner", defaultVisible: true },
-      { key: "is_active", label: "Status", defaultVisible: true },
+      { key: "job_title", label: "Job title", defaultVisible: true },
+      { key: "customer_id", label: "Company", defaultVisible: true },
+      { key: "contact_info", label: "Email and phone", defaultVisible: true },
+      { key: "last_activity_at", label: "Last activity", defaultVisible: false },
+      { key: "assigned_user_id", label: "Looked after by", defaultVisible: false },
+      { key: "is_active", label: "Status", defaultVisible: false },
       { key: "created_at", label: "Created", defaultVisible: false },
     ],
     standardViews: [
       {
         id: "std:contacts:all",
-        name: "All Records",
+        name: "All",
         description: "Every contact in this company",
         buildFilters: () => createEmptyFilterConfig(),
         sort: { field: "full_name", direction: "asc" },
       },
       {
         id: "std:contacts:mine",
-        name: "My Records",
+        name: "Mine",
         description: "Contacts assigned to you",
         buildFilters: (userId) =>
           userId
@@ -194,8 +196,22 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
         sort: { field: "full_name", direction: "asc" },
       },
       {
+        id: "std:contacts:primary",
+        name: "Main",
+        description: "Primary contacts across accessible accounts",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-contact-primary", field: "is_primary", operator: "is_true" }] }),
+        sort: { field: "full_name", direction: "asc" },
+      },
+      {
+        id: "std:contacts:overdue-activity",
+        name: "Late",
+        description: "Contacts with an overdue open activity",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-contact-overdue-activity", field: "overdue_activity_count", operator: "gt", value: 0 }] }),
+        sort: { field: "created_at", direction: "desc" },
+      },
+      {
         id: "std:contacts:recent",
-        name: "Recently Created",
+        name: "Added this month",
         description: "Contacts created this month",
         buildFilters: () => ({
           version: 1,
@@ -206,7 +222,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
       },
       {
         id: "std:contacts:modified",
-        name: "Recently Modified",
+        name: "Changed this week",
         description: "Contacts updated this week",
         buildFilters: () => ({
           version: 1,
@@ -216,24 +232,10 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
         sort: { field: "updated_at", direction: "desc" },
       },
       {
-        id: "std:contacts:primary",
-        name: "Primary Contacts",
-        description: "Primary contacts across accessible accounts",
-        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-contact-primary", field: "is_primary", operator: "is_true" }] }),
-        sort: { field: "full_name", direction: "asc" },
-      },
-      {
         id: "std:contacts:no-activity",
-        name: "No Logged Activity",
+        name: "Never contacted",
         description: "Contacts without any visible related activity",
         buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-contact-no-activity", field: "related_activity_count", operator: "equals", value: 0 }] }),
-        sort: { field: "created_at", direction: "desc" },
-      },
-      {
-        id: "std:contacts:overdue-activity",
-        name: "Overdue Activities",
-        description: "Contacts with an overdue open activity",
-        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-contact-overdue-activity", field: "overdue_activity_count", operator: "gt", value: 0 }] }),
         sort: { field: "created_at", direction: "desc" },
       },
     ],
@@ -295,24 +297,24 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
     ],
     columns: [
       { key: "title", label: "Deal", locked: true, defaultVisible: true },
-      { key: "account_id", label: "Account", defaultVisible: true },
+      { key: "account_id", label: "Company", defaultVisible: true },
       { key: "stage_id", label: "Stage", defaultVisible: true },
       { key: "amount", label: "Amount", defaultVisible: true },
-      { key: "expected_close_date", label: "Expected close", defaultVisible: true },
-      { key: "owner_id", label: "Owner", defaultVisible: true },
+      { key: "expected_close_date", label: "Should close", defaultVisible: true },
+      { key: "owner_id", label: "Looked after by", defaultVisible: false },
       { key: "created_at", label: "Created", defaultVisible: false },
     ],
     standardViews: [
       {
         id: "std:deals:all",
-        name: "All Records",
+        name: "All",
         description: "Every deal in this company",
         buildFilters: () => createEmptyFilterConfig(),
         sort: { field: "expected_close_date", direction: "asc" },
       },
       {
         id: "std:deals:mine",
-        name: "My Records",
+        name: "Mine",
         description: "Deals owned by you",
         buildFilters: (userId) =>
           userId
@@ -321,8 +323,22 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
         sort: { field: "expected_close_date", direction: "asc" },
       },
       {
+        id: "std:deals:nothing-planned",
+        name: "Nothing planned",
+        description: "Deals with no open activity",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-deal-nothing-planned", field: "open_activity_count", operator: "equals", value: 0 }] }),
+        sort: { field: "expected_close_date", direction: "asc" },
+      },
+      {
+        id: "std:deals:overdue-activity",
+        name: "Late",
+        description: "Deals with at least one overdue open activity",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-deal-overdue-activity", field: "overdue_activity_count", operator: "gt", value: 0 }] }),
+        sort: { field: "expected_close_date", direction: "asc" },
+      },
+      {
         id: "std:deals:recent",
-        name: "Recently Created",
+        name: "Added this month",
         description: "Deals created this month",
         buildFilters: () => ({
           version: 1,
@@ -333,7 +349,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
       },
       {
         id: "std:deals:modified",
-        name: "Recently Modified",
+        name: "Changed this week",
         description: "Deals updated this week",
         buildFilters: () => ({
           version: 1,
@@ -344,21 +360,14 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
       },
       {
         id: "std:deals:no-activity",
-        name: "Deals Without Activity",
+        name: "Never contacted",
         description: "Deals with no visible activity linked to the opportunity",
         buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-deal-no-activity", field: "related_activity_count", operator: "equals", value: 0 }] }),
         sort: { field: "created_at", direction: "desc" },
       },
       {
-        id: "std:deals:overdue-activity",
-        name: "Overdue Activities",
-        description: "Deals with at least one overdue open activity",
-        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-deal-overdue-activity", field: "overdue_activity_count", operator: "gt", value: 0 }] }),
-        sort: { field: "expected_close_date", direction: "asc" },
-      },
-      {
         id: "std:deals:open-activity",
-        name: "Open Activities",
+        name: "Has a next step",
         description: "Deals with an outstanding related activity",
         buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-deal-open-activity", field: "open_activity_count", operator: "gt", value: 0 }] }),
         sort: { field: "expected_close_date", direction: "asc" },
@@ -425,15 +434,48 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
     ],
     standardViews: [
       {
+        id: "std:activities:open",
+        name: "To do",
+        description: "Activities that have not been completed",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-activity-open", field: "completed_at", operator: "is_empty" }] }),
+        sort: { field: "due_at", direction: "asc" },
+      },
+      {
+        id: "std:activities:my-open",
+        name: "Mine",
+        description: "Outstanding activities assigned to you",
+        buildFilters: (userId) => userId
+          ? { version: 1, match: "all", conditions: [
+              { id: "std-activity-my-open-owner", field: "assigned_user_id", operator: "is", value: userId },
+              { id: "std-activity-my-open-status", field: "completed_at", operator: "is_empty" },
+            ] }
+          : createEmptyFilterConfig(),
+        sort: { field: "due_at", direction: "asc" },
+      },
+      {
+        id: "std:activities:done",
+        name: "Done",
+        description: "Activities that have been completed",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-activity-done", field: "completed_at", operator: "is_not_empty" }] }),
+        sort: { field: "completed_at", direction: "desc" },
+      },
+      {
+        id: "std:activities:overdue",
+        name: "Late",
+        description: "Uncompleted activities with a due date in the past",
+        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-activity-overdue", field: "due_at", operator: "is_overdue" }] }),
+        sort: { field: "due_at", direction: "asc" },
+      },
+      {
         id: "std:activities:all",
-        name: "All Records",
+        name: "All",
         description: "Every activity in this company",
         buildFilters: () => createEmptyFilterConfig(),
         sort: { field: "created_at", direction: "desc" },
       },
       {
         id: "std:activities:mine",
-        name: "My Records",
+        name: "All of mine",
         description: "Activities assigned to you",
         buildFilters: (userId) =>
           userId
@@ -443,7 +485,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
       },
       {
         id: "std:activities:recent",
-        name: "Recently Created",
+        name: "Added this month",
         description: "Activities created this month",
         buildFilters: () => ({
           version: 1,
@@ -454,7 +496,7 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
       },
       {
         id: "std:activities:modified",
-        name: "Recently Modified",
+        name: "Changed this week",
         description: "Activities updated this week",
         buildFilters: () => ({
           version: 1,
@@ -462,32 +504,6 @@ export const CRM_MODULE_REGISTRY: Record<CrmModuleKey, CrmModuleDefinition> = {
           conditions: [{ id: "std-mod", field: "updated_at", operator: "this_week" }],
         }),
         sort: { field: "updated_at", direction: "desc" },
-      },
-      {
-        id: "std:activities:open",
-        name: "Open Activities",
-        description: "Activities that have not been completed",
-        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-activity-open", field: "completed_at", operator: "is_empty" }] }),
-        sort: { field: "due_at", direction: "asc" },
-      },
-      {
-        id: "std:activities:overdue",
-        name: "Overdue Activities",
-        description: "Uncompleted activities with a due date in the past",
-        buildFilters: () => ({ version: 1, match: "all", conditions: [{ id: "std-activity-overdue", field: "due_at", operator: "is_overdue" }] }),
-        sort: { field: "due_at", direction: "asc" },
-      },
-      {
-        id: "std:activities:my-open",
-        name: "My Open Activities",
-        description: "Outstanding activities assigned to you",
-        buildFilters: (userId) => userId
-          ? { version: 1, match: "all", conditions: [
-              { id: "std-activity-my-open-owner", field: "assigned_user_id", operator: "is", value: userId },
-              { id: "std-activity-my-open-status", field: "completed_at", operator: "is_empty" },
-            ] }
-          : createEmptyFilterConfig(),
-        sort: { field: "due_at", direction: "asc" },
       },
     ],
   },

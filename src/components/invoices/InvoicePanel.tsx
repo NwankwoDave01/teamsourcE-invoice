@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Check, CircleHelp, X } from "lucide-react";
 import { CountUp } from "@/components/home/CountUp";
+import { PanelSteps } from "@/components/shared/PanelSteps";
 import { formatCurrency } from "@/lib/format";
 import type { InvoiceStep } from "@/lib/invoiceProgress";
 import type { Tone } from "@/lib/invoiceState";
@@ -10,12 +10,6 @@ import { cn } from "@/lib/utils";
 const PILL: Record<Tone, string> = {
   good: "bg-emerald-100 text-emerald-900", bad: "bg-rose-100 text-rose-900", warn: "bg-amber-100 text-amber-900", info: "bg-white/20", quiet: "bg-white/20",
 };
-const BAR: Record<InvoiceStep["state"], string> = { done: "bg-white", now: "bg-white", todo: "bg-white", bad: "bg-rose-300", ask: "bg-amber-300" };
-const DOT: Record<InvoiceStep["state"], string> = {
-  done: "bg-white text-primary", now: "border-2 border-white", todo: "border border-white/60", bad: "bg-rose-200 text-rose-900", ask: "bg-amber-200 text-amber-900",
-};
-const STATE_WORDS: Record<InvoiceStep["state"], string> = { done: "done", now: "current step", todo: "not yet", bad: "needs attention", ask: "needs checking" };
-
 /** Classes for the buttons on the blue panel. */
 export const PANEL_BUTTON = "gap-2 bg-white text-primary hover:bg-white/90 focus-visible:ring-white";
 export const PANEL_LINK = "gap-1.5 text-white hover:bg-white/15 hover:text-white focus-visible:ring-white";
@@ -46,28 +40,7 @@ export function InvoicePanel({ stage, mode, subject, total, currency, line, titl
           {actions && <div className="mt-3 flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       </div>
-      <ol aria-label="Invoice progress" className={cn("mt-6 grid grid-cols-2 gap-x-2 gap-y-4", steps.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4")}>
-        {steps.map((step, index) => (
-          <li key={index} aria-current={step.state === "now" ? "step" : undefined} className="min-w-0">
-            <span aria-hidden className="block h-2 overflow-hidden rounded-full bg-white/20">
-              {step.state !== "todo" && (
-                <i className={cn("grow-in block h-2 rounded-full transition-[width] duration-700 motion-reduce:transition-none", BAR[step.state])}
-                  style={{ width: step.state === "now" ? `${Math.min(1, step.share ?? 0.5) * 100}%` : "100%", animationDelay: `${index * 140}ms` }} />
-              )}
-            </span>
-            <span className="mt-2.5 flex items-start gap-2 text-sm">
-              <span aria-hidden className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full", DOT[step.state])}>
-                {step.state === "done" ? <Check className="h-3 w-3" strokeWidth={3} /> : step.state === "bad" ? <X className="h-3 w-3" strokeWidth={3} />
-                  : step.state === "ask" ? <CircleHelp className="h-3.5 w-3.5" /> : step.state === "now" ? <i className="h-1.5 w-1.5 rounded-full bg-white" /> : null}
-              </span>
-              <span className="min-w-0">
-                <span className={cn("block", step.state === "todo" ? "text-white/90" : "font-semibold")}>{step.label}<span className="sr-only">, {STATE_WORDS[step.state]}</span></span>
-                {step.hint && <span className="block break-words text-white/90">{step.hint}</span>}
-              </span>
-            </span>
-          </li>
-        ))}
-      </ol>
+      <PanelSteps label="Invoice progress" steps={steps} />
     </section>
   );
 }

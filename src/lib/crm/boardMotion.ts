@@ -17,7 +17,12 @@ export function stageColor(stage: Pick<CrmPipelineStage, "id" | "is_won" | "is_l
   if (stage.is_won) return "rgb(17, 122, 70)";
   if (stage.is_lost) return "rgb(190, 52, 62)";
   const open = stages.filter((item) => !item.is_won && !item.is_lost);
-  const position = open.length < 2 ? 0.5 : open.findIndex((item) => item.id === stage.id) / (open.length - 1);
+  return boardColor(open.findIndex((item) => item.id === stage.id), open.length);
+}
+
+/** One step on the way from teal to the brand blue. */
+export function boardColor(index: number, count: number): string {
+  const position = count < 2 ? 0.5 : index / (count - 1);
   const [from, to, share] = position < 0.5 ? [START, MIDDLE, position * 2] : [MIDDLE, END, position * 2 - 1];
   return `rgb(${from.map((value, index) => Math.round(value + (to[index] - value) * share)).join(", ")})`;
 }
@@ -44,6 +49,7 @@ export function liftCard(card: HTMLElement): HTMLElement {
   const colors = getComputedStyle(card);
   for (const name of ["--stage", "--stage-soft"]) copy.style.setProperty(name, colors.getPropertyValue(name));
   copy.removeAttribute("data-deal-card");
+  copy.removeAttribute("data-board-card");
   copy.setAttribute("aria-hidden", "true");
   copy.setAttribute("inert", "");
   copy.classList.add("board-lifted");

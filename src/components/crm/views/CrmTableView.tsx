@@ -36,7 +36,7 @@ export function CrmTableView<T extends { id: string }>({ label, nameLabel, nameS
     <div className="relative max-h-[calc(100svh-13rem)] min-h-64 overflow-auto">
       {/* Separate borders keep the grid lines attached to the sticky cells. */}
       <table aria-label={label} className="w-max min-w-full border-separate border-spacing-0 text-sm">
-        <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+        <thead className="text-left text-xs text-muted-foreground">
           <tr>
             <CrmSortHeader field={nameSortField} sort={sort} onSort={onSort} className={cn(cellClass, "sticky left-0 top-0 z-20 bg-muted")}>{nameLabel}</CrmSortHeader>
             {columns.map((column) => (

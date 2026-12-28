@@ -1,20 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Pencil, Plus } from "lucide-react";
+import { Loader2, Mail, Pencil, Phone, Plus, UserCheck } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
-import { format } from "date-fns";
 import { toast } from "sonner";
-import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout, CrmRelatedCard } from "@/components/crm/CrmRecordLayout";
+import { CrmDetailsCard, CrmLongText, CrmRecordLayout, CrmRelatedCard, PanelPill } from "@/components/crm/CrmRecordLayout";
 import { CrmRecordMoreMenu } from "@/components/crm/CrmRecordMoreMenu";
-import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
 import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { CrmTimeline, type CrmTimelineItem } from "@/components/crm/CrmTimeline";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
 import { CrmActivityFormDialog } from "@/components/crm/CrmActivityFormDialog";
 import { CrmApprovalPanel } from "@/components/crm/CrmApprovalPanel";
-import { CrmNotesPanel } from "@/components/crm/CrmNotesPanel";
-import { CrmAttachmentsPanel } from "@/components/crm/CrmAttachmentsPanel";
 import { LeadConversionDialog } from "@/components/crm/LeadConversionDialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
@@ -23,14 +18,14 @@ import { useTeam } from "@/hooks/useCompanyData";
 import { useConvertCrmLead, useCreateCrmActivity, useUpdateCrmLead, type CrmLeadInput } from "@/hooks/useCrm";
 import { useMarkActivityDone } from "@/hooks/useMarkActivityDone";
 import { useCrmLeadDetail, useCrmLeadNextAction, useCrmLeadTimeline } from "@/hooks/useCrmRecordDetails";
+import { PanelSteps } from "@/components/shared/PanelSteps";
+import { formatCurrency } from "@/lib/format";
+import { LEAD_STAGES, leadStage } from "@/lib/crm/look";
+import { fullDay } from "@/lib/crm/when";
 import type { TeamMember } from "@/lib/tenantAdmin";
 
 const emptyMembers: TeamMember[] = [];
-function dateLabel(value: string | null) {
-  if (!value) return "Not set";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "Not set" : format(parsed, "MMM d, yyyy · h:mm a");
-}
+const LEAD_STEPS = LEAD_STAGES.filter((stage) => stage.value !== "Unqualified");
 
 export default function CrmLeadDetails() {
   const { id } = useParams<{ id: string }>();
@@ -73,7 +68,7 @@ export default function CrmLeadDetails() {
   const timelineItems = useMemo<CrmTimelineItem[]>(() => {
     if (!lead) return [];
     const items: CrmTimelineItem[] = [
-      { id: `created-${lead.id}`, kind: "created", title: "Lead created", description: `Source: ${lead.source}`, occurredAt: lead.created_at },
+      { id: `created-${lead.id}`, kind: "created", title: "Added as a lead", description: `Came from: ${lead.source}`, occurredAt: lead.created_at },
       ...activities.map((activity) => ({
         id: activity.id,
         kind: "activity" as const,
@@ -88,8 +83,8 @@ export default function CrmLeadDetails() {
     if (lead.converted_at) items.push({
       id: `converted-${lead.id}`,
       kind: "converted",
-      title: "Lead converted to customer",
-      description: detailQuery.data?.convertedAccount?.name ?? "Customer account created or linked",
+      title: "Became a customer",
+      description: detailQuery.data?.convertedAccount?.name ?? null,
       occurredAt: lead.converted_at,
     });
     return items.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
@@ -109,7 +104,7 @@ export default function CrmLeadDetails() {
   const saveActivity = async (input: Parameters<typeof createActivity.mutateAsync>[0]) => {
     try {
       await createActivity.mutateAsync(input);
-      toast.success("Activity added to lead timeline");
+      toast.success("Activity saved");
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "Activity could not be saved.");
     }
@@ -118,7 +113,7 @@ export default function CrmLeadDetails() {
   const convert = async (leadId: string, customerId?: string) => {
     try {
       await convertLead.mutateAsync({ leadId, existingCustomerId: customerId });
-      toast.success("Lead converted", { description: "The customer account and contact are now linked to this lead." });
+      toast.success("They are now a customer", { description: "The company and its contact are ready to use." });
       setConversionOpen(false);
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "Lead conversion could not be completed.");
@@ -128,6 +123,9 @@ export default function CrmLeadDetails() {
   if (detailQuery.isLoading) return <div className="flex items-center gap-2 p-10 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading lead…</div>;
   if (detailQuery.isError || !lead) return <div className="p-6"><Link to="/app/crm/leads" className="text-sm text-primary hover:underline">Back to leads</Link><p className="mt-4 text-sm text-muted-foreground">This lead could not be found or is not available to your account.</p></div>;
 
+  const name = lead.business_name || lead.full_name;
+  const converted = lead.status === "Converted";
+  const stepIndex = LEAD_STEPS.findIndex((stage) => stage.value === lead.status);
   const account = detailQuery.data.convertedAccount;
   const contact = detailQuery.data.convertedContact;
 
@@ -136,63 +134,71 @@ export default function CrmLeadDetails() {
       <CrmRecordLayout
         backTo="/app/crm/leads"
         backLabel="Leads"
-        title={lead.business_name || lead.full_name}
-        badges={<Badge variant={lead.status === "Qualified" ? "default" : lead.status === "Unqualified" ? "destructive" : "secondary"}>{lead.status}</Badge>}
+        title={name}
+        pills={<PanelPill>{leadStage(lead.status).label}</PanelPill>}
+        eyebrow={`Came from: ${lead.source}`}
+        line={<>
+          {lead.business_name && <span>{lead.full_name}</span>}
+          {lead.email && <a className="inline-flex min-w-0 items-center gap-1.5 break-all" href={`mailto:${lead.email}`}><Mail aria-hidden className="h-4 w-4 shrink-0" />{lead.email}</a>}
+          {lead.phone && <a className="inline-flex items-center gap-1.5" href={`tel:${lead.phone}`}><Phone aria-hidden className="h-4 w-4 shrink-0" />{lead.phone}</a>}
+        </>}
         actions={<>
           {canLogActivity && <Button size="sm" variant="outline" onClick={() => setActivityOpen(true)}><Plus data-icon="inline-start" />Log activity</Button>}
           {canEdit && <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}><Pencil data-icon="inline-start" />Edit lead</Button>}
-          {canConvert && <Button size="sm" onClick={() => setConversionOpen(true)}>Convert to customer</Button>}
-          {lead.status !== "Converted" && <CrmRecordMoreMenu moduleKey="leads" id={lead.id} name={lead.business_name || lead.full_name} />}
+          {!converted && <CrmRecordMoreMenu moduleKey="leads" id={lead.id} name={name} />}
         </>}
-        facts={[
-          { label: "Contact", value: lead.full_name },
-          { label: "Email", value: lead.email && <a className="text-primary hover:underline" href={`mailto:${lead.email}`}>{lead.email}</a> },
-          { label: "Phone", value: lead.phone && <a className="text-primary hover:underline" href={`tel:${lead.phone}`}>{lead.phone}</a> },
-          { label: "Owner", value: lead.assigned_user_id === user?.id ? "Me" : lead.assigned_user_id ? memberNames.get(lead.assigned_user_id) ?? "Team member" : "Unassigned" },
-          { label: "Source", value: lead.source },
-        ]}
-        next={
-          <CrmNextActivityCard action={canLogActivity && <Button size="sm" variant="ghost" onClick={() => setActivityOpen(true)}><Plus data-icon="inline-start" />Plan activity</Button>}>
-            <CrmNextActivity activity={nextActionQuery.data ?? null} isLoading={nextActionQuery.isLoading} isError={nextActionQuery.isError} isSaving={isSaving} onComplete={canEdit ? markDone : undefined} emptyMessage={lead.follow_up_at ? `Follow up on ${dateLabel(lead.follow_up_at)}` : "Nothing planned. Add the next step to keep this lead moving."} />
-          </CrmNextActivityCard>
-        }
-        tabs={[
-          {
-            value: "activity",
-            label: "Activity",
-            content: <>
-              {timelineQuery.isError && <p role="alert" className="mb-3 text-sm text-destructive">This lead’s activity couldn’t be loaded. Refresh the page to try again.</p>}
-              {timelineQuery.isLoading ? <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity</div>
-                : <CrmTimeline items={timelineItems} emptyMessage="No activity yet." />}
-            </>,
-          },
-          { value: "notes", label: "Notes", content: <CrmNotesPanel link={{ leadId: lead.id }} canWrite={canLogActivity} /> },
-          { value: "documents", label: "Documents", content: <CrmAttachmentsPanel link={{ leadId: lead.id }} canWrite={canLogActivity} /> },
-        ]}
+        next={converted ? undefined : {
+          activity: nextActionQuery.data ?? null, isLoading: nextActionQuery.isLoading, isError: nextActionQuery.isError, isSaving,
+          onComplete: canEdit ? markDone : undefined,
+          plan: canLogActivity ? { onClick: () => setActivityOpen(true) } : undefined,
+          emptyMessage: lead.follow_up_at ? `Follow up on ${fullDay(lead.follow_up_at)}.` : "Nothing planned. Add the next step to keep this lead moving.",
+        }}
+        steps={lead.status !== "Unqualified" && <PanelSteps label="Lead progress" steps={LEAD_STEPS.map((stage, index) => ({
+          label: stage.label,
+          state: converted || index < stepIndex ? "done" : index === stepIndex ? "now" : "todo",
+          hint: stage.value === "New" ? `Added ${fullDay(lead.created_at)}` : stage.value === "Converted" ? (converted ? fullDay(lead.converted_at) : "Not yet") : stage.hint,
+        }))} />}
+        link={{ leadId: lead.id }}
+        canWrite={canLogActivity}
+        history={{
+          content: <>
+            {timelineQuery.isError && <p role="alert" className="mb-3 text-sm text-destructive">This lead’s activity couldn’t be loaded. Refresh the page to try again.</p>}
+            {timelineQuery.isLoading ? <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity</div>
+              : <CrmTimeline items={timelineItems} emptyMessage="No activity yet." />}
+          </>,
+        }}
       >
+        {canConvert && (
+          <section className="rounded-2xl border border-primary/20 bg-accent p-5 text-sm">
+            <h3 className="text-base font-semibold">Ready to buy?</h3>
+            <p className="mt-1 text-muted-foreground">Make them a customer. Their details are copied for you.</p>
+            <Button size="sm" className="mt-3" onClick={() => setConversionOpen(true)}><UserCheck data-icon="inline-start" />Make a customer</Button>
+          </section>
+        )}
+        {(account || contact || detailQuery.data.relatedDeals.length > 0) && (
+          <CrmRelatedCard
+            title="As a customer"
+            emptyMessage="Nothing linked yet."
+            items={[
+              ...(account ? [{ id: account.id, to: `/app/crm/accounts/${account.id}`, title: account.name, note: "Company", avatar: true }] : []),
+              ...(contact ? [{ id: contact.id, to: `/app/crm/contacts/${contact.id}`, title: contact.full_name, note: "Contact", avatar: true }] : []),
+              ...detailQuery.data.relatedDeals.map((deal) => ({ id: deal.id, to: `/app/crm/deals/${deal.id}`, title: deal.title, note: "Deal", detail: <span className="font-medium tabular-nums text-foreground">{formatCurrency(Number(deal.amount), deal.currency, 0)}</span> })),
+            ]}
+          />
+        )}
         <CrmDetailsCard
-          title="Lead details"
+          title="Details"
           facts={[
-            { label: "Business", value: lead.business_name },
+            { label: "Looked after by", value: lead.assigned_user_id === user?.id ? "Me" : lead.assigned_user_id ? memberNames.get(lead.assigned_user_id) ?? "Team member" : "Nobody yet" },
             { label: "TIN", value: lead.tin && <span className="font-mono text-xs">{lead.tin}</span> },
             ...(typeof lead.score === "number" ? [{ label: "Lead score", value: String(lead.score) }] : []),
-            { label: "Follow-up", value: dateLabel(lead.follow_up_at) },
-            { label: "Created", value: dateLabel(lead.created_at) },
-            ...(lead.converted_at ? [{ label: "Converted", value: dateLabel(lead.converted_at) }] : []),
+            { label: "Follow-up date", value: fullDay(lead.follow_up_at) },
+            { label: "Added", value: fullDay(lead.created_at) },
           ]}
         >
-          {lead.notes && <CrmLongText label="Notes">{lead.notes}</CrmLongText>}
+          {lead.notes && <CrmLongText label="About this lead">{lead.notes}</CrmLongText>}
         </CrmDetailsCard>
         <CrmCustomFieldsCard moduleKey="leads" recordId={lead.id} />
-        <CrmRelatedCard
-          title="Related records"
-          emptyMessage="An account, contact and deals appear here once this lead is converted."
-          items={[
-            ...(account ? [{ id: account.id, to: `/app/crm/accounts/${account.id}`, title: account.name, detail: "Account" }] : []),
-            ...(contact ? [{ id: contact.id, to: `/app/crm/contacts/${contact.id}`, title: contact.full_name, detail: "Contact" }] : []),
-            ...detailQuery.data.relatedDeals.map((deal) => ({ id: deal.id, to: `/app/crm/deals/${deal.id}`, title: deal.title, detail: `${deal.currency} ${Number(deal.amount).toLocaleString()}` })),
-          ]}
-        />
         <CrmApprovalPanel record={{ entityType: "lead", entityId: lead.id }} canRequest={canConvert} />
       </CrmRecordLayout>
       <CrmLeadFormDialog open={editOpen} onOpenChange={setEditOpen} lead={lead} members={assignmentTargets} currentUserId={user?.id ?? ""} canAssign={assignmentTargets.length > 0} isPending={updateLead.isPending} onSave={saveLead} />

@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Link, useSearchParams } from "react-router-dom";
-import { Building2, Download, Loader2, MoreHorizontal, Plus } from "lucide-react";
+import { Building2, Download, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmEditableCell, type CrmCellEdit } from "@/components/crm/CrmEditableCell";
@@ -24,10 +24,11 @@ import { CrmViewTabs } from "@/components/crm/CrmViewTabs";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { CrmAvatar, CrmBulkBar } from "@/components/crm/CrmLook";
+import { CrmPanel } from "@/components/crm/CrmPanel";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -57,10 +58,10 @@ const CLASSIFICATION_COLORS: Record<string, string> = {
 const noun = { one: "account", many: "accounts" };
 const emptyAccounts: CrmAccountSearchRow[] = [];
 const viewsFor = (userId: string) => ACCOUNT_VIEWS.map((view) => ({ id: view.id, name: view.name, filters: view.build(userId) }));
-const dayLabel = (value: string | null) => value ? format(new Date(value), "MMM d, yyyy") : "";
+const dayLabel = (value: string | null) => value ? format(new Date(value), "d MMM yyyy") : "";
 
 export default function CrmAccounts() {
-  const { user, roles } = useAuth();
+  const { user, roles, companyId } = useAuth();
   const crmAccess = useCrmAccess();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -129,7 +130,7 @@ export default function CrmAccounts() {
     ...(teamQuery.data?.members ?? []).map((member): [string, string] => [member.user_id, member.display_name || member.email || "Team member"]),
     ...people.map((person): [string, string] => [person.value, person.label]),
   ]), [teamQuery.data, people]);
-  const ownerName = (id: string | null) => id ? memberNames.get(id) ?? "Team member" : "Unassigned";
+  const ownerName = (id: string | null) => id ? memberNames.get(id) ?? "Team member" : "Nobody";
 
   // The database has the final say; this only hides controls from people who can never use them.
   const canEdit = roles.some((role) => ["company_admin", "finance_officer", "staff_user"].includes(role))
@@ -137,6 +138,7 @@ export default function CrmAccounts() {
   const selectableIds = accounts.slice(0, 50).map((account) => account.id);
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedIds.includes(id));
 
+  const selectView = (id: string) => { setFilters(views.find((item) => item.id === id)?.filters ?? createEmptyFilterConfig()); setPage(1); };
   const clearFilters = () => { setSearch(""); setFilters(createEmptyFilterConfig()); setPage(1); };
   const openAccount = accounts.find((account) => account.id === previewRow?.id);
   const previewAccount = view === "split" ? openAccount ?? accounts[0] : view === "kanban" ? previewRow : openAccount;
@@ -147,7 +149,7 @@ export default function CrmAccounts() {
   const groupings: CrmGrouping[] = [
     // New accounts start as Standard, so that column comes first.
     { key: "classification", label: "Classification", groups: ["Standard", ...ACCOUNT_CLASSIFICATIONS.filter((name) => name !== "Standard")].map((name) => ({ value: name, label: name })) },
-    { key: "account_owner_id", label: "Owner", groups: [OWNER_UNASSIGNED, ...people] },
+    { key: "account_owner_id", label: "Looked after by", groups: [OWNER_UNASSIGNED, ...people] },
     { key: "status", label: "Status", groups: ACCOUNT_STATUSES.map((status) => ({ value: status, label: status })) },
   ];
   const { grouping, setGrouping } = useCrmGrouping("accounts", groupings);
@@ -165,8 +167,11 @@ export default function CrmAccounts() {
     try {
       await bulkUpdate.mutateAsync({ ids: [account.id], change: changeFor(grouping.key, group.value) });
       toast.success(`${account.name} moved to ${group.label}`);
+      await queryClient.invalidateQueries({ queryKey: ["crm-accounts", companyId] }, { cancelRefetch: false });
+      return true;
     } catch (error) {
       toast.error("The account could not be moved", { description: error instanceof Error ? error.message : "Check your access and try again." });
+      return false;
     }
   };
   const runBulk = async (key: "account_owner_id" | "classification", value: string) => {
@@ -239,7 +244,7 @@ export default function CrmAccounts() {
     classification: { key: "classification", label: "Classification", sortField: "classification", edit: (account) => canEdit && { type: "select", label: "classification", value: account.classification, options: ACCOUNT_CLASSIFICATIONS.map((name) => ({ value: name, label: name })), save: (value) => saveProfile(account, { classification: value as CrmAccountProfile["classification"] }) }, cell: (account) => <Badge variant="secondary" className={CLASSIFICATION_COLORS[account.classification]}>{account.classification}</Badge> },
     industry: { key: "industry", label: "Industry", sortField: "industry", edit: textEdit("industry"), cell: (account) => account.industry },
     website: { key: "website", label: "Website", sortField: "website", edit: textEdit("website"), cell: (account) => account.website },
-    account_owner_id: { key: "account_owner_id", label: "Owner", edit: (account) => canEdit && { type: "select", label: "owner", value: account.account_owner_id ?? "", options: [{ value: "", label: "Unassigned" }, ...people], save: (value) => saveProfile(account, { account_owner_id: value || null }) }, cell: (account) => ownerName(account.account_owner_id) },
+    account_owner_id: { key: "account_owner_id", label: "Looked after by", edit: (account) => canEdit && { type: "select", label: "owner", value: account.account_owner_id ?? "", options: [{ value: "", label: "Nobody" }, ...people], save: (value) => saveProfile(account, { account_owner_id: value || null }) }, cell: (account) => ownerName(account.account_owner_id) },
     contact_count: { key: "contact_count", label: "Contacts", sortField: "contact_count", align: "right", cell: (account) => String(account.contact_count) },
     open_deal_count: { key: "open_deal_count", label: "Open deals", sortField: "open_deal_count", align: "right", cell: (account) => String(account.open_deal_count) },
     won_deal_count: { key: "won_deal_count", label: "Won deals", sortField: "won_deal_count", align: "right", cell: (account) => String(account.won_deal_count) },
@@ -267,7 +272,7 @@ export default function CrmAccounts() {
 
   const createAction = (
     <Button size="sm" onClick={() => setCreateOpen(true)}>
-      <Plus className="mr-1.5 h-4 w-4" /> Create account
+      <Plus className="mr-1.5 h-4 w-4" /> Add account
     </Button>
   );
 
@@ -276,26 +281,34 @@ export default function CrmAccounts() {
       <PageHeader
         title="Accounts"
         description="The companies you sell to, shared with your Customers list."
-        actionsInToolbar
         actions={createAction}
       />
       <CrmNavigation />
-      <CrmListMain listKey={view === "list" ? "accounts" : `accounts-${view}`} openFrom={view === "list" ? 1680 : Infinity}
-        before={accountsQuery.isError && accountsQuery.data && <RefreshFailedNotice subject="accounts" onRetry={() => void accountsQuery.refetch()} retrying={accountsQuery.isFetching} />}
+      <CrmListMain listKey={view === "list" ? "accounts" : `accounts-${view}`} joined={showsPage} openFrom={view === "list" ? 1680 : Infinity}
+        before={<>
+          {accountsQuery.isError && accountsQuery.data && <RefreshFailedNotice subject="accounts" onRetry={() => void accountsQuery.refetch()} retrying={accountsQuery.isFetching} />}
+          {view === "list" && viewCounts && viewCounts.all > 0 && (
+            <CrmPanel
+              title={`Your ${viewCounts.all} ${viewCounts.all === 1 ? "company" : "companies"}`}
+              tiles={([
+                { key: "open-deals", label: "With open deals", hint: "You may win more here", dot: "bg-emerald-400" },
+                { key: "recent", label: "Added this month", hint: "New to your list", dot: "bg-sky-300" },
+                { key: "unowned", label: "Nobody looking after", hint: "Give them to someone", dot: "bg-amber-300" },
+              ]).map((tile) => ({ ...tile, count: viewCounts[tile.key] ?? 0, active: activeView === tile.key, onClick: () => selectView(activeView === tile.key ? "all" : tile.key) }))}
+            >
+              <p className="text-base font-semibold">{viewCounts.mine > 0 ? `You look after ${viewCounts.mine}` : "None are yours yet"}</p>
+              <p className="mt-1 text-white/90">{viewCounts.mine > 0 ? "See just the companies that belong to you." : "Open a company and choose who looks after it."}</p>
+              {viewCounts.mine > 0 && <Button size="sm" className="mt-3 bg-white text-primary hover:bg-white/90" onClick={() => selectView(activeView === "mine" ? "all" : "mine")}>{activeView === "mine" ? "Show all" : "Show mine"}</Button>}
+            </CrmPanel>
+          )}
+        </>}
         toolbar={
-          <div className="space-y-3">
-            <CrmViewTabs
-              label="Account views"
-              action={createAction}
-              activeId={activeView}
-              onSelect={(id) => { setFilters(views.find((item) => item.id === id)?.filters ?? createEmptyFilterConfig()); setPage(1); }}
-              views={views.map(({ id, name }) => ({ id, name, count: viewCounts?.[id] }))}
-            />
             <CrmListControls
+              tabs={<CrmViewTabs label="Account views" activeId={activeView} onSelect={selectView} views={views.filter((item, index) => index < 2 || item.id === activeView).map(({ id, name }) => ({ id, name, count: viewCounts?.[id] }))} />}
               definition={ACCOUNT_LIST}
               search={search}
               onSearchChange={(value) => { setSearch(value); setPage(1); }}
-              searchPlaceholder="Filter accounts…"
+              searchPlaceholder="Search accounts…"
               filters={filters}
               onFiltersChange={(next) => { setFilters(next); setPage(1); }}
               onClear={clearFilters}
@@ -306,38 +319,36 @@ export default function CrmAccounts() {
               visibleColumns={visibleColumns}
               onVisibleColumnsChange={setVisibleColumns}
               dynamicOptions={dynamicOptions}
-              trailing={crmAccess.data?.canManageSettings && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-label="More list actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem disabled={exporter.isPending} onClick={() => exporter.mutate({ moduleKey: "accounts", search, filters, sort })}><Download className="mr-2 h-4 w-4" /> Export this list</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
+              menu={<>
+                {views.slice(2).map((item) => <DropdownMenuItem key={item.id} onClick={() => selectView(item.id)}><Building2 className="mr-2 h-4 w-4" /> {item.name}</DropdownMenuItem>)}
+                {crmAccess.data?.canManageSettings && <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem disabled={exporter.isPending} onClick={() => exporter.mutate({ moduleKey: "accounts", search, filters, sort })}><Download className="mr-2 h-4 w-4" /> Export this list</DropdownMenuItem>
+                </>}
+              </>}
             >
               <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setPreviewRow(null); }} />
             </CrmListControls>
-          </div>
         }
       >
         {selectedIds.length > 0 && (
-          <Card className="flex flex-wrap items-center gap-2 p-3">
+          <CrmBulkBar>
             <span className="mr-2 text-sm font-medium">{selectedIds.length} selected (maximum 50)</span>
             <Select value={bulkOwner} onValueChange={setBulkOwner}>
-              <SelectTrigger className="h-9 w-40" aria-label="Bulk account owner"><SelectValue placeholder="Choose owner…" /></SelectTrigger>
+              <SelectTrigger className="h-9 w-40" aria-label="Bulk account owner"><SelectValue placeholder="Choose a person…" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="__none__">Unassigned</SelectItem>
+                <SelectItem value="__none__">Nobody</SelectItem>
                 {people.map((person) => <SelectItem key={person.value} value={person.value}>{person.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Button size="sm" disabled={!bulkOwner || bulkUpdate.isPending} onClick={() => void runBulk("account_owner_id", bulkOwner)}>Update owner</Button>
+            <Button size="sm" disabled={!bulkOwner || bulkUpdate.isPending} onClick={() => void runBulk("account_owner_id", bulkOwner)}>Hand over</Button>
             <Select value={bulkClassification} onValueChange={setBulkClassification}>
               <SelectTrigger className="h-9 w-40" aria-label="Bulk account classification"><SelectValue placeholder="Classification…" /></SelectTrigger>
               <SelectContent>{ACCOUNT_CLASSIFICATIONS.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent>
             </Select>
             <Button size="sm" variant="outline" disabled={!bulkClassification || bulkUpdate.isPending} onClick={() => void runBulk("classification", bulkClassification)}>Update classification</Button>
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>Clear</Button>
-          </Card>
+          </CrmBulkBar>
         )}
         {view === "kanban" ? (
           <CrmBoardView<CrmAccountSearchRow>
@@ -350,7 +361,8 @@ export default function CrmAccounts() {
             card={(account) => ({
               title: account.name,
               href: `/app/crm/accounts/${account.id}`,
-              lines: [account.email || account.phone, locationOf(account), groupsByOwner ? account.classification : ownerName(account.account_owner_id)],
+              lines: [account.email || account.phone, locationOf(account)],
+              footer: <><span className="truncate">{groupsByOwner ? account.classification : ownerName(account.account_owner_id)}</span>{account.open_deal_count > 0 && <span className="font-medium text-foreground">{account.open_deal_count} open {account.open_deal_count === 1 ? "deal" : "deals"}</span>}</>,
             })}
             // Status belongs to the Customers list, so it is changed there.
             canMove={() => canEdit && grouping.key !== "status"}
@@ -380,7 +392,7 @@ export default function CrmAccounts() {
             }}
             empty={empty}
           />
-        ) : <Card className="overflow-hidden">
+        ) : <>
           {accountsQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading accounts…
@@ -404,31 +416,36 @@ export default function CrmAccounts() {
                 </CrmSplitView>
               ) : <div className="relative overflow-x-auto">
                 <table className="w-full min-w-[820px] text-sm">
-                  <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <thead className="border-b border-border text-left text-xs text-muted-foreground">
                     <tr>
-                      {canEdit && <th scope="col" className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={allSelected} onCheckedChange={(checked) => setSelectedIds(checked ? selectableIds : [])} aria-label="Select up to 50 accounts on this page" /></th>}
-                      <CrmSortHeader field="name" sort={sort} onSort={onSort} className="px-3 py-2">Account</CrmSortHeader>
-                      {visibleColumns.includes("contact") && <CrmSortHeader field="email" sort={sort} onSort={onSort} className="px-3 py-2">Email and phone</CrmSortHeader>}
-                      {listColumns.map((column) => <CrmSortHeader key={column.key} field={column.sortField} sort={sort} onSort={onSort} className={cn("whitespace-nowrap px-3 py-2", column.align === "right" && "text-right")}>{column.label}</CrmSortHeader>)}
-                      <th scope="col" className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
+                      {canEdit && <th scope="col" className="w-10 px-3 py-2.5 [&>button]:block"><Checkbox checked={allSelected} onCheckedChange={(checked) => setSelectedIds(checked ? selectableIds : [])} aria-label="Select up to 50 accounts on this page" /></th>}
+                      <CrmSortHeader field="name" sort={sort} onSort={onSort} className="px-3 py-2.5">Account</CrmSortHeader>
+                      {visibleColumns.includes("contact") && <CrmSortHeader field="email" sort={sort} onSort={onSort} className="px-3 py-2.5">Email and phone</CrmSortHeader>}
+                      {listColumns.map((column) => <CrmSortHeader key={column.key} field={column.sortField} sort={sort} onSort={onSort} className={cn("whitespace-nowrap px-3 py-2.5", column.align === "right" && "text-right")}>{column.label}</CrmSortHeader>)}
+                      <th scope="col" className="px-3 py-2.5 font-medium"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
                     {accounts.map((account) => (
-                      <tr key={account.id} onClick={(event) => { if (isRowClick(event)) setPreviewRow(account); }} data-state={previewId === account.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
-                        {canEdit && <td className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={selectedIds.includes(account.id)} disabled={selectedIds.length >= 50 && !selectedIds.includes(account.id)} onCheckedChange={(checked) => setSelectedIds((current) => checked ? [...current, account.id] : current.filter((id) => id !== account.id))} aria-label={`Select ${account.name}`} /></td>}
-                        <td className="max-w-64 px-3 py-2">
-                          <Link to={`/app/crm/accounts/${account.id}`} className="block truncate font-medium text-primary hover:underline">{account.name}</Link>
-                          {account.tin && <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">TIN: {account.tin}</p>}
+                      <tr key={account.id} onClick={(event) => { if (isRowClick(event)) setPreviewRow(account); }} data-state={previewId === account.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/40 data-[state=selected]:bg-primary/5">
+                        {canEdit && <td className="w-10 px-3 py-2.5 [&>button]:block"><Checkbox checked={selectedIds.includes(account.id)} disabled={selectedIds.length >= 50 && !selectedIds.includes(account.id)} onCheckedChange={(checked) => setSelectedIds((current) => checked ? [...current, account.id] : current.filter((id) => id !== account.id))} aria-label={`Select ${account.name}`} /></td>}
+                        <td className="max-w-56 px-3 py-2.5">
+                          <div className="flex items-center gap-3">
+                            <CrmAvatar name={account.name} />
+                            <div className="min-w-0">
+                              <Link to={`/app/crm/accounts/${account.id}`} className="block truncate font-semibold hover:text-primary hover:underline">{account.name}</Link>
+                              {account.tin && <p className="mt-0.5 truncate text-xs text-muted-foreground">TIN {account.tin}</p>}
+                            </div>
+                          </div>
                         </td>
                         {visibleColumns.includes("contact") && (
-                          <td className="max-w-52 px-3 py-2 text-xs text-muted-foreground">
+                          <td className="max-w-44 px-3 py-2.5 text-xs text-muted-foreground">
                             <p className="truncate" title={account.email ?? undefined}>{account.email || account.phone || "—"}</p>
                             {account.email && account.phone && <p className="mt-0.5 truncate">{account.phone}</p>}
                           </td>
                         )}
-                        {listColumns.map((column) => <td key={column.key} className={cn("max-w-44 truncate px-3 py-2 text-muted-foreground", column.align === "right" && "text-right tabular-nums")}><CrmEditableCell edit={column.edit?.(account)} alignRight={column.align === "right"}>{column.cell(account) || "—"}</CrmEditableCell></td>)}
-                        <td className="px-3 py-2">
+                        {listColumns.map((column) => <td key={column.key} className={cn("max-w-44 truncate px-3 py-2.5 text-muted-foreground", column.align === "right" && "text-right tabular-nums")}><CrmEditableCell edit={column.edit?.(account)} alignRight={column.align === "right"}>{column.cell(account) || "—"}</CrmEditableCell></td>)}
+                        <td className="px-3 py-2.5">
                           <div className="flex justify-end">
                             <CrmRowMenu label={account.name}>
                               <DropdownMenuItem onClick={() => setPreviewRow(account)}>Preview</DropdownMenuItem>
@@ -444,7 +461,7 @@ export default function CrmAccounts() {
               <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
             </>
           )}
-        </Card>}
+        </>}
       </CrmListMain>
 
       {view !== "split" && preview}

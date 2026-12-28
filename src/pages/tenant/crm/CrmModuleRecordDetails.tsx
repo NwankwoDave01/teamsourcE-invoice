@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { CrmDeleteRecordsDialog } from "@/components/crm/CrmDeleteRecordsDialog";
 import { CrmModulePage } from "@/components/crm/CrmModulePage";
 import { CrmModuleRecordDialog } from "@/components/crm/CrmModuleRecordDialog";
-import { CrmNotesPanel } from "@/components/crm/CrmNotesPanel";
 import { CrmDetailsCard, CrmRecordLayout } from "@/components/crm/CrmRecordLayout";
 import { LoadError } from "@/components/shared/LoadError";
 import { Button } from "@/components/ui/button";
@@ -17,7 +16,7 @@ import { useAssignCrmModuleRecords, useCrmModuleOwners, useCrmModuleRecord } fro
 import { formatFieldValue, type CrmRecordField } from "@/lib/crm/customFields";
 import { modulePath, recordTitle, singularOf, type CrmCustomModule } from "@/lib/crm/customModules";
 
-const dateLabel = (value: string) => format(new Date(value), "MMM d, yyyy · h:mm a");
+const dateLabel = (value: string) => format(new Date(value), "d MMM yyyy, h:mm aaa");
 
 function RecordDetails({ module, fields, recordId }: { module: CrmCustomModule; fields: CrmRecordField[]; recordId: string }) {
   const { user } = useAuth();
@@ -70,13 +69,12 @@ function RecordDetails({ module, fields, recordId }: { module: CrmCustomModule; 
             </DropdownMenu>
           )}
         </>}
-        facts={[
-          { label: "Owner", value: record.owner_id === user?.id ? "Me" : record.owner_name ?? "Team member" },
-          { label: "Created", value: dateLabel(record.created_at) },
-          { label: "Created by", value: record.created_by_name },
-          { label: "Last changed", value: dateLabel(record.updated_at) },
-        ]}
-        tabs={[{ value: "notes", label: "Notes", content: <CrmNotesPanel link={{ customRecordId: record.id }} canWrite={record.can_write} /> }]}
+        avatar
+        eyebrow={singular}
+        line={<span>Looked after by {record.owner_id === user?.id ? "you" : record.owner_name ?? "a team member"}</span>}
+        link={{ customRecordId: record.id }}
+        canWrite={record.can_write}
+        documents={false}
       >
         <CrmDetailsCard
           title={`${singular} details`}
@@ -85,6 +83,10 @@ function RecordDetails({ module, fields, recordId }: { module: CrmCustomModule; 
             ...fields.map((field) => ({ id: field.id, label: field.label, value: formatFieldValue(field, record.values[field.field_key]) })),
           ]}
         >
+          <dl className="space-y-1 border-t pt-3 text-xs text-muted-foreground">
+            <div><dt className="inline">Added </dt><dd className="inline">{dateLabel(record.created_at)}{record.created_by_name ? ` by ${record.created_by_name}` : ""}</dd></div>
+            <div><dt className="inline">Last changed </dt><dd className="inline">{dateLabel(record.updated_at)}</dd></div>
+          </dl>
           {fields.length === 0 && canDelete && <p className="text-muted-foreground">Add fields such as a date or a status in <Link className="text-primary hover:underline" to={`/app/crm/setup?section=modules&panel=fields&module=${module.module_key}`}>Setup</Link>.</p>}
         </CrmDetailsCard>
       </CrmRecordLayout>

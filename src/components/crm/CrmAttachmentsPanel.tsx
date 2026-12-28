@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Download, FileText, Loader2, Paperclip, Trash2, Upload } from "lucide-react";
+import { Download, FileText, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -9,9 +9,7 @@ import {
   useDeleteCrmAttachment,
   type CrmRecordLink,
 } from "@/hooks/useCrmEnterprise";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface CrmAttachmentsPanelProps {
   link: CrmRecordLink;
@@ -65,23 +63,16 @@ export function CrmAttachmentsPanel({ link, canWrite = true }: CrmAttachmentsPan
   };
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Paperclip className="h-4 w-4 text-primary" /> Documents
-          <Badge variant="secondary" className="text-[10px]">{rows.length}</Badge>
-        </CardTitle>
+    <div className="space-y-4">
         {canWrite && !migrationPending && (
-          <>
+          <div className="flex justify-end">
             <input ref={fileRef} type="file" className="hidden" onChange={(e) => void onFileSelected(e)} />
             <Button type="button" size="sm" variant="outline" disabled={uploadMutation.isPending} onClick={() => fileRef.current?.click()}>
               {uploadMutation.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1.5 h-3.5 w-3.5" />}
               Upload file
             </Button>
-          </>
+          </div>
         )}
-      </CardHeader>
-      <CardContent>
         {migrationPending ? (
           <div className="rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground">
             Documents aren’t available yet. Ask your administrator.
@@ -134,7 +125,6 @@ export function CrmAttachmentsPanel({ link, canWrite = true }: CrmAttachmentsPan
             ))}
           </div>
         )}
-      </CardContent>
-    </Card>
+    </div>
   );
 }

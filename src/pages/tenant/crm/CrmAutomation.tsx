@@ -1,3 +1,4 @@
+import { leadStage } from "@/lib/crm/look";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -591,7 +592,7 @@ export default function CrmAutomation() {
                                 <Select value={wfYesAction.value ?? "Contacted"} disabled={!canManage} onValueChange={(v) => setWfYesAction((a) => ({ ...a, value: v }))}>
                                   <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                                   <SelectContent>
-                                    {["New", "Contacted", "Qualified", "Unqualified"].map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                                    {["New", "Contacted", "Qualified", "Unqualified"].map((s) => <SelectItem key={s} value={s}>{leadStage(s).label}</SelectItem>)}
                                   </SelectContent>
                                 </Select>
                               ) : (
@@ -634,7 +635,7 @@ export default function CrmAutomation() {
                                 <Select value={wfNoAction.value ?? "Contacted"} disabled={!canManage} onValueChange={(v) => setWfNoAction((a) => ({ ...a, value: v }))}>
                                   <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                                   <SelectContent>
-                                    {["New", "Contacted", "Qualified", "Unqualified"].map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                                    {["New", "Contacted", "Qualified", "Unqualified"].map((s) => <SelectItem key={s} value={s}>{leadStage(s).label}</SelectItem>)}
                                   </SelectContent>
                                 </Select>
                               ) : (

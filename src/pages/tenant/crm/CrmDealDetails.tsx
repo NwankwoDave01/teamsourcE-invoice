@@ -1,21 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Loader2, Pencil, Plus } from "lucide-react";
+import { ArrowRight, Loader2, Pencil, Plus, Trophy, X } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
-import { format } from "date-fns";
 import { toast } from "sonner";
 import { CrmRecordMoreMenu } from "@/components/crm/CrmRecordMoreMenu";
 import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
-import { CrmDealStageBar } from "@/components/crm/CrmDealStageBar";
-import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout } from "@/components/crm/CrmRecordLayout";
-import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
+import { CrmDetailsCard, CrmLongText, CrmRecordLayout, CrmRelatedCard, PanelPill } from "@/components/crm/CrmRecordLayout";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
 import { CrmTimeline, type CrmTimelineItem } from "@/components/crm/CrmTimeline";
 import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
 import { CrmApprovalPanel } from "@/components/crm/CrmApprovalPanel";
-import { CrmNotesPanel } from "@/components/crm/CrmNotesPanel";
-import { CrmAttachmentsPanel } from "@/components/crm/CrmAttachmentsPanel";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -30,23 +24,27 @@ import { useMarkActivityDone } from "@/hooks/useMarkActivityDone";
 import { useCreateCrmActivity } from "@/hooks/useCrm";
 import { useCrmDealDetail, useCrmDealNextAction, useCrmDealTimeline } from "@/hooks/useCrmRecordDetails";
 import { useCrmPipelineStages, useCrmPipelines, useMoveCrmDealStage, useUpdateCrmDeal, useCrmPipelineStageRequirements, type CrmDealUpdateInput } from "@/hooks/useCrmDeals";
-import type { CrmActivityType, CrmDealSearchRow, CrmPipelineStage } from "@/integrations/supabase/appSchema";
+import type { CrmActivityType, CrmDealSearchRow, CrmDealTimelineRow, CrmPipelineStage } from "@/integrations/supabase/appSchema";
 import type { CrmPipelineStageRequirement } from "@/lib/crm/pipelineExperience";
 import { getMissingStageRequiredFields } from "@/lib/crm/pipelineExperience";
+import { PanelSteps, type PanelStep } from "@/components/shared/PanelSteps";
+import { formatCurrency } from "@/lib/format";
+import { dayCount, fullDay } from "@/lib/crm/when";
 import type { TeamMember } from "@/lib/tenantAdmin";
 
 const EMPTY_MEMBERS: TeamMember[] = [];
 const ACTIVITY_TYPES: CrmActivityType[] = ["Call", "Email", "Meeting", "Note", "Task"];
 
-function dateLabel(value: string | null) {
-  if (!value) return "Not set";
-  const parsed = new Date(value.includes("T") ? value : `${value}T00:00:00`);
-  return Number.isNaN(parsed.getTime()) ? "Not set" : format(parsed, "MMM d, yyyy · h:mm a");
-}
-
-function money(amount: number, currency: string) {
-  try { return new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(amount) || 0); }
-  catch { return `${currency} ${(Number(amount) || 0).toLocaleString()}`; }
+/** Days spent in each stage, from the deal's own moves. The current stage counts up to now. */
+function daysPerStage(rows: CrmDealTimelineRow[]): Map<string, number> {
+  const moves = rows.filter((row) => row.event_type === "stage_change" && row.to_stage_id)
+    .sort((a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime());
+  const time = new Map<string, number>();
+  moves.forEach((move, index) => {
+    const until = moves[index + 1] ? new Date(moves[index + 1].occurred_at).getTime() : Date.now();
+    time.set(move.to_stage_id!, (time.get(move.to_stage_id!) ?? 0) + until - new Date(move.occurred_at).getTime());
+  });
+  return new Map([...time].map(([id, spent]) => [id, Math.floor(spent / 86_400_000)]));
 }
 
 export default function CrmDealDetails() {
@@ -127,12 +125,11 @@ export default function CrmDealDetails() {
           return {
             id: row.event_id,
             kind: "created" as const,
-            title: "Deal created",
+            title: "Deal added",
             description: toName
-              ? `Initial stage: ${toName}${deal?.account_name ? ` · Linked to ${deal.account_name}` : ""}`
-              : deal?.account_name ? `Linked to ${deal.account_name}` : row.change_reason,
+              ? `Started in ${toName}${deal?.account_name ? ` for ${deal.account_name}` : ""}`
+              : deal?.account_name ? `For ${deal.account_name}` : row.change_reason,
             occurredAt: row.occurred_at,
-            badge: "Initial stage",
           };
         }
 
@@ -140,19 +137,18 @@ export default function CrmDealDetails() {
         return {
           id: row.event_id,
           kind: "stage_change" as const,
-          title: `Stage changed: ${fromName} → ${toName ?? "New stage"}`,
+          title: `Moved from ${fromName} to ${toName ?? "a new stage"}`,
           description: [
             row.change_reason,
             row.transition_checklist?.length ? "Checklist completed: " + row.transition_checklist.map((item) => item.label).join(", ") : null,
           ].filter(Boolean).join(" · ") || null,
           occurredAt: row.occurred_at,
-          badge: "Stage change",
         };
       }
       return {
         id: row.event_id,
         kind: "activity" as const,
-        title: row.subject || "CRM activity",
+        title: row.subject || "Activity",
         description: row.details,
         occurredAt: row.occurred_at,
         dueAt: row.due_at,
@@ -272,7 +268,7 @@ export default function CrmDealDetails() {
         due_at: activityDraft.due_at ? new Date(activityDraft.due_at).toISOString() : null,
         completed_at: null,
       });
-      toast.success("Activity added to deal timeline");
+      toast.success("Activity saved");
       setActivityOpen(false);
       setActivityDraft({ activity_type: "Call", subject: "", details: "", due_at: "" });
     } catch (error) {
@@ -284,6 +280,24 @@ export default function CrmDealDetails() {
   if (detailQuery.isError || !deal) return <div className="p-6"><Link to="/app/crm/deals" className="text-sm text-primary hover:underline">Back to deals</Link><p className="mt-4 text-sm text-muted-foreground">This deal could not be found or is not available to your account.</p></div>;
 
   const stage = stageById.get(deal.stage_id);
+  const closed = Boolean(stage?.is_won || stage?.is_lost);
+  const openStages = stages.filter((item) => !item.is_won && !item.is_lost);
+  const stageIndex = openStages.findIndex((item) => item.id === deal.stage_id);
+  const nextStage = stageIndex >= 0 ? openStages[stageIndex + 1] : undefined;
+  const timeIn = daysPerStage(timelineRows);
+  const steps: PanelStep[] = [
+    ...openStages.map((item, index): PanelStep => {
+      const now = item.id === deal.stage_id;
+      const days = timeIn.get(item.id);
+      return {
+        label: item.name,
+        state: now ? "now" : stage?.is_won || (closed ? days !== undefined : index < stageIndex) ? "done" : "todo",
+        hint: days === undefined ? null : now ? `${dayCount(days)} so far` : dayCount(days),
+        onChoose: canManage && !now ? () => chooseStage(item.id) : undefined,
+      };
+    }),
+    { label: closed ? stage!.name : "Won or lost", state: stage?.is_won ? "done" : stage?.is_lost ? "bad" : "todo", hint: closed ? null : "Not yet" },
+  ];
 
   return (
     <>
@@ -291,53 +305,57 @@ export default function CrmDealDetails() {
         backTo="/app/crm/deals"
         backLabel="Deals"
         title={deal.title}
-        badges={<Badge variant={stage?.is_won ? "default" : stage?.is_lost ? "destructive" : "secondary"}>{stage?.name ?? "Unknown stage"}</Badge>}
+        amount={formatCurrency(Number(deal.amount), deal.currency, Number(deal.amount) % 1 ? 2 : 0)}
+        pills={<PanelPill>{closed ? stage?.name : `${Number(stage?.probability ?? 0)}% likely`}</PanelPill>}
+        line={<span>{deal.account_name ?? "Customer"} · {deal.expected_close_date ? `should close on ${fullDay(deal.expected_close_date.slice(0, 10))}` : "no close date set"}</span>}
         actions={<>
           {canLogActivity && <Button size="sm" variant="outline" onClick={() => setActivityOpen(true)}><Plus data-icon="inline-start" />Log activity</Button>}
-          {canManage && <Button size="sm" onClick={() => setEditOpen(true)}><Pencil data-icon="inline-start" />Edit deal</Button>}
+          {canManage && <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}><Pencil data-icon="inline-start" />Edit deal</Button>}
           <CrmRecordMoreMenu moduleKey="deals" id={deal.id} name={deal.title} />
         </>}
-        facts={[
-          { label: "Amount", value: <span className="tabular-nums">{money(Number(deal.amount), deal.currency)}</span> },
-          { label: "Account", value: <Link className="text-primary hover:underline" to={`/app/crm/accounts/${deal.account_id}`}>{deal.account_name ?? "Customer account"}</Link> },
-          { label: "Contact", value: deal.contact_id ? <Link className="text-primary hover:underline" to={`/app/crm/contacts/${deal.contact_id}`}>{deal.contact_name ?? "Primary contact"}</Link> : null },
-          { label: "Owner", value: deal.owner_id === user?.id ? "Me" : memberNames.get(deal.owner_id) ?? "Team member" },
-          { label: "Expected close", value: deal.expected_close_date ? format(new Date(`${deal.expected_close_date.slice(0, 10)}T00:00:00`), "MMM d, yyyy") : "Not set" },
-        ]}
-        stageBar={
-          <div className="space-y-1.5">
-            <CrmDealStageBar stages={stages} currentId={deal.stage_id} canMove={canManage} isMoving={moveDeal.isPending} onChoose={chooseStage} />
-            {canManage && <p className="text-xs text-muted-foreground">Choose a stage to move this deal. Some stages ask for deal details, a checklist or a reason first.</p>}
+        next={closed && !nextActionQuery.data ? undefined : {
+          activity: nextActionQuery.data ?? null, isLoading: nextActionQuery.isLoading, isError: nextActionQuery.isError, isSaving,
+          onComplete: canManage ? markDone : undefined,
+          plan: canLogActivity ? { onClick: () => setActivityOpen(true) } : undefined,
+          emptyMessage: "Nothing planned. Add the next step to keep this deal moving.",
+        }}
+        steps={stages.length > 0 && <PanelSteps label="Deal stage" steps={steps} disabled={moveDeal.isPending} />}
+        below={canManage && stages.length > 0 && (
+          <div role="group" aria-label="Move this deal" className="flex flex-wrap items-center gap-2">
+            {nextStage && <Button size="sm" disabled={moveDeal.isPending} onClick={() => chooseStage(nextStage.id)}>Move to {nextStage.name}<ArrowRight className="ml-1.5 h-4 w-4" /></Button>}
+            {stages.filter((item) => (item.is_won || item.is_lost) && item.id !== deal.stage_id).map((item) => (
+              <Button key={item.id} size="sm" variant="outline" disabled={moveDeal.isPending} onClick={() => chooseStage(item.id)} className={item.is_won ? "border-success/40 text-success hover:bg-success/10 hover:text-success" : "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"}>
+                {item.is_won ? <Trophy className="mr-1.5 h-4 w-4" /> : <X className="mr-1.5 h-4 w-4" />}Mark as {item.name}
+              </Button>
+            ))}
+            <p className="text-xs text-muted-foreground">{closed ? "Pick a stage above to open this deal again." : "Or pick any stage above."}</p>
           </div>
-        }
-        next={
-          <CrmNextActivityCard action={canLogActivity && <Button size="sm" variant="ghost" onClick={() => setActivityOpen(true)}><Plus data-icon="inline-start" />Plan activity</Button>}>
-            <CrmNextActivity activity={nextActionQuery.data ?? null} isLoading={nextActionQuery.isLoading} isError={nextActionQuery.isError} isSaving={isSaving} onComplete={canManage ? markDone : undefined} emptyMessage="Nothing planned. Add the next step to keep this deal moving." />
-          </CrmNextActivityCard>
-        }
-        tabs={[
-          {
-            value: "activity",
-            label: "Activity",
-            content: <>
+        )}
+        link={{ dealId: deal.id }}
+        canWrite={canLogActivity}
+        history={{ content: <>
               {timelineQuery.isError && <p role="alert" className="mb-3 text-sm text-destructive">This deal’s activity couldn’t be loaded. Refresh the page to try again.</p>}
               {timelineQuery.isLoading ? <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity</div>
                 : !(timelineQuery.isError && timelineItems.length === 0) && <CrmTimeline items={timelineItems} emptyMessage="No activities or stage changes yet." />}
-            </>,
-          },
-          { value: "notes", label: "Notes", content: <CrmNotesPanel link={{ dealId: deal.id }} canWrite={canLogActivity} /> },
-          { value: "documents", label: "Documents", content: <CrmAttachmentsPanel link={{ dealId: deal.id }} canWrite={canLogActivity} /> },
-        ]}
+            </> }}
       >
+        <CrmRelatedCard
+          title="People"
+          emptyMessage="Nobody linked yet."
+          items={[
+            ...(deal.contact_id ? [{ id: deal.contact_id, to: `/app/crm/contacts/${deal.contact_id}`, title: deal.contact_name ?? "Contact", note: "Contact", avatar: true }] : []),
+            { id: deal.account_id, to: `/app/crm/accounts/${deal.account_id}`, title: deal.account_name ?? "Customer", note: "Company", avatar: true },
+          ]}
+        />
         <CrmDetailsCard
-          title="Deal details"
+          title="Details"
           facts={[
+            { label: "Looked after by", value: deal.owner_id === user?.id ? "Me" : memberNames.get(deal.owner_id) ?? "Team member" },
             { label: "Pipeline", value: pipelineName },
-            { label: "Likely to close", value: `${Number(stage?.probability ?? 0)}%` },
-            { label: "Created", value: dateLabel(deal.created_at) },
+            { label: "Added", value: fullDay(deal.created_at) },
           ]}
         >
-          {deal.description && <CrmLongText label="Description / next step">{deal.description}</CrmLongText>}
+          {deal.description && <CrmLongText label="About this deal">{deal.description}</CrmLongText>}
         </CrmDetailsCard>
         <CrmCustomFieldsCard moduleKey="deals" recordId={deal.id} />
         <CrmApprovalPanel record={{ entityType: "deal", entityId: deal.id }} canRequest={canManage && !stage?.is_won && !stage?.is_lost} />

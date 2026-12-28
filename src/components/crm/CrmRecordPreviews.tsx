@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { LeadStagePill } from "@/components/crm/CrmLook";
 import { Badge } from "@/components/ui/badge";
 import { useMarkActivityDone } from "@/hooks/useMarkActivityDone";
 import { useCrmContactActivitiesPage } from "@/hooks/useCrmContactDetails";
@@ -30,13 +31,13 @@ export function LeadPreview({ lead, canComplete, ...props }: PreviewProps & { le
   return (
     <CrmRecordPreview
       open onClose={props.onClose} kind="Lead" title={lead.business_name || lead.full_name} href={`/app/crm/leads/${lead.id}`} actions={props.actions}
-      badge={<Badge variant={lead.status === "Unqualified" ? "destructive" : lead.status === "Qualified" ? "default" : "secondary"}>{lead.status}</Badge>}
+      badge={<LeadStagePill status={lead.status} />}
       facts={[
         { label: "Contact", value: lead.full_name },
         { label: "Email", value: lead.email },
         { label: "Phone", value: lead.phone },
-        { label: "Owner", value: props.ownerName },
-        { label: "Source", value: lead.source },
+        { label: "Looked after by", value: props.ownerName },
+        { label: "Came from", value: lead.source },
         { label: "Follow-up", value: lead.follow_up_at ? activityDateLabel(lead.follow_up_at) : null },
         ...customFacts,
       ]}
@@ -56,11 +57,11 @@ export function ContactPreview({ contact, canComplete, ...props }: PreviewProps 
       open onClose={props.onClose} kind="Contact" title={contact.full_name} href={`/app/crm/contacts/${contact.id}`} actions={props.actions}
       badge={<Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge>}
       facts={[
-        { label: "Account", value: contact.account_name },
+        { label: "Company", value: contact.account_name },
         { label: "Job title", value: contact.job_title },
         { label: "Email", value: contact.email },
         { label: "Phone", value: contact.phone },
-        { label: "Owner", value: props.ownerName },
+        { label: "Looked after by", value: props.ownerName },
         ...customFacts,
       ]}
       next={<CrmNextActivity activity={next.data ?? null} isLoading={next.isLoading} isError={next.isError} isSaving={isSaving} onComplete={next.data && canComplete(next.data) ? markDone : undefined} />}
@@ -87,7 +88,7 @@ export function AccountPreview({ account, classification, industry, ...props }: 
         { label: "TIN", value: account.tin },
         { label: "Industry", value: industry },
         { label: "Classification", value: classification },
-        { label: "Owner", value: props.ownerName },
+        { label: "Looked after by", value: props.ownerName },
       ]}
       next={<CrmNextActivity activity={next.data ?? null} isLoading={next.isLoading} isError={next.isError} />}
       recent={{ isLoading: activities.isLoading, isError: activities.isError, events: (activities.data ?? []).map(activityEvent) }}
@@ -116,9 +117,9 @@ export function DealPreview({ deal, amount, closeDate, stageName, stageNames, ca
       badge={<Badge variant="secondary">{stageName}</Badge>}
       facts={[
         { label: "Amount", value: <span className="font-semibold tabular-nums">{amount}</span> },
-        { label: "Account", value: deal.account_name },
+        { label: "Company", value: deal.account_name },
         { label: "Contact", value: deal.contact_name },
-        { label: "Owner", value: props.ownerName },
+        { label: "Looked after by", value: props.ownerName },
         { label: "Expected close", value: closeDate },
         { label: "Description", value: deal.description },
         ...customFacts,

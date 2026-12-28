@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Trophy } from "lucide-react";
 import { CountUp } from "@/components/home/CountUp";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,8 @@ import type { BoardDrag } from "@/hooks/useBoardDrag";
 import { useCrmDealsStage } from "@/hooks/useCrmPagedLists";
 import type { PlacedDeals } from "@/hooks/useDealPlacements";
 import type { CrmDealSearchRow, CrmPipelineStage } from "@/integrations/supabase/appSchema";
-import { canAnimate, EASE_OUT, insertAt } from "@/lib/crm/boardMotion";
+import { useSlidingCards } from "@/hooks/useSlidingCards";
+import { insertAt } from "@/lib/crm/boardMotion";
 import type { CrmFilterConfig, CrmSortConfig } from "@/lib/crm/filterEngine";
 import { CRM_MODULE_REGISTRY } from "@/lib/crm/filterRegistry";
 import { formatCurrency } from "@/lib/format";
@@ -17,27 +18,6 @@ export interface CrmKanbanStageStats {
   dealCount: number;
   averageAgeDays: number | null;
   valueByCurrency: Array<{ currency: string; amount: number }>;
-}
-
-/** Slides cards to their new places whenever the order or the gap between them changes. */
-function useSlidingCards() {
-  const ref = useRef<HTMLDivElement>(null);
-  const tops = useRef(new Map<string, number>());
-  useLayoutEffect(() => {
-    const next = new Map<string, number>();
-    for (const element of ref.current?.querySelectorAll<HTMLElement>("[data-slide]") ?? []) {
-      const key = element.dataset.slide!;
-      const top = element.offsetTop;
-      const before = tops.current.get(key);
-      next.set(key, top);
-      // Added to any slide still running, so a quick change of mind stays smooth.
-      if (before !== undefined && before !== top && canAnimate(element)) {
-        element.animate([{ transform: `translateY(${before - top}px)` }, { transform: "translateY(0)" }], { duration: 260, easing: EASE_OUT, composite: "add" });
-      }
-    }
-    tops.current = next;
-  });
-  return ref;
 }
 
 function StageValue({ values }: { values: CrmKanbanStageStats["valueByCurrency"] }) {

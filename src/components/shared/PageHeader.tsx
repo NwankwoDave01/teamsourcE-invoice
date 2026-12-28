@@ -9,21 +9,13 @@ interface PageHeaderProps {
   description?: string;
   actions?: ReactNode;
   breadcrumbs?: { label: string; href?: string }[];
-  /** The page repeats its actions with PageAction beside its list, so the header keeps only the title when it can. */
-  actionsInToolbar?: boolean;
 }
 
-/** An action shown beside a list instead of in the page header. Pair with `actionsInToolbar`. */
-export function PageAction({ children }: { children: ReactNode }) {
-  const { slot } = useContext(PageTitleSlotContext);
-  return slot ? <>{children}</> : null;
-}
-
-export function PageHeader({ title, description, actions, breadcrumbs, actionsInToolbar }: PageHeaderProps) {
+export function PageHeader({ title, description, actions, breadcrumbs }: PageHeaderProps) {
   const { slot } = useContext(PageTitleSlotContext);
   const hasBreadcrumbs = Boolean(breadcrumbs?.length);
   const inTopBar = slot && createPortal(<h1 className="truncate text-xl font-semibold text-foreground" title={title}>{title}</h1>, slot);
-  if (slot && (actionsInToolbar || (!description && !actions && !hasBreadcrumbs))) return inTopBar;
+  if (slot && !description && !actions && !hasBreadcrumbs) return inTopBar;
 
   return (
     <div className={cn(
