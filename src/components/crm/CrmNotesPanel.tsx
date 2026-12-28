@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Loader2, Pin, PinOff, Plus, StickyNote, Trash2 } from "lucide-react";
+import { Loader2, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   useCreateCrmNote,
@@ -11,7 +11,6 @@ import {
 } from "@/hooks/useCrmEnterprise";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -46,14 +45,7 @@ export function CrmNotesPanel({ link, canWrite = true }: CrmNotesPanelProps) {
   };
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <StickyNote className="h-4 w-4 text-primary" /> Notes
-          <Badge variant="secondary" className="text-[10px]">{rows.length}</Badge>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <div className="space-y-4">
         {migrationPending ? (
           <div className="rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground">
             Notes aren’t available yet. Ask your administrator.
@@ -138,7 +130,6 @@ export function CrmNotesPanel({ link, canWrite = true }: CrmNotesPanelProps) {
             )}
           </>
         )}
-      </CardContent>
-    </Card>
+    </div>
   );
 }

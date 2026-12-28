@@ -73,9 +73,9 @@ export function LeadConversionDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Review customer match</DialogTitle>
+          <DialogTitle>Make them a customer</DialogTitle>
           <DialogDescription>
-            {lead ? `Convert ${lead.business_name || lead.full_name} into the existing customer directory.` : "Choose how to link this lead."}
+            {lead ? `${lead.business_name || lead.full_name} joins your customers. Their details are copied for you.` : "Choose how to link this lead."}
           </DialogDescription>
         </DialogHeader>
         {exactMatchesQuery.isLoading ? <p className="text-sm text-muted-foreground">Checking for existing customer matches…</p> : exactMatches.length > 0 && (
@@ -113,7 +113,7 @@ export function LeadConversionDialog({
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button type="button" onClick={submit} disabled={!lead || !selection || isPending || exactMatchesQuery.isLoading}>
-            {isPending ? "Converting…" : "Confirm conversion"}
+            {isPending ? "Saving…" : "Make a customer"}
             {!isPending && <ArrowRight data-icon="inline-end" />}
           </Button>
         </DialogFooter>

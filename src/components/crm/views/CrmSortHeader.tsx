@@ -20,7 +20,7 @@ export function CrmSortHeader({ field, sort, onSort, className, children }: {
       <button
         type="button"
         onClick={() => onSort(nextSort(sort, field))}
-        className={cn("group -mx-1 inline-flex max-w-48 items-center gap-1 rounded px-1 uppercase tracking-wide hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", active && "text-foreground")}
+        className={cn("group -mx-1 inline-flex max-w-48 whitespace-nowrap items-center gap-1 rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", active && "text-foreground")}
       >
         <span className="truncate">{children}</span>
         <Icon aria-hidden="true" className={cn("h-3 w-3 shrink-0", !active && "opacity-40 group-hover:opacity-100")} />

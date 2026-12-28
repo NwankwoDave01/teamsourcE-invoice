@@ -1,3 +1,4 @@
+import { dragCard } from "./dragCard";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -88,13 +89,8 @@ describe("custom module list", () => {
       const mine = args._filters?.conditions[0]?.value === "Planned";
       return Promise.resolve({ error: null, data: name === "crm_query_custom_records" ? { total: mine ? 1 : 0, rows: mine ? [record] : [], groups: { Planned: 1 } } : name === "crm_save_custom_record" ? "r1" : [] });
     });
-    fireEvent.click(screen.getByRole("button", { name: "Kanban view" }));
-    const card = (await screen.findByText("Lekki site")).closest("[draggable=true]")!;
-    const dataTransfer = { setData: vi.fn(), getData: () => "r1", effectAllowed: "", dropEffect: "" };
-    fireEvent.dragStart(card, { dataTransfer });
-    const active = screen.getByRole("region", { name: "Stage: Active" });
-    fireEvent.dragOver(active, { dataTransfer });
-    fireEvent.drop(active, { dataTransfer });
+    fireEvent.click(screen.getByRole("button", { name: "Board view" }));
+    dragCard(await screen.findByText("Lekki site"), screen.getByRole("region", { name: "Stage: Active" }));
     await waitFor(() => expect(calls("crm_save_custom_record")).toEqual([{ _company_id: "co", _module_key: "projects", _record_id: "r1", _values: { stage: "Active" } }]));
   });
 
@@ -132,7 +128,7 @@ describe("custom module list", () => {
 describe("custom module record page", () => {
   it("shows every field and who owns it", async () => {
     open("/app/crm/modules/projects/r1");
-    expect(await screen.findByRole("heading", { level: 1, name: "Lekki site" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Lekki site" })).toBeInTheDocument();
     expect(screen.getByText("Planned")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit project" })).toBeInTheDocument();
   });
@@ -141,7 +137,7 @@ describe("custom module record page", () => {
     mocks.canCustomize = false;
     mocks.rows = [{ ...record, can_write: false }];
     open("/app/crm/modules/projects/r1");
-    await screen.findByRole("heading", { level: 1, name: "Lekki site" });
+    await screen.findByRole("heading", { level: 2, name: "Lekki site" });
     expect(screen.queryByRole("button", { name: "Edit project" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
   });

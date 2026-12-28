@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -16,7 +16,7 @@ export function CrmRecordMoreMenu({ moduleKey, id, name }: { moduleKey: CrmField
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button size="sm" variant="outline">More<ChevronDown className="ml-1 h-3.5 w-3.5" /></Button></DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild><Button size="icon" variant="outline" className="h-9 w-9" aria-label="More" title="More"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
           <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDeleting(true)}>Delete</DropdownMenuItem>
         </DropdownMenuContent>

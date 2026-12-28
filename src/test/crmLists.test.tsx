@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CrmLeads from "@/pages/tenant/crm/CrmLeads";
+import { dragCard } from "./dragCard";
 import { getActivityMarker } from "@/lib/crm/activityMarker";
 import type { CrmFilterConfig } from "@/lib/crm/filterEngine";
 
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   page: vi.fn(),
   updateActivity: vi.fn(),
   move: vi.fn(),
+  step: { state: "none", label: "Nothing planned" } as Record<string, unknown>,
   next: { id: "a1", subject: "Send quote", activity_type: "Email", due_at: "2099-01-01T09:00:00Z" } as unknown,
 }));
 const idle = vi.hoisted(() => () => ({ mutateAsync: vi.fn(), isPending: false }));
@@ -34,10 +36,14 @@ vi.mock("@/hooks/useCrmPagedLists", () => ({
   },
   useCrmGroupCounts: () => ({ data: { total: 5, counts: { New: 3, Contacted: 2 } }, isLoading: false, isError: false }),
 }));
+vi.mock("@/hooks/useCrmListPanels", () => ({
+  useCrmRowNextSteps: () => () => mocks.step,
+  useLongestWaitingLead: () => ({ data: null }),
+}));
 vi.mock("@/hooks/useCrmRecordDetails", () => ({
   useCrmLeadNextAction: () => ({ data: mocks.next }), useCrmLeadTimeline: () => ({ data: [] }), useCrmDealNextAction: vi.fn(), useCrmDealTimeline: vi.fn(),
 }));
-vi.mock("@/hooks/useCrmEnterprise", () => ({ useCrmFacetCounts: () => ({ data: { data: { system_views: { mine: 4 }, facets: {} } } }) }));
+vi.mock("@/hooks/useCrmEnterprise", () => ({ useCrmFacetCounts: () => ({ data: { data: { system_views: { mine: 4, overdue_activity: 2 }, facets: { status: { New: 3, Contacted: 2, Unqualified: 1 } } } } }) }));
 vi.mock("@/hooks/useCrmSavedViews", () => ({
   useCrmSavedViews: () => ({ data: [{ id: "v1", name: "Hot leads", visibility: "personal", created_by: "me", columns: ["full_name"], sort: { field: "created_at", direction: "desc" }, filters: { version: 1, match: "all", conditions: [{ field: "status", operator: "is", value: "Qualified" }] } }] }),
   useCreateCrmSavedView: idle, useUpdateCrmSavedView: idle, useDeleteCrmSavedView: idle,
@@ -49,20 +55,44 @@ vi.mock("@/components/crm/LeadConversionDialog", () => ({ LeadConversionDialog: 
 const open = () => render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><CrmLeads /></MemoryRouter></QueryClientProvider>);
 const appliedFilters = () => (mocks.page.mock.lastCall?.[0] as { filters: CrmFilterConfig }).filters.conditions;
 
-beforeEach(() => { localStorage.clear(); mocks.roles = ["company_admin"]; mocks.rows = [lead]; mocks.updateActivity.mockResolvedValue({}); });
+beforeEach(() => { localStorage.clear(); mocks.roles = ["company_admin"]; mocks.rows = [lead]; mocks.step = { state: "none", label: "Nothing planned" }; mocks.updateActivity.mockResolvedValue({}); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("CRM list views", () => {
-  it("applies a built-in view from its tab and clears it again", () => {
+  const all = () => screen.getByRole("button", { name: /^All/ });
+
+  it("applies a built-in view from its tab and goes back to all of them", () => {
     open();
-    expect(screen.getByRole("button", { name: "All Records" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: /^My Records/ }));
+    expect(all()).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /^Mine/ }));
     expect(appliedFilters()).toMatchObject([{ field: "assigned_user_id", value: "me" }]);
-    expect(screen.getByRole("button", { name: /^My Records/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^Mine/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: /Filters 1 active/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(all());
     expect(appliedFilters()).toEqual([]);
-    expect(screen.getByRole("button", { name: "All Records" })).toHaveAttribute("aria-pressed", "true");
+    expect(all()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows just the leads behind a tile on the panel, and all of them again on a second press", () => {
+    open();
+    const panel = within(screen.getByRole("region", { name: "At a glance" }));
+    fireEvent.click(panel.getByRole("button", { name: /^Contacted/ }));
+    expect(appliedFilters()).toMatchObject([{ field: "status", operator: "is", value: "Contacted" }]);
+    expect(panel.getByRole("button", { name: /^Contacted/ })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(panel.getByRole("button", { name: /^Contacted/ }));
+    expect(appliedFilters()).toEqual([]);
+    fireEvent.click(panel.getByRole("button", { name: "Show late follow-ups" }));
+    expect(screen.getByRole("button", { name: /^Late/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("marks the named next step done from its row, and offers to plan one when there is none", async () => {
+    open();
+    expect(screen.getByRole("link", { name: "Plan a next step for Lagos Foods" })).toHaveAttribute("href", "/app/crm/activities?lead=l1");
+    cleanup();
+    mocks.step = { state: "late", label: "2 days late", id: "a7", subject: "Call back" };
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Mark Call back as done for Lagos Foods" }));
+    await waitFor(() => expect(mocks.updateActivity).toHaveBeenCalledWith({ id: "a7", completed_at: expect.any(String) }));
   });
 
   it("opens saved views from the Views menu", async () => {
@@ -77,7 +107,7 @@ describe("CRM list views", () => {
     mocks.rows = [];
     open();
     expect(screen.getByRole("heading", { name: "No leads yet" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^My Records/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Mine/ }));
     expect(screen.getByRole("heading", { name: "No leads match this view" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByRole("heading", { name: "No leads yet" })).toBeInTheDocument();
@@ -86,6 +116,9 @@ describe("CRM list views", () => {
 
 describe("view switcher", () => {
   const choose = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  // The click that ends a drag is ignored for a moment; let that pass before the next test.
+  afterEach(() => new Promise((resolve) => { setTimeout(resolve, 60); }));
 
   it("remembers the chosen view", () => {
     open();
@@ -99,32 +132,43 @@ describe("view switcher", () => {
 
   it("sorts from a column heading and turns around on the second click", () => {
     open();
-    fireEvent.click(screen.getByRole("button", { name: /^Source/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Came from/ }));
     expect(mocks.page.mock.lastCall?.[0]).toMatchObject({ sort: { field: "source", direction: "asc" } });
-    expect(screen.getByRole("columnheader", { name: /^Source/ })).toHaveAttribute("aria-sort", "ascending");
-    fireEvent.click(screen.getByRole("button", { name: /^Source/ }));
+    expect(screen.getByRole("columnheader", { name: /^Came from/ })).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(screen.getByRole("button", { name: /^Came from/ }));
     expect(mocks.page.mock.lastCall?.[0]).toMatchObject({ sort: { field: "source", direction: "desc" } });
   });
 
-  it("moves a card to another column by dragging", async () => {
-    mocks.move.mockResolvedValue({});
+  const column = (name: string) => screen.getByRole("region", { name: `Stage: ${name}` });
+  const cards = (name: string) => within(column(name)).queryAllByRole("link").map((link) => link.textContent);
+
+  it("moves a card to another column at once and saves only the stage", async () => {
+    let finish = (_value: unknown) => {};
+    mocks.move.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     open();
-    choose("Kanban view");
-    const column = (name: string) => screen.getByRole("region", { name: `Status: ${name}` });
-    const data = { setData: vi.fn(), getData: () => "l1", effectAllowed: "", dropEffect: "" };
-    fireEvent.dragStart(within(column("New")).getByText("Lagos Foods").closest("[draggable=true]")!, { dataTransfer: data });
-    fireEvent.dragOver(column("Contacted"), { dataTransfer: data });
-    fireEvent.drop(column("Contacted"), { dataTransfer: data });
-    await waitFor(() => expect(mocks.move).toHaveBeenCalledWith({ leadIds: ["l1"], status: "Contacted", updateAssignee: false, assignedUserId: null }));
+    choose("Board view");
+    dragCard(within(column("New")).getByText("Lagos Foods"), column("Contacted"));
+    expect(cards("New")).toEqual([]);
+    expect(cards("Contacted")).toEqual(["Lagos Foods"]);
+    expect(mocks.move).toHaveBeenCalledWith({ leadIds: ["l1"], status: "Contacted", updateAssignee: false, assignedUserId: null });
+    await act(async () => finish({}));
   });
 
-  it("never lets a card be dropped on Converted, which has its own steps", () => {
+  it("puts the card back when the move can't be saved", async () => {
+    mocks.move.mockRejectedValue(new Error("No access"));
     open();
-    choose("Kanban view");
-    const data = { setData: vi.fn(), getData: () => "l1", effectAllowed: "", dropEffect: "" };
-    fireEvent.dragStart(screen.getByText("Lagos Foods").closest("[draggable=true]")!, { dataTransfer: data });
-    fireEvent.drop(screen.getByRole("region", { name: "Status: Converted" }), { dataTransfer: data });
+    choose("Board view");
+    dragCard(within(column("New")).getByText("Lagos Foods"), column("Contacted"));
+    await waitFor(() => expect(cards("New")).toEqual(["Lagos Foods"]));
+    expect(cards("Contacted")).toEqual([]);
+  });
+
+  it("never lets a card be dropped on Customers, which has its own steps", () => {
+    open();
+    choose("Board view");
+    dragCard(screen.getByText("Lagos Foods"), column("Customers"));
     expect(mocks.move).not.toHaveBeenCalled();
+    expect(cards("New")).toEqual(["Lagos Foods"]);
   });
 
   it("opens the list behind a chart bar", () => {
@@ -167,7 +211,7 @@ describe("record preview", () => {
     open();
     fireEvent.click(screen.getByText("Website"));
     const preview = await screen.findByRole("dialog", { name: "Lagos Foods" });
-    for (const name of ["Edit", "Convert", "Mark done"]) expect(within(preview).queryByRole("button", { name })).not.toBeInTheDocument();
+    for (const name of ["Edit", "Make a customer", "Mark done"]) expect(within(preview).queryByRole("button", { name })).not.toBeInTheDocument();
   });
 });
 
@@ -177,9 +221,9 @@ describe("activity marker", () => {
   it.each([
     ["nothing planned", none, "none", "Nothing planned"],
     ["open without a date", { ...none, has_open_activity: true }, "undated", "No due date"],
-    ["later today", { ...none, has_open_activity: true, next_activity_due_at: new Date(2026, 11, 25, 15, 30).toISOString() }, "today", "Today 3:30 PM"],
-    ["another day", { ...none, has_open_activity: true, next_activity_due_at: new Date(2027, 0, 4, 9).toISOString() }, "scheduled", "Jan 4, 2027"],
-    ["overdue before anything upcoming", { ...none, has_open_activity: true, has_overdue_activity: true, overdue_activity_count: 2, next_activity_due_at: new Date(2026, 11, 26).toISOString() }, "overdue", "2 overdue"],
+    ["later today", { ...none, has_open_activity: true, next_activity_due_at: new Date(2026, 11, 25, 15, 30).toISOString() }, "today", "Today, 3:30 pm"],
+    ["another day", { ...none, has_open_activity: true, next_activity_due_at: new Date(2027, 0, 4, 9).toISOString() }, "scheduled", "Mon 4 Jan"],
+    ["overdue before anything upcoming", { ...none, has_open_activity: true, has_overdue_activity: true, overdue_activity_count: 2, next_activity_due_at: new Date(2026, 11, 26).toISOString() }, "overdue", "2 late"],
   ])("shows %s", (_name, summary, state, label) => {
     expect(getActivityMarker(summary, now)).toEqual({ state, label });
   });

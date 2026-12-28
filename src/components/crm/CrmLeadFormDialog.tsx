@@ -1,3 +1,4 @@
+import { leadStage } from "@/lib/crm/look";
 import { useEffect, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
@@ -152,10 +153,10 @@ export function CrmLeadFormDialog({
               </Select>
             </div>
             <div className="flex flex-col gap-2">
-              <Label>Lead status</Label>
+              <Label>Stage</Label>
               <Select value={form.status} onValueChange={(value) => update("status", value)}>
-                <SelectTrigger aria-label="Lead status"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectGroup>{statuses.map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}</SelectGroup></SelectContent>
+                <SelectTrigger aria-label="Stage"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectGroup>{statuses.map((status) => <SelectItem key={status} value={status}>{leadStage(status).label}</SelectItem>)}</SelectGroup></SelectContent>
               </Select>
             </div>
             <div className="flex flex-col gap-2">
@@ -168,7 +169,7 @@ export function CrmLeadFormDialog({
                 <Select value={form.assigned_user_id || "unassigned"} onValueChange={(value) => update("assigned_user_id", value === "unassigned" ? "" : value)}>
                   <SelectTrigger aria-label="Assigned staff member"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectGroup>
-                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                    <SelectItem value="unassigned">Nobody yet</SelectItem>
                     {members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}
                     {!members.some((member) => member.user_id === currentUserId) && <SelectItem value={currentUserId}>Me</SelectItem>}
                   </SelectGroup></SelectContent>

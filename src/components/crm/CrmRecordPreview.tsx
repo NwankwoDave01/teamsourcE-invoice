@@ -66,8 +66,8 @@ export function CrmRecordPreview({ open, onClose, kind, title, badge, href, fact
     </div>
   );
   const body = <>
-    {next && <section aria-label="Next activity" className="space-y-2">
-      <h3 className="text-sm font-semibold">Next activity</h3>
+    {next && <section aria-label="Next step" className="space-y-2">
+      <h3 className="text-sm font-semibold">Next step</h3>
       {next}
     </section>}
     <section aria-label="Key facts" className="space-y-2">

@@ -50,7 +50,7 @@ export function CrmApprovalPanel({ record, canRequest = false }: CrmApprovalPane
   };
 
   return (
-    <Card>
+    <Card className="rounded-2xl">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
           <ShieldCheck className="h-4 w-4 text-primary" /> {record ? "Approvals" : "Waiting for your approval"}
@@ -79,7 +79,7 @@ export function CrmApprovalPanel({ record, canRequest = false }: CrmApprovalPane
           </div>
         ))}
         {showForm && (
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col items-start gap-2">
             <Input aria-label="Reason for approval" placeholder="Reason (optional)" maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
             <Button variant="outline" disabled={requestApproval.isPending} onClick={() => void submit()}>Request approval</Button>
           </div>

@@ -6,7 +6,6 @@ import {
   Copy,
   CopyCheck,
   Download,
-  MoreHorizontal,
   Pencil,
   RotateCcw,
   Save,
@@ -78,7 +77,7 @@ import { CrmListControls } from "./CrmListControls";
 import { CrmViewTabs } from "./CrmViewTabs";
 import { cn } from "@/lib/utils";
 
-const VISIBLE_VIEW_TABS = 5;
+const VISIBLE_VIEW_TABS = 4;
 
 const SYSTEM_VIEW_COUNT_KEYS: Record<string, string> = {
   "std:leads:all": "all",
@@ -128,8 +127,8 @@ interface CrmSavedViewsToolbarProps {
   exportWhere?: Record<string, string | boolean>;
   /** Extra list controls, placed after Filters. */
   children?: ReactNode;
-  /** The page's main button, such as Create lead. */
-  action?: ReactNode;
+  /** The page's own entries for the "…" menu. */
+  menu?: ReactNode;
 }
 
 export function CrmSavedViewsToolbar({
@@ -149,7 +148,7 @@ export function CrmSavedViewsToolbar({
   dynamicOptions,
   exportWhere,
   children,
-  action,
+  menu,
 }: CrmSavedViewsToolbarProps) {
   const { user, roles } = useAuth();
   const crmAccess = useCrmAccess();
@@ -349,13 +348,31 @@ export function CrmSavedViewsToolbar({
   );
 
   return (
-    <div className="space-y-3">
-      <CrmViewTabs label={`${definition.label} views`} views={viewTabs} activeId={activeStandardViewId} onSelect={handleSelectView} action={action}>
+    <>
+      <CrmListControls
+        definition={definition}
+        facets={facetCounts?.facets}
+        search={search}
+        onSearchChange={onSearchChange}
+        searchPlaceholder={searchPlaceholder}
+        filters={filters}
+        onFiltersChange={onFiltersChange}
+        onClear={clearFilters}
+        hideClear={activeStandardViewId !== null}
+        sort={sort}
+        onSortChange={onSortChange}
+        showSort={showSort}
+        columns={showColumnSelector ? [...definition.columns, ...customColumns] : undefined}
+        visibleColumns={visibleColumns}
+        onVisibleColumnsChange={onVisibleColumnsChange}
+        dynamicOptions={dynamicOptions}
+        tabs={
+      <CrmViewTabs label={`${definition.label} views`} views={viewTabs} activeId={activeStandardViewId} onSelect={handleSelectView}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" className={cn("h-8 max-w-56 gap-1.5", activeSavedView ? "text-primary" : "text-muted-foreground")}>
+            <Button type="button" variant="ghost" size="sm" title={activeSavedView ? undefined : "More views"} aria-label={activeSavedView ? undefined : "Views"} className={cn("h-9 max-w-48 gap-1.5 px-2.5", activeSavedView ? "text-primary" : "text-muted-foreground")}>
               <Bookmark aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{activeSavedView ? `${activeSavedView.name}${savedViewChanged ? " (changed)" : ""}` : "Views"}</span>
+              <span className={cn("truncate", !activeSavedView && "hidden min-[1440px]:inline")}>{activeSavedView ? `${activeSavedView.name}${savedViewChanged ? " (changed)" : ""}` : "Views"}</span>
               <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             </Button>
           </DropdownMenuTrigger>
@@ -370,31 +387,9 @@ export function CrmSavedViewsToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
       </CrmViewTabs>
-
-      <CrmListControls
-        definition={definition}
-        facets={facetCounts?.facets}
-        search={search}
-        onSearchChange={onSearchChange}
-        searchPlaceholder={searchPlaceholder}
-        filters={filters}
-        onFiltersChange={onFiltersChange}
-        onClear={clearFilters}
-        sort={sort}
-        onSortChange={onSortChange}
-        showSort={showSort}
-        columns={showColumnSelector ? [...definition.columns, ...customColumns] : undefined}
-        visibleColumns={visibleColumns}
-        onVisibleColumnsChange={onVisibleColumnsChange}
-        dynamicOptions={dynamicOptions}
-        trailing={<>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-label="More list actions">
-              <MoreHorizontal className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+        }
+        menu={<>
+            {menu}
             {activeSavedView && (
               <DropdownMenuItem disabled={favoritesQuery.isLoading || favoritesQuery.isError || setFavorite.isPending} onClick={() => void handleToggleFavorite()}>
                 <Star className={`mr-2 h-4 w-4 ${isActiveFavorite ? "fill-current text-amber-500" : ""}`} />
@@ -441,8 +436,6 @@ export function CrmSavedViewsToolbar({
                 <Trash2 className="mr-2 h-4 w-4" /> Delete view
               </DropdownMenuItem>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
         </>}
       >
         {children}
@@ -519,6 +512,6 @@ export function CrmSavedViewsToolbar({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }

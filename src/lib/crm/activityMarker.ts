@@ -1,5 +1,6 @@
-import { format, isSameDay } from "date-fns";
+import { format } from "date-fns";
 import type { CrmActivitySummary } from "@/integrations/supabase/appSchema";
+import { dueWords } from "@/lib/crm/when";
 
 export type ActivityMarkerState = "overdue" | "today" | "scheduled" | "undated" | "none";
 export type ActivityMarker = { state: ActivityMarkerState; label: string };
@@ -14,13 +15,11 @@ export function getActivityMarker(
 ): ActivityMarker {
   if (summary.has_overdue_activity) {
     const count = Number(summary.overdue_activity_count) || 1;
-    return { state: "overdue", label: count > 1 ? `${count} overdue` : "Overdue" };
+    return { state: "overdue", label: count > 1 ? `${count} late` : "Late" };
   }
-  const due = summary.next_activity_due_at ? new Date(summary.next_activity_due_at) : null;
-  if (due && !Number.isNaN(due.getTime())) {
-    if (due < now) return { state: "overdue", label: "Overdue" };
-    if (isSameDay(due, now)) return { state: "today", label: `Today ${format(due, "h:mm a")}` };
-    return { state: "scheduled", label: format(due, due.getFullYear() === now.getFullYear() ? "MMM d" : "MMM d, yyyy") };
+  if (summary.next_activity_due_at && !Number.isNaN(Date.parse(summary.next_activity_due_at))) {
+    const { state, label } = dueWords(summary.next_activity_due_at, now);
+    return { state: state === "late" ? "overdue" : state === "today" ? "today" : "scheduled", label };
   }
   if (summary.has_open_activity) return { state: "undated", label: "No due date" };
   return { state: "none", label: "Nothing planned" };

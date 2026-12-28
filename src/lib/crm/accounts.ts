@@ -36,12 +36,12 @@ export const ACCOUNT_LIST: CrmListDefinition & { searchColumns: string[] } = {
     { key: "classification", label: "Classification", defaultVisible: true },
     { key: "industry", label: "Industry", defaultVisible: false },
     { key: "website", label: "Website", defaultVisible: false },
-    { key: "account_owner_id", label: "Owner", defaultVisible: true },
+    { key: "account_owner_id", label: "Looked after by", defaultVisible: true },
     { key: "contact_count", label: "Contacts", defaultVisible: true },
     { key: "open_deal_count", label: "Open deals", defaultVisible: true },
     { key: "won_deal_count", label: "Won deals", defaultVisible: false },
-    { key: "last_activity_at", label: "Last activity", defaultVisible: true },
-    { key: "status", label: "Status", defaultVisible: true },
+    { key: "last_activity_at", label: "Last activity", defaultVisible: false },
+    { key: "status", label: "Status", defaultVisible: false },
     { key: "created_at", label: "Created", defaultVisible: false },
   ],
 };
@@ -49,9 +49,9 @@ export const ACCOUNT_LIST: CrmListDefinition & { searchColumns: string[] } = {
 const only = (condition: CrmFilterConfig["conditions"][number]): CrmFilterConfig => ({ version: 1, match: "all", conditions: [condition] });
 
 export const ACCOUNT_VIEWS: Array<{ id: string; name: string; build: (userId: string) => CrmFilterConfig }> = [
-  { id: "all", name: "All Records", build: () => ({ version: 1, match: "all", conditions: [] }) },
-  { id: "mine", name: "My Records", build: (userId) => only({ id: "view-mine", field: "account_owner_id", operator: "is", value: userId }) },
-  { id: "unowned", name: "No Owner", build: () => only({ id: "view-unowned", field: "has_owner", operator: "is_false" }) },
-  { id: "open-deals", name: "With Open Deals", build: () => only({ id: "view-open-deals", field: "open_deal_count", operator: "gt", value: 0 }) },
-  { id: "recent", name: "Created This Month", build: () => only({ id: "view-recent", field: "created_at", operator: "this_month" }) },
+  { id: "all", name: "All", build: () => ({ version: 1, match: "all", conditions: [] }) },
+  { id: "mine", name: "Mine", build: (userId) => only({ id: "view-mine", field: "account_owner_id", operator: "is", value: userId }) },
+  { id: "unowned", name: "Nobody looking after", build: () => only({ id: "view-unowned", field: "has_owner", operator: "is_false" }) },
+  { id: "open-deals", name: "With open deals", build: () => only({ id: "view-open-deals", field: "open_deal_count", operator: "gt", value: 0 }) },
+  { id: "recent", name: "Added this month", build: () => only({ id: "view-recent", field: "created_at", operator: "this_month" }) },
 ];

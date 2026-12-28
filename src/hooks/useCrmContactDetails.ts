@@ -53,3 +53,18 @@ export function useCrmContactActivitiesPage(contactId: string | undefined, page:
     },
   });
 }
+
+/** The newest deals this person is the contact for. */
+export function useCrmContactDeals(contactId: string | undefined) {
+  const { companyId, user } = useAuth();
+  return useQuery({
+    queryKey: ["crm-deals", companyId, user?.id, "contact", contactId],
+    enabled: Boolean(companyId && user && contactId),
+    queryFn: async () => {
+      const { data, error } = await supabase.from("crm_deals").select("id,title,amount,currency,stage_id")
+        .eq("company_id", companyId!).eq("contact_id", contactId!).order("created_at", { ascending: false }).limit(20);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+}

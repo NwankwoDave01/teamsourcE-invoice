@@ -1,18 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Pencil, Plus } from "lucide-react";
+import { Loader2, Mail, Pencil, Phone, Plus } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
-import { format } from "date-fns";
 import { toast } from "sonner";
-import { CrmDetailsCard, CrmLongText, CrmNextActivityCard, CrmRecordLayout } from "@/components/crm/CrmRecordLayout";
+import { CrmDetailsCard, CrmLongText, CrmRecordLayout, CrmRelatedCard, PanelPill } from "@/components/crm/CrmRecordLayout";
 import { CrmRecordMoreMenu } from "@/components/crm/CrmRecordMoreMenu";
-import { CrmNextActivity } from "@/components/crm/CrmRecordPreview";
 import { CrmCustomFieldsCard } from "@/components/crm/CrmCustomFieldFacts";
 import { CrmTimeline } from "@/components/crm/CrmTimeline";
 import { CrmContactFormDialog } from "@/components/crm/CrmContactFormDialog";
 import { CrmPagination } from "@/components/crm/CrmPagination";
-import { CrmNotesPanel } from "@/components/crm/CrmNotesPanel";
-import { CrmAttachmentsPanel } from "@/components/crm/CrmAttachmentsPanel";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCanCompleteCrmActivity } from "@/hooks/useCanCompleteCrmActivity";
@@ -23,14 +18,15 @@ import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmContactActivitiesPage, useCrmContactDetail } from "@/hooks/useCrmContactDetails";
+import { useCrmContactDeals } from "@/hooks/useCrmContactDetails";
+import { formatCurrency } from "@/lib/format";
+import { stageColor } from "@/lib/crm/boardMotion";
+import { CrmPill } from "@/components/crm/CrmLook";
+import { useCrmPipelineStages } from "@/hooks/useCrmDeals";
+import { fullDay } from "@/lib/crm/when";
 import type { TeamMember } from "@/lib/tenantAdmin";
 
 const emptyMembers: TeamMember[] = [];
-function dateLabel(value: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : format(date, "MMM d, yyyy · h:mm a");
-}
 
 export default function CrmContactDetails() {
   const { id } = useParams<{ id: string }>();
@@ -45,6 +41,8 @@ export default function CrmContactDetails() {
   const createContact = useCreateCrmContact();
   const updateContact = useUpdateCrmContact();
   const { markDone, isSaving } = useMarkActivityDone();
+  const dealsQuery = useCrmContactDeals(id);
+  const stages = useCrmPipelineStages().data ?? [];
   const nextQuery = useCrmNextActivity("contact_id", id);
   const canCompleteActivity = useCanCompleteCrmActivity();
   const [formOpen, setFormOpen] = useState(false);
@@ -96,32 +94,31 @@ export default function CrmContactDetails() {
         backTo="/app/crm/contacts"
         backLabel="Contacts"
         title={contact.full_name}
-        badges={<>
-          <Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge>
-          {contact.is_primary && <Badge variant="outline">Primary contact</Badge>}
+        avatar
+        pills={<>
+          {contact.is_primary && <PanelPill>Main contact</PanelPill>}
+          <PanelPill>{contact.assigned_user_id === user?.id ? "Looked after by you" : contact.assigned_user_id ? `Looked after by ${memberNames.get(contact.assigned_user_id) ?? "a team member"}` : "Nobody looking after"}</PanelPill>
+          {!contact.is_active && <PanelPill>Inactive</PanelPill>}
+        </>}
+        line={<>
+          {(contact.job_title || account) && <span className="w-full">{contact.job_title && account ? `${contact.job_title} at ${account.name}` : contact.job_title ?? `At ${account?.name}`}</span>}
+          {contact.email && <a className="inline-flex min-w-0 items-center gap-1.5 break-all" href={`mailto:${contact.email}`}><Mail aria-hidden className="h-4 w-4 shrink-0" />{contact.email}</a>}
+          {contact.phone && <a className="inline-flex items-center gap-1.5" href={`tel:${contact.phone}`}><Phone aria-hidden className="h-4 w-4 shrink-0" />{contact.phone}</a>}
         </>}
         actions={<>
           {canLogActivity && <Button asChild variant="outline" size="sm"><Link to={logActivityPath}><Plus data-icon="inline-start" />Log activity</Link></Button>}
-          {canEdit && <Button size="sm" onClick={() => setFormOpen(true)}><Pencil data-icon="inline-start" />Edit contact</Button>}
+          {canEdit && <Button size="sm" variant="outline" onClick={() => setFormOpen(true)}><Pencil data-icon="inline-start" />Edit contact</Button>}
           <CrmRecordMoreMenu moduleKey="contacts" id={contact.id} name={contact.full_name} />
         </>}
-        facts={[
-          { label: "Account", value: account ? <Link className="text-primary hover:underline" to={`/app/crm/accounts/${account.id}`}>{account.name}</Link> : null },
-          { label: "Job title", value: contact.job_title },
-          { label: "Email", value: contact.email && <a className="text-primary hover:underline" href={`mailto:${contact.email}`}>{contact.email}</a> },
-          { label: "Phone", value: contact.phone && <a className="text-primary hover:underline" href={`tel:${contact.phone}`}>{contact.phone}</a> },
-          { label: "Owner", value: contact.assigned_user_id === user?.id ? "Me" : contact.assigned_user_id ? memberNames.get(contact.assigned_user_id) ?? "Team member" : "Unassigned" },
-        ]}
-        next={
-          <CrmNextActivityCard action={canLogActivity && <Button asChild size="sm" variant="ghost"><Link to={logActivityPath}><Plus data-icon="inline-start" />Plan activity</Link></Button>}>
-            <CrmNextActivity activity={nextQuery.data ?? null} isLoading={nextQuery.isLoading} isError={nextQuery.isError} isSaving={isSaving} onComplete={nextQuery.data && canCompleteActivity(nextQuery.data) ? markDone : undefined} />
-          </CrmNextActivityCard>
-        }
-        tabs={[
-          {
-            value: "activity",
-            label: activityCount > 0 ? `Activity (${activityCount})` : "Activity",
-            content: <div className="space-y-3">
+        next={{
+          activity: nextQuery.data ?? null, isLoading: nextQuery.isLoading, isError: nextQuery.isError, isSaving,
+          onComplete: nextQuery.data && canCompleteActivity(nextQuery.data) ? markDone : undefined,
+          plan: canLogActivity ? { to: logActivityPath } : undefined,
+          emptyMessage: "Nothing planned. Plan a call or a meeting to stay in touch.",
+        }}
+        link={{ contactId: contact.id }}
+        canWrite={canLogActivity}
+        history={{ count: activityCount, content: <div className="space-y-3">
               {activitiesQuery.isError && <p role="alert" className="text-sm text-destructive">This contact’s activity couldn’t be loaded. Refresh the page to try again.</p>}
               {activitiesQuery.isLoading ? <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading activity</div>
                 : !(activitiesQuery.isError && activities.length === 0) && (
@@ -143,33 +140,33 @@ export default function CrmContactDetails() {
                   />
                 )}
               {activityCount > 0 && <CrmPagination page={page} pageSize={pageSize} totalCount={activityCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
-            </div>,
-          },
-          { value: "notes", label: "Notes", content: <CrmNotesPanel link={{ contactId: contact.id }} canWrite={canLogActivity} /> },
-          { value: "documents", label: "Documents", content: <CrmAttachmentsPanel link={{ contactId: contact.id }} canWrite={canLogActivity} /> },
-        ]}
+            </div> }}
       >
+        <CrmRelatedCard
+          title="Company"
+          emptyMessage="No company linked."
+          items={account ? [{ id: account.id, to: `/app/crm/accounts/${account.id}`, title: account.name, note: account.email || account.phone, avatar: true }] : []}
+        />
+        <CrmRelatedCard
+          title="Deals"
+          emptyMessage="No deals with this person yet."
+          isLoading={dealsQuery.isLoading}
+          isError={dealsQuery.isError}
+          items={(dealsQuery.data ?? []).map((deal) => {
+            const stage = stages.find((item) => item.id === deal.stage_id);
+            return { id: deal.id, to: `/app/crm/deals/${deal.id}`, title: deal.title, note: formatCurrency(Number(deal.amount), deal.currency, 0), detail: stage && <CrmPill label={stage.name} color={stageColor(stage, stages.filter((item) => item.pipeline_id === stage.pipeline_id))} /> };
+          })}
+        />
         <CrmDetailsCard
-          title="Contact details"
+          title="Details"
           facts={[
             { label: "Department", value: contact.department },
-            { label: "Contact type", value: contact.is_primary ? "Primary contact" : "Additional contact" },
-            { label: "Created", value: dateLabel(contact.created_at) },
+            { label: "Added", value: fullDay(contact.created_at) },
           ]}
         >
-          {contact.notes && <CrmLongText label="Notes">{contact.notes}</CrmLongText>}
+          {contact.notes && <CrmLongText label="About this person">{contact.notes}</CrmLongText>}
         </CrmDetailsCard>
         <CrmCustomFieldsCard moduleKey="contacts" recordId={contact.id} />
-        <CrmDetailsCard
-          title="Account"
-          facts={account ? [
-            { label: "Name", value: <Link className="font-medium text-primary hover:underline" to={`/app/crm/accounts/${account.id}`}>{account.name}</Link> },
-            { label: "Email", value: account.email },
-            { label: "Phone", value: account.phone },
-          ] : undefined}
-        >
-          {!account && <p className="text-muted-foreground">No linked account available.</p>}
-        </CrmDetailsCard>
       </CrmRecordLayout>
       <CrmContactFormDialog open={formOpen} onOpenChange={setFormOpen} contact={contact} members={assignmentTargets.data ?? []} currentUserId={user?.id ?? ""} canAssign={canAssign} isPending={updateContact.isPending} onSave={saveContact} />
     </>

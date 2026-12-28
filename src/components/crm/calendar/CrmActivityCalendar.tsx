@@ -34,12 +34,14 @@ interface DayProps {
 }
 
 /** Calls, meetings and tasks by the day and time they are due. Drag one to move it. */
-export function CrmActivityCalendar({ search, filters, canEdit, canCreate, ownerName, onCreate, onEdit }: {
+export function CrmActivityCalendar({ search, filters, canEdit, canCreate, ownerName, openOn, onCreate, onEdit }: {
   search: string;
   filters: CrmFilterConfig;
   canEdit: (activity: CrmActivitySearchRow) => boolean;
   canCreate: boolean;
   ownerName: (id: string | null) => string;
+  /** The day to open on. Today when left out. */
+  openOn?: Date;
   onCreate: (dueAt: string) => void;
   onEdit: (activity: CrmActivitySearchRow) => void;
 }) {
@@ -47,7 +49,7 @@ export function CrmActivityCalendar({ search, filters, canEdit, canCreate, owner
   const updateActivity = useUpdateCrmActivity();
   const [mode, setMode] = useRemembered<CalendarMode>("tsflow-crm-calendar", CALENDAR_MODES, window.innerWidth < 640 ? "day" : "week");
   const [whose, setWhose] = useRemembered<"everyone" | "mine">("tsflow-crm-calendar-whose", ["everyone", "mine"], "everyone");
-  const [date, setDate] = useState(() => startOfDay(new Date()));
+  const [date, setDate] = useState(() => startOfDay(openOn ?? new Date()));
   const [drag, setDrag] = useState<Drag | null>(null);
   // Shows a moved activity in its new place while the change is being saved.
   const [moved, setMoved] = useState<{ id: string; due_at: string } | null>(null);

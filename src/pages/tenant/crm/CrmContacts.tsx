@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Plus, UserRound } from "lucide-react";
+import { Loader2, Plus, Upload, UserRound } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmDeleteRecordsDialog } from "@/components/crm/CrmDeleteRecordsDialog";
 import { CrmMergeDialog } from "@/components/crm/CrmMergeDialog";
+import { CrmContactsPanel } from "@/components/crm/CrmContactsPanel";
+import { CrmAvatar, CrmBulkBar } from "@/components/crm/CrmLook";
+import { CrmLastActivity, CrmNextStepCell } from "@/components/crm/CrmNextStep";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmContactFormDialog } from "@/components/crm/CrmContactFormDialog";
@@ -25,9 +29,8 @@ import { ContactPreview } from "@/components/crm/CrmRecordPreviews";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCanCompleteCrmActivity } from "@/hooks/useCanCompleteCrmActivity";
@@ -38,6 +41,8 @@ import { useTeam } from "@/hooks/useCompanyData";
 import { useCreateCrmContact, useUpdateCrmContact, type CrmContactInput } from "@/hooks/useCrm";
 import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
 import { customColumnKey } from "@/lib/crm/customFields";
+import { useCrmRowNextSteps } from "@/hooks/useCrmListPanels";
+import { fullDay } from "@/lib/crm/when";
 import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
 import { useCrmContactsPage, useCrmGroupCounts } from "@/hooks/useCrmPagedLists";
 import type { CrmContact, CrmContactSearchRow } from "@/integrations/supabase/appSchema";
@@ -59,7 +64,8 @@ function containsFilterField(group: CrmFilterGroup, fieldKey: string): boolean {
 type ContactCell = "full_name" | "job_title" | "department" | "email" | "phone" | "assigned_user_id" | "is_active";
 
 export default function CrmContacts() {
-  const { user, roles } = useAuth();
+  const { user, roles, companyId } = useAuth();
+  const queryClient = useQueryClient();
   const crmAccess = useCrmAccess();
   const [search, setSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
@@ -100,6 +106,7 @@ export default function CrmContacts() {
 
   const contacts = contactsQuery.data?.rows ?? emptyContacts;
   const contactIds = useMemo(() => contacts.map((contact) => contact.id), [contacts]);
+  const nextStep = useCrmRowNextSteps("contact_id", contactIds, view === "list");
   const customColumns = useCrmCustomColumns("contacts", contactIds, visibleColumns, view === "table");
   const totalCount = contactsQuery.data?.totalCount ?? 0;
   const pageCount = contactsQuery.data?.pageCount ?? 1;
@@ -109,7 +116,7 @@ export default function CrmContacts() {
   const canDelete = Boolean(crmAccess.data?.canCustomize);
   const canAssign = (assignmentTargets.data?.length ?? 0) > 0;
   const memberNames = useMemo(() => new Map(members.map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
-  const ownerName = (id: string | null) => id === user?.id ? "Me" : id ? memberNames.get(id) ?? "Team member" : "Unassigned";
+  const ownerName = (id: string | null) => id === user?.id ? "Me" : id ? memberNames.get(id) ?? "Team member" : "Nobody";
   const canEditContact = (contact: CrmContact) => canManage && (canAssign || contact.assigned_user_id === user?.id);
   const canCompleteActivity = useCanCompleteCrmActivity();
   const openContact = contacts.find((contact) => contact.id === previewRow?.id);
@@ -128,7 +135,7 @@ export default function CrmContacts() {
   useEffect(() => { setSelectedContactIds([]); }, [page, pageSize, search, filters, sort, activeOnly, view]);
 
   const groupings: CrmGrouping[] = [
-    { key: "assigned_user_id", label: "Owner", groups: [OWNER_UNASSIGNED, ...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), (assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" })))] },
+    { key: "assigned_user_id", label: "Looked after by", groups: [OWNER_UNASSIGNED, ...ownerGroups(dynamicOptions.users.map((person) => person.value === user?.id ? { ...person, label: "Me" } : person), (assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" })))] },
     ACTIVE_GROUPING,
   ];
   const { grouping, setGrouping } = useCrmGrouping("contacts", groupings);
@@ -148,8 +155,11 @@ export default function CrmContacts() {
         ? { contactIds: [contact.id], isActive: null, updateAssignee: true, assignedUserId: group.value }
         : { contactIds: [contact.id], isActive: group.value === "true", updateAssignee: false, assignedUserId: null });
       toast.success(`${contact.full_name} moved to ${group.label}`);
+      await queryClient.invalidateQueries({ queryKey: ["crm-contacts", companyId] }, { cancelRefetch: false });
+      return true;
     } catch (error) {
       toast.error("The contact could not be moved", { description: error instanceof Error ? error.message : "Check your access and try again." });
+      return false;
     }
   };
 
@@ -222,7 +232,7 @@ export default function CrmContacts() {
       case "is_active": return { type: "select", label: "status", value: String(contact.is_active), options: [{ value: "true", label: "Active" }, { value: "false", label: "Inactive" }], save: (value) => save({ is_active: value === "true" }) };
       case "assigned_user_id": return canAssign ? {
         type: "select", label: "owner", value: contact.assigned_user_id ?? "",
-        options: [{ value: "", label: "Unassigned" }, ...(assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))],
+        options: [{ value: "", label: "Nobody" }, ...(assignmentTargets.data ?? []).map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))],
         save: (value) => save({ assigned_user_id: value || null }),
       } : null;
     }
@@ -244,16 +254,16 @@ export default function CrmContacts() {
     <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDeleting({ ids: [contact.id], name: contact.full_name })}>Delete</DropdownMenuItem>
   </>;
   const tableColumns: Array<CrmTableColumn<CrmContactSearchRow>> = [
-    { key: "account", label: "Account", sortField: "account_name", cell: (contact) => contact.account_name },
+    { key: "account", label: "Company", sortField: "account_name", cell: (contact) => contact.account_name },
     { key: "job_title", label: "Job title", sortField: "job_title", edit: (contact) => cellEdit("job_title", contact), cell: (contact) => contact.job_title },
     { key: "department", label: "Department", sortField: "department", edit: (contact) => cellEdit("department", contact), cell: (contact) => contact.department },
     { key: "email", label: "Email", sortField: "email", edit: (contact) => cellEdit("email", contact), cell: (contact) => contact.email },
     { key: "phone", label: "Phone", sortField: "phone", edit: (contact) => cellEdit("phone", contact), cell: (contact) => contact.phone },
-    { key: "assigned_user_id", label: "Owner", edit: (contact) => cellEdit("assigned_user_id", contact), cell: (contact) => ownerName(contact.assigned_user_id) },
-    { key: "next", label: "Next activity", cell: (contact) => <CrmActivityMarker summary={contact} /> },
-    { key: "is_primary", label: "Primary", sortField: "is_primary", cell: (contact) => contact.is_primary ? "Yes" : "No" },
+    { key: "assigned_user_id", label: "Looked after by", edit: (contact) => cellEdit("assigned_user_id", contact), cell: (contact) => ownerName(contact.assigned_user_id) },
+    { key: "next", label: "Next step", cell: (contact) => <CrmActivityMarker summary={contact} /> },
+    { key: "is_primary", label: "Main contact", sortField: "is_primary", cell: (contact) => contact.is_primary ? "Yes" : "No" },
     { key: "is_active", label: "Status", sortField: "is_active", edit: (contact) => cellEdit("is_active", contact), cell: (contact) => <Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge> },
-    { key: "created_at", label: "Created", sortField: "created_at", cell: (contact) => contact.created_at.slice(0, 10) },
+    { key: "created_at", label: "Added", sortField: "created_at", cell: (contact) => fullDay(contact.created_at) },
     ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), edit: (contact: CrmContactSearchRow) => customEdit(contact, field), cell: (contact: CrmContactSearchRow) => customColumns.cell(contact.id, field) })),
   ];
   const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
@@ -270,20 +280,29 @@ export default function CrmContacts() {
 
   const createAction = canManage ? <Button size="sm" onClick={openCreate}><Plus data-icon="inline-start" />Add contact</Button> : undefined;
 
+  const canImport = Boolean(crmAccess.data?.canManageSettings);
+  const applyFilters = (next: CrmFilterConfig) => { setFilters(next); setPage(1); };
+
   return (
     <div>
-      <PageHeader title="Contacts" description="Manage the people connected to your customer accounts." actionsInToolbar actions={createAction} />
+      <PageHeader title="Contacts" description="The people you talk to at each customer." actions={(canImport || createAction) && <>
+        {canImport && <Button asChild size="sm" variant="outline"><Link to="/app/crm/setup?section=data&panel=import"><Upload data-icon="inline-start" />Import</Link></Button>}
+        {createAction}
+      </>} />
       <CrmNavigation />
-      <CrmListMain listKey={view === "list" ? "contacts" : `contacts-${view}`} openFrom={view === "list" ? 1680 : Infinity}
-        before={contactsQuery.isError && contactsQuery.data && <RefreshFailedNotice subject="contacts" onRetry={() => void contactsQuery.refetch()} retrying={contactsQuery.isFetching} />}
+      <CrmListMain listKey={view === "list" ? "contacts" : `contacts-${view}`} joined={showsPage} openFrom={view === "list" ? 1680 : Infinity}
+        before={<>
+          {contactsQuery.isError && contactsQuery.data && <RefreshFailedNotice subject="contacts" onRetry={() => void contactsQuery.refetch()} retrying={contactsQuery.isFetching} />}
+          {view === "list" && <CrmContactsPanel filters={filters} onFilter={applyFilters} />}
+        </>}
         toolbar={
         <CrmSavedViewsToolbar
           moduleKey="contacts"
           search={search}
           onSearchChange={(value) => { setSearch(value); setPage(1); }}
-          searchPlaceholder="Filter contacts…"
+          searchPlaceholder="Search contacts…"
           filters={filters}
-          onFiltersChange={(value) => { setFilters(value); setPage(1); }}
+          onFiltersChange={applyFilters}
           sort={sort}
           onSortChange={(value) => { setSort(value); setPage(1); }}
           visibleColumns={visibleColumns}
@@ -293,24 +312,23 @@ export default function CrmContacts() {
           showColumnSelector={view === "list"}
           exportWhere={limitToActive ? { is_active: true } : undefined}
           showSort={view !== "chart"}
-          action={createAction}
+          menu={
+            <DropdownMenuCheckboxItem checked={activeOnly} disabled={!showsPage && !groupsByOwner} onSelect={(event) => event.preventDefault()} onCheckedChange={(checked) => { setActiveOnly(checked); setPage(1); }}>Active only</DropdownMenuCheckboxItem>
+          }
         >
           <CrmViewSwitcher value={view} onChange={(next) => { setView(next); setPreviewRow(null); }} />
-          <Button type="button" size="sm" className="h-9" disabled={!showsPage && !groupsByOwner} aria-pressed={activeOnly} variant={activeOnly ? "secondary" : "outline"} onClick={() => { setActiveOnly((value) => !value); setPage(1); }}>
-            Active only
-          </Button>
         </CrmSavedViewsToolbar>
         }
       >
         {selectedContactIds.length > 0 && (
-          <Card className="flex flex-wrap items-center gap-2 p-3">
+          <CrmBulkBar>
             <span className="mr-2 text-sm font-medium">{selectedContactIds.length} selected (max 50)</span>
             <Select value={bulkStatus} onValueChange={(v) => setBulkStatus(v as "__none__" | "active" | "inactive")}>
               <SelectTrigger className="h-9 w-40" aria-label="Bulk contact status"><SelectValue placeholder="Status" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="__none__">Choose status…</SelectItem>
-                <SelectItem value="active">Mark Active</SelectItem>
-                <SelectItem value="inactive">Mark Inactive</SelectItem>
+                <SelectItem value="active">Mark active</SelectItem>
+                <SelectItem value="inactive">Mark inactive</SelectItem>
               </SelectContent>
             </Select>
             <Button size="sm" disabled={bulkStatus === "__none__" || bulkUpdateContacts.isPending} onClick={() => void runBulkContactsStatus()}>Update status</Button>
@@ -319,20 +337,20 @@ export default function CrmContacts() {
                 <Select value={bulkOwner} onValueChange={setBulkOwner}>
                   <SelectTrigger className="h-9 w-48" aria-label="Bulk contact owner"><SelectValue placeholder="Change owner" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__unchanged__">Choose owner…</SelectItem>
-                    <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                    <SelectItem value="__unchanged__">Choose a person…</SelectItem>
+                    <SelectItem value="__unassigned__">Nobody</SelectItem>
                     {(assignmentTargets.data ?? []).map((member) => (
                       <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-                <Button size="sm" variant="outline" disabled={bulkOwner === "__unchanged__" || bulkUpdateContacts.isPending} onClick={() => void runBulkContactsOwner()}>Update owner</Button>
+                <Button size="sm" variant="outline" disabled={bulkOwner === "__unchanged__" || bulkUpdateContacts.isPending} onClick={() => void runBulkContactsOwner()}>Hand over</Button>
               </>
             )}
             {canDelete && selectedContactIds.length >= 2 && selectedContactIds.length <= 5 && <Button size="sm" variant="outline" onClick={() => setMergeIds(selectedContactIds)}>Merge</Button>}
             {canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting({ ids: selectedContactIds, name: selectedContactIds.length === 1 ? "1 contact" : `${selectedContactIds.length} contacts` })}>Delete</Button>}
             <Button size="sm" variant="ghost" onClick={() => setSelectedContactIds([])}>Clear</Button>
-          </Card>
+          </CrmBulkBar>
         )}
         {view === "kanban" ? (
           <CrmBoardView<CrmContactSearchRow>
@@ -374,7 +392,7 @@ export default function CrmContacts() {
             }}
             empty={empty}
           />
-        ) : <Card className="overflow-hidden">
+        ) : <>
           {contactsQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading contacts</div>
           ) : contactsQuery.isError && !contactsQuery.data ? (
@@ -395,30 +413,31 @@ export default function CrmContacts() {
           ) : (
             <div className="relative overflow-x-auto">
               <table className="w-full min-w-[850px] text-sm">
-                <thead className="border-b border-border bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <thead className="border-b border-border text-left text-xs text-muted-foreground">
                   <tr>
-                    <th className="w-10 px-3 py-2 [&>button]:block">
+                    <th scope="col" className="w-10 py-2.5 pl-4 pr-1 [&>button]:block">
                       <Checkbox
                         checked={allSelected}
                         onCheckedChange={(checked) => setSelectedContactIds(checked ? [...selectableIds] : [])}
                         aria-label="Select up to 50 editable contacts on this page"
                       />
                     </th>
-                    <CrmSortHeader field="full_name" sort={sort} onSort={onSort} className="px-3 py-2">Contact</CrmSortHeader>
-                    {visibleColumns.includes("customer_id") && <CrmSortHeader field="account_name" sort={sort} onSort={onSort} className="px-3 py-2">Account</CrmSortHeader>}
-                    {visibleColumns.includes("contact_info") && <CrmSortHeader field="email" sort={sort} onSort={onSort} className="px-3 py-2">Email / phone</CrmSortHeader>}
-                    <th className="px-3 py-2 whitespace-nowrap font-medium">Next activity</th>
-                    {visibleColumns.includes("assigned_user_id") && <th className="px-3 py-2 font-medium">Owner</th>}
-                    {visibleColumns.includes("is_active") && <CrmSortHeader field="is_active" sort={sort} onSort={onSort} className="px-3 py-2">Status</CrmSortHeader>}
-                    {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-3 py-2">Created</CrmSortHeader>}
-                    {customColumns.visible.map((field) => <CrmSortHeader key={field.id} field={customColumnKey(field.field_key)} sort={sort} onSort={onSort} className="px-3 py-2">{field.label}</CrmSortHeader>)}
-                    <th className="px-3 py-2 font-medium"><span className="sr-only">Actions</span></th>
+                    <CrmSortHeader field="full_name" sort={sort} onSort={onSort} className="px-3 py-2.5">Contact</CrmSortHeader>
+                    {visibleColumns.includes("customer_id") && <CrmSortHeader field="account_name" sort={sort} onSort={onSort} className="px-3 py-2.5">Company</CrmSortHeader>}
+                    {visibleColumns.includes("contact_info") && <CrmSortHeader field="email" sort={sort} onSort={onSort} className="px-3 py-2.5">Email and phone</CrmSortHeader>}
+                    <th scope="col" className="whitespace-nowrap px-3 py-2.5 font-medium">Next step</th>
+                    {visibleColumns.includes("last_activity_at") && <th scope="col" className="whitespace-nowrap px-3 py-2.5 font-medium">Last activity</th>}
+                    {visibleColumns.includes("assigned_user_id") && <th scope="col" className="whitespace-nowrap px-3 py-2.5 font-medium">Looked after by</th>}
+                    {visibleColumns.includes("is_active") && <CrmSortHeader field="is_active" sort={sort} onSort={onSort} className="px-3 py-2.5">Status</CrmSortHeader>}
+                    {visibleColumns.includes("created_at") && <CrmSortHeader field="created_at" sort={sort} onSort={onSort} className="px-3 py-2.5">Added</CrmSortHeader>}
+                    {customColumns.visible.map((field) => <CrmSortHeader key={field.id} field={customColumnKey(field.field_key)} sort={sort} onSort={onSort} className="px-3 py-2.5">{field.label}</CrmSortHeader>)}
+                    <th scope="col" className="px-3 py-2.5 font-medium"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   {contacts.map((contact) => (
-                    <tr key={contact.id} onClick={(event) => { if (isRowClick(event)) setPreviewRow(contact); }} data-state={previewId === contact.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
-                      <td className="w-10 px-3 py-2 [&>button]:block">
+                    <tr key={contact.id} onClick={(event) => { if (isRowClick(event)) setPreviewRow(contact); }} data-state={previewId === contact.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/40 data-[state=selected]:bg-primary/5">
+                      <td className="w-10 py-2.5 pl-4 pr-1 [&>button]:block">
                         <Checkbox
                           checked={selectedContactIds.includes(contact.id)}
                           disabled={!canManage || (!canAssign && contact.assigned_user_id !== user?.id) || (selectedContactIds.length >= 50 && !selectedContactIds.includes(contact.id))}
@@ -428,26 +447,30 @@ export default function CrmContacts() {
                           aria-label={`Select ${contact.full_name}`}
                         />
                       </td>
-                      <td className="max-w-72 px-3 py-2">
-                        <div className="flex items-center gap-2">
-                          <CrmEditableCell edit={cellEdit("full_name", contact)}><Link to={`/app/crm/contacts/${contact.id}`} className="block truncate font-medium text-primary hover:underline">{contact.full_name}</Link></CrmEditableCell>
-                          {contact.is_primary && <Badge className="shrink-0 px-1.5 py-0 text-[10px]" variant="outline">Primary</Badge>}
+                      <td className="max-w-64 px-3 py-2.5">
+                        <div className="flex items-center gap-3">
+                          <CrmAvatar name={contact.full_name} />
+                          <div className="min-w-0 flex-1">
+                            <CrmEditableCell edit={cellEdit("full_name", contact)}><Link to={`/app/crm/contacts/${contact.id}`} className="block truncate font-semibold hover:text-primary hover:underline">{contact.full_name}</Link></CrmEditableCell>
+                            {visibleColumns.includes("job_title") && <p className="truncate text-xs text-muted-foreground">{[contact.job_title, contact.department].filter(Boolean).join(" · ") || "No job title"}</p>}
+                          </div>
                         </div>
-                        {visibleColumns.includes("job_title") && <p className="mt-0.5 truncate text-xs text-muted-foreground">{[contact.job_title, contact.department].filter(Boolean).join(" · ") || "No title added"}</p>}
                       </td>
-                      {visibleColumns.includes("customer_id") && <td className="max-w-52 truncate px-3 py-2" title={contact.account_name ?? undefined}>{contact.account_name ?? "Customer account"}</td>}
-                      {visibleColumns.includes("contact_info") && <td className="max-w-60 px-3 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit(contact.email || !contact.phone ? "email" : "phone", contact)}><p className="truncate" title={contact.email ?? undefined}>{contact.email || contact.phone || "—"}</p></CrmEditableCell>{contact.email && contact.phone && <CrmEditableCell edit={cellEdit("phone", contact)}><p className="mt-0.5 truncate text-xs">{contact.phone}</p></CrmEditableCell>}</td>}
-                      <td className="px-3 py-2"><CrmActivityMarker summary={contact} /></td>
-                      {visibleColumns.includes("assigned_user_id") && <td className="whitespace-nowrap px-3 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit("assigned_user_id", contact)}>{ownerName(contact.assigned_user_id)}</CrmEditableCell></td>}
-                      {visibleColumns.includes("is_active") && <td className="px-3 py-2"><CrmEditableCell edit={cellEdit("is_active", contact)}><Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge></CrmEditableCell></td>}
-                      {visibleColumns.includes("created_at") && <td className="px-3 py-2 text-muted-foreground">{contact.created_at.slice(0, 10)}</td>}
-                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2 text-muted-foreground" title={customColumns.cell(contact.id, field)}><CrmEditableCell edit={customEdit(contact, field)}>{customColumns.cell(contact.id, field)}</CrmEditableCell></td>)}
-                      <td className="px-3 py-2">
+                      {visibleColumns.includes("customer_id") && <td className="max-w-52 px-3 py-2.5"><p className="truncate" title={contact.account_name ?? undefined}>{contact.account_name ?? "Customer"}</p>{contact.is_primary && <p className="text-xs text-muted-foreground">Main contact</p>}</td>}
+                      {visibleColumns.includes("contact_info") && <td className="max-w-60 px-3 py-2.5 text-muted-foreground"><CrmEditableCell edit={cellEdit(contact.email || !contact.phone ? "email" : "phone", contact)}><p className="truncate" title={contact.email ?? undefined}>{contact.email || contact.phone || "—"}</p></CrmEditableCell>{contact.email && contact.phone && <CrmEditableCell edit={cellEdit("phone", contact)}><p className="truncate text-xs">{contact.phone}</p></CrmEditableCell>}</td>}
+                      <td className="px-3 py-2.5"><CrmNextStepCell step={nextStep(contact)} /></td>
+                      {visibleColumns.includes("last_activity_at") && <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground"><CrmLastActivity summary={contact} /></td>}
+                      {visibleColumns.includes("assigned_user_id") && <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground"><CrmEditableCell edit={cellEdit("assigned_user_id", contact)}>{ownerName(contact.assigned_user_id)}</CrmEditableCell></td>}
+                      {visibleColumns.includes("is_active") && <td className="px-3 py-2.5"><CrmEditableCell edit={cellEdit("is_active", contact)}><Badge variant={contact.is_active ? "secondary" : "outline"}>{contact.is_active ? "Active" : "Inactive"}</Badge></CrmEditableCell></td>}
+                      {visibleColumns.includes("created_at") && <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">{fullDay(contact.created_at)}</td>}
+                      {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-3 py-2.5 text-muted-foreground" title={customColumns.cell(contact.id, field)}><CrmEditableCell edit={customEdit(contact, field)}>{customColumns.cell(contact.id, field)}</CrmEditableCell></td>)}
+                      <td className="py-2.5 pl-3 pr-4">
                         <div className="flex justify-end">
                           <CrmRowMenu label={contact.full_name}>
                             <DropdownMenuItem onClick={() => setPreviewRow(contact)}>Preview</DropdownMenuItem>
                             <DropdownMenuItem asChild><Link to={`/app/crm/contacts/${contact.id}`}>Open full record</Link></DropdownMenuItem>
                             {canEditContact(contact) && <DropdownMenuItem onClick={() => openEdit(contact)}>Edit</DropdownMenuItem>}
+                            <DropdownMenuItem asChild><Link to={`/app/crm/activities?contact=${encodeURIComponent(contact.id)}`}>Log activity</Link></DropdownMenuItem>
                             {deleteItem(contact)}
                           </CrmRowMenu>
                         </div>
@@ -459,7 +482,7 @@ export default function CrmContacts() {
             </div>
           )}
           <CrmPagination page={page} pageSize={pageSize} totalCount={totalCount} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />
-        </Card>}
+        </>}
       </CrmListMain>
       {view !== "split" && preview}
       <CrmDeleteRecordsDialog moduleKey="contacts" ids={deleting?.ids ?? []} name={deleting?.name ?? ""} onClose={() => setDeleting(null)} onDeleted={() => { setSelectedContactIds([]); setPreviewRow(null); }} />

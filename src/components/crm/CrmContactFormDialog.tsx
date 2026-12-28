@@ -132,7 +132,7 @@ export function CrmContactFormDialog({
                 <Select value={form.assigned_user_id || "unassigned"} onValueChange={(value) => update("assigned_user_id", value === "unassigned" ? "" : value)}>
                   <SelectTrigger aria-label="Contact owner"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectGroup>
-                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                    <SelectItem value="unassigned">Nobody yet</SelectItem>
                     {members.map((member) => <SelectItem key={member.user_id} value={member.user_id}>{member.display_name || "Team member"}</SelectItem>)}
                     {currentUserId && !members.some((member) => member.user_id === currentUserId) && <SelectItem value={currentUserId}>Me</SelectItem>}
                   </SelectGroup></SelectContent>

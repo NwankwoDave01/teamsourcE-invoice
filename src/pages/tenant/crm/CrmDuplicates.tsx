@@ -38,7 +38,7 @@ export default function CrmDuplicates() {
   const shown = groups.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
   const records = useCrmMergeRecords(moduleKey, shown.flatMap((group) => group.ids));
   const names = useMemo(() => new Map((members ?? []).map((member) => [member.user_id, member.display_name || member.email || "Team member"])), [members]);
-  const ownerName = (id: string | null) => id === null ? "Unassigned" : id === user?.id ? "Me" : names.get(id) ?? "Team member";
+  const ownerName = (id: string | null) => id === null ? "Nobody" : id === user?.id ? "Me" : names.get(id) ?? "Team member";
 
   if (access.data && !allowed) return <Navigate to="/app/crm" replace />;
 

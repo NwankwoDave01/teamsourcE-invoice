@@ -6,6 +6,9 @@ export type CrmListView = "list" | "kanban" | "table" | "chart" | "split" | "cal
 export interface CrmGroup {
   value: string | null;
   label: string;
+  /** Set when the group has a colour of its own, such as a lead's stage. */
+  color?: string;
+  hint?: string;
 }
 
 /** Something a board or chart can group records by. */
@@ -32,7 +35,7 @@ export function withGroupFilter(filters: CrmFilterConfig, field: CrmFieldDefinit
   return { ...filters, conditions: [...filters.conditions.filter((item) => item.field !== field.key), condition] };
 }
 
-export const OWNER_UNASSIGNED: CrmGroup = { value: null, label: "Unassigned" };
+export const OWNER_UNASSIGNED: CrmGroup = { value: null, label: "Nobody" };
 
 /** One entry per person, however many lists they appear in. */
 export function ownerGroups(...lists: Array<Array<{ value: string; label: string }>>): CrmGroup[] {

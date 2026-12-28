@@ -37,7 +37,8 @@ export type CrmDateOperator =
   | "last_month"
   | "next_month"
   | "is_overdue"
-  | "is_empty";
+  | "is_empty"
+  | "is_not_empty";
 
 export type CrmSelectOperator = "is" | "is_not" | "is_any_of" | "is_none_of";
 
@@ -174,6 +175,7 @@ export const DATE_OPERATORS: { value: CrmDateOperator; label: string; needsValue
   { value: "next_month", label: "Next month", needsValue: false },
   { value: "is_overdue", label: "Is overdue", needsValue: false },
   { value: "is_empty", label: "Is empty", needsValue: false },
+  { value: "is_not_empty", label: "Is not empty", needsValue: false },
 ];
 
 export const SELECT_OPERATORS: { value: CrmSelectOperator; label: string; needsValue: boolean }[] = [
@@ -200,7 +202,7 @@ export function getOperatorsForField(field: CrmFieldDefinition): { value: CrmFil
         : NUMBER_OPERATORS;
     case "date":
       return DATE_OPERATORS.filter((op) => {
-        if (op.value === "is_empty" && field.nullable === false) return false;
+        if ((op.value === "is_empty" || op.value === "is_not_empty") && field.nullable === false) return false;
         if (op.value === "is_overdue" && !field.supportsOverdue) return false;
         return true;
       });
@@ -680,6 +682,7 @@ function buildFieldExpression(
 
   if (field.type === "date") {
     if (condition.operator === "is_empty") return [`${col}.is.null`];
+    if (condition.operator === "is_not_empty") return [`${col}.not.is.null`];
     const range = resolveDateRange(condition.operator as CrmDateOperator, val, now, timeZone);
     if (condition.operator === "is_overdue") {
       const bound = field.isTimestamp ? range.end! : range.exact!;
@@ -858,6 +861,9 @@ export function applyCrmFilterQuery<T>(
           } else if (field.type === "date") {
             if (cond.operator === "is_empty") {
               q = q.is(col, null);
+              compiled = true;
+            } else if (cond.operator === "is_not_empty") {
+              q = q.not(col, "is", null);
               compiled = true;
             } else {
               const range = resolveDateRange(cond.operator as CrmDateOperator, val, now, timeZone);
