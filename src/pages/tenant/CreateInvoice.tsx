@@ -21,6 +21,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { InvoiceRejectionNotice } from "@/components/nrs/InvoiceRejectionNotice";
 import { InitialPaymentStatus } from "@/components/invoices/InitialPaymentStatus";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -473,7 +474,9 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
             </div>
             <p className="text-sm text-muted-foreground">
               This invoice is in the protected compliance stage <strong>{sourceInvoice.status}</strong>.
-              Invoices that have entered external verification, signing or confirmation cannot be modified.
+              {sourceInvoice.status === "Rejected"
+                ? "Open the invoice and choose Fix and resend to correct it."
+                : "Invoices that have entered external verification, signing or confirmation cannot be modified."}
             </p>
             <Button asChild variant="outline" size="sm">
               <Link to={`/app/invoices/${sourceInvoice.id}`}>
@@ -589,6 +592,9 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
 
       <div className="grid gap-6 p-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
+          {isEditing && sourceInvoice && (
+            <InvoiceRejectionNotice invoice={sourceInvoice} customerId={sourceInvoice.customer_id} />
+          )}
           {/* Customer & details */}
           <SectionCard icon={User} title="Customer & details" description="Who is this invoice for and when is it due?">
             <div className="grid gap-5 md:grid-cols-2">
@@ -1039,13 +1045,15 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
 
               <div className="space-y-2 border-t border-border p-4">
                 <Button onClick={() => handleSubmit("submit")} disabled={saving} className="w-full gap-1.5" size="sm">
-                  <Send className="h-4 w-4" />
-                  Create invoice
+                  {isEditing ? <Save className="h-4 w-4" /> : <Send className="h-4 w-4" />}
+                  {isEditing ? "Save changes" : "Create invoice"}
                 </Button>
-                <Button variant="outline" size="sm" disabled={saving} onClick={() => handleSubmit("Draft")} className="w-full gap-1.5">
-                  <Save className="h-3.5 w-3.5" />
-                  Save draft
-                </Button>
+                {!isEditing && (
+                  <Button variant="outline" size="sm" disabled={saving} onClick={() => handleSubmit("Draft")} className="w-full gap-1.5">
+                    <Save className="h-3.5 w-3.5" />
+                    Save draft
+                  </Button>
+                )}
               </div>
             </Card>
 

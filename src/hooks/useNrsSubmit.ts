@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { parseSubmitResult, type SubmitResult } from "@/lib/nrs/submitContract";
 import { useAuth } from "@/contexts/AuthContext";
 import { readSubmissionHistory } from "@/hooks/useNrsSubmissionHistory";
-import { hasDeviceAttempt, markDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSafety";
+import { clearDeviceAttempt, hasDeviceAttempt, markDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSafety";
 
 /** Calls nrs-submit once and always refetches invoice state afterwards. */
 export function useNrsSubmit() {
@@ -16,11 +16,13 @@ export function useNrsSubmit() {
       const { data: invoice, error: invoiceError } = await supabase.from("invoices").select("*").eq("id", invoiceId).eq("company_id", companyId).maybeSingle();
       if (invoiceError || !invoice) throw new Error("Invoice state could not be checked.");
       const history = await readSubmissionHistory(companyId, invoiceId);
-      const blocked = submissionBlockReason(invoice, companyId, history, hasDeviceAttempt(user.id, companyId, invoiceId));
+      const round = (invoice as { nrs_reopen_count?: number }).nrs_reopen_count ?? 0;
+      const blocked = submissionBlockReason(invoice, companyId, history, hasDeviceAttempt(user.id, companyId, invoiceId, round));
       if (blocked) return { kind: "unconfirmed", stage: null, retrySafe: false, message: blocked, details: null };
-      markDeviceAttempt(user.id, companyId, invoiceId);
+      markDeviceAttempt(user.id, companyId, invoiceId, round);
       const { data, error } = await supabase.functions.invoke("nrs-submit", { body: { invoice_id: invoiceId } });
       result = await parseSubmitResult(data, error);
+      if (result.retrySafe) clearDeviceAttempt(user.id, companyId, invoiceId);
     } catch (e) {
       result = await parseSubmitResult(null, e ?? new Error("invoke failed"));
     }

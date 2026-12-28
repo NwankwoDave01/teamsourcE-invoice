@@ -561,6 +561,28 @@ export function useUpdateInvoiceStatus() {
   });
 }
 
+/** Returns a rejected invoice to Draft. The server refuses if NRS may have signed it. */
+export function useReopenRejectedInvoice() {
+  const qc = useQueryClient();
+  const { companyId } = useAuth();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      if (!companyId) throw new Error("An active company is required.");
+      const { error } = await supabase.rpc("nrs_reopen_rejected_invoice", {
+        p_company_id: companyId,
+        p_invoice_id: id,
+      });
+      if (error) throw error;
+    },
+    onSuccess: async (_d, id) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["invoices"] }),
+        qc.invalidateQueries({ queryKey: ["invoice", id] }),
+      ]);
+    },
+  });
+}
+
 /* ----------------------------- Team ----------------------------- */
 export function useTeam() {
   const { companyId, roles, isSuperAdmin } = useAuth();
