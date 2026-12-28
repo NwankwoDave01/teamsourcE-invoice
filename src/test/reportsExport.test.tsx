@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   ],
 }));
 
+vi.mock("@/hooks/useAccountingSwitch", () => ({ useAccountingSwitch: () => ({ on: true }) }));
 vi.mock("@/hooks/useCompanyData", () => ({
   useInvoices: () => ({ data: mocks.invoices, isLoading: false }),
 }));

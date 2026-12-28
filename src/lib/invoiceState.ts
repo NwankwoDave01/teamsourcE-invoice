@@ -7,7 +7,7 @@ export type StateInvoice = HomeInvoice & { payment_status?: string | null };
 export type Tone = "good" | "info" | "warn" | "bad" | "quiet";
 
 /**
- * Paid counts whether it was marked on the invoice or recorded in accounting.
+ * Paid counts whether it was marked on the invoice or recorded as a payment.
  * Null means nothing is owed on it yet: a draft, a refused invoice or a note.
  */
 export function invoicePayment(invoice: StateInvoice, today: Date): { label: string; tone: Tone; hint?: string } | null {

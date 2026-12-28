@@ -7,6 +7,7 @@ import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAccountingSwitch } from "@/hooks/useAccountingSwitch";
 import { AccountingSnapshot } from "@/components/accounting/AccountingSnapshot";
 import { MoneyPanel } from "@/components/home/MoneyPanel";
 import { NeedsYou } from "@/components/home/NeedsYou";
@@ -37,7 +38,8 @@ function firstName(name?: string | null) {
 export default function Dashboard() {
   const { data, isLoading, isError, isFetching, refetch } = useInvoices();
   const { roles, user } = useAuth();
-  const showAccounting = canAccessAccounting(roles);
+  const { on: accountingOn } = useAccountingSwitch();
+  const showAccounting = canAccessAccounting(roles) && accountingOn;
   const loadFailed = isError && !data;
   const retry = () => void refetch();
 

@@ -6,6 +6,7 @@ import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { useInvoices } from "@/hooks/useCompanyData";
 import { formatNGN } from "@/lib/format";
 import { Link } from "react-router-dom";
+import { useAccountingSwitch } from "@/hooks/useAccountingSwitch";
 import { useAuth } from "@/contexts/AuthContext";
 import { canAccessAccounting } from "@/hooks/useAccountingReports";
 import { downloadCsv, generateCsv } from "@/lib/csvExport";
@@ -15,6 +16,7 @@ export default function Reports() {
   const invoices = loadedInvoices ?? [];
   const loadFailed = isError && !loadedInvoices;
   const { roles } = useAuth();
+  const { on: accountingOn } = useAccountingSwitch();
 
   // Last 6 months revenue trend (Confirmed/Signed only)
   const now = new Date();
@@ -124,7 +126,7 @@ export default function Reports() {
       ) : (
       <>
       {isError && <RefreshFailedNotice subject="invoice reports" onRetry={() => void refetch()} retrying={isFetching} className="mx-4 mt-4 md:mx-8" />}
-      {canAccessAccounting(roles) && (
+      {canAccessAccounting(roles) && accountingOn && (
         <p className="mx-6 mt-6 rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
           Signed or confirmed invoices are not the same as posted accounting entries. For statements and ledgers, open{" "}
           <Link to="/app/accounting/reports" className="font-medium text-primary hover:underline">Financial reports</Link>.

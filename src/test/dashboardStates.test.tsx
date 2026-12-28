@@ -5,6 +5,7 @@ import Dashboard from "@/pages/tenant/Dashboard";
 
 const mocks = vi.hoisted(() => ({
   roles: ["company_admin"] as string[],
+  accounting: true,
   query: {} as Record<string, unknown>,
   customers: [] as Record<string, unknown>[],
   refetch: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock("@/hooks/useCompanyData", async () => ({
   useInvoices: () => mocks.query,
   useCustomers: () => ({ data: mocks.customers }),
 }));
+vi.mock("@/hooks/useAccountingSwitch", () => ({ useAccountingSwitch: () => ({ on: mocks.accounting }) }));
 vi.mock("@/components/accounting/AccountingSnapshot", () => ({
   AccountingSnapshot: () => <div>Accounting snapshot</div>,
 }));
@@ -45,6 +47,7 @@ describe("Home states", () => {
   beforeEach(() => {
     mocks.customers = [];
     mocks.roles = ["company_admin"];
+    mocks.accounting = true;
     mocks.refetch.mockClear();
   });
   afterEach(cleanup);
@@ -151,5 +154,11 @@ describe("Home states", () => {
       expect(screen.queryAllByText("Accounting snapshot")).toHaveLength(visible ? 1 : 0);
       cleanup();
     }
+  });
+
+  it("leaves accounting figures out when the company does not use accounting", () => {
+    mocks.accounting = false;
+    renderDashboard({ data: [invoice("1", "Draft", 1, 1)] });
+    expect(screen.queryByText("Accounting snapshot")).not.toBeInTheDocument();
   });
 });

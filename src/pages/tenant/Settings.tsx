@@ -8,6 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCurrentCompany, useUpdateCompany, type DBCompany } from "@/hooks/useCompanyData";
 import { useAuth } from "@/contexts/AuthContext";
+import { AccountingSwitchCard } from "@/components/accounting/AccountingSwitchCard";
+import { canAccessAccounting } from "@/hooks/useAccountingReports";
 import { NrsConnectionSettings } from "@/components/nrs/NrsConnectionSettings";
 import { NrsPlaceFields } from "@/components/nrs/NrsPlaceFields";
 import { companySaveError } from "@/lib/companySaveError";
@@ -31,6 +33,7 @@ export default function Settings() {
   const { roles, user, companyId } = useAuth();
   const [searchParams] = useSearchParams();
   const isCompanyAdmin = roles.includes("company_admin") || roles.includes("super_admin");
+  const canUseAccounting = canAccessAccounting(roles);
   const [form, setForm] = useState<CompanyForm>(() => formFrom(null));
 
   useEffect(() => {
@@ -64,7 +67,7 @@ export default function Settings() {
 
   return (
     <div>
-      <PageHeader title="Settings" description="Your company details and NRS connection." />
+      <PageHeader title="Settings" description="Your company details, NRS connection and accounting." />
       <div className="p-6">
         <Card className="mb-4 flex flex-col gap-3 p-5 shadow-elegant-sm sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -76,10 +79,11 @@ export default function Settings() {
         {!isCompanyAdmin && (
           <p className="mb-4 text-sm text-muted-foreground">You can view these settings. Only a company administrator can change them.</p>
         )}
-        <Tabs defaultValue={searchParams.get("tab") === "nrs" ? "nrs" : "company"} className="space-y-4">
+        <Tabs defaultValue={["nrs", ...(canUseAccounting ? ["accounting"] : [])].find((tab) => tab === searchParams.get("tab")) ?? "company"} className="space-y-4">
           <TabsList>
             <TabsTrigger value="company">Company</TabsTrigger>
             <TabsTrigger value="nrs">NRS Integration</TabsTrigger>
+            {canUseAccounting && <TabsTrigger value="accounting">Accounting</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="company">
@@ -139,6 +143,12 @@ export default function Settings() {
               <NrsConnectionSettings key={company.id} company={company} isAdmin={isCompanyAdmin} />
             )}
           </TabsContent>
+
+          {canUseAccounting && (
+            <TabsContent value="accounting">
+              <AccountingSwitchCard key={companyId} canChange={roles.includes("company_admin")} />
+            </TabsContent>
+          )}
         </Tabs>
       </div>
     </div>

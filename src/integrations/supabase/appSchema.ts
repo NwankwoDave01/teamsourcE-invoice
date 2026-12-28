@@ -32,13 +32,45 @@ export type AccountingInvoicePostingQueueRow = {
   id: string;
   company_id: string;
   invoice_id: string;
-  status: "queued" | "processing" | "posted" | "failed" | "dead_letter";
+  status: "queued" | "processing" | "posted" | "failed" | "dead_letter" | "skipped";
   attempts: number;
+  next_attempt_at: string | null;
   journal_id: string | null;
   last_error: string | null;
   queued_at: string;
   processed_at: string | null;
   updated_at: string;
+};
+
+export type InvoicePaymentRow = {
+  id: string;
+  company_id: string;
+  invoice_id: string;
+  request_id: string;
+  payment_number: string;
+  amount: number;
+  payment_date: string;
+  method: "bank_transfer" | "cash" | "card" | "cheque" | "pos" | "other";
+  reference: string | null;
+  notes: string | null;
+  status: "recorded" | "reversed";
+  recorded_by: string | null;
+  created_at: string;
+  reversal_date: string | null;
+  reversal_reason: string | null;
+  reversed_by: string | null;
+  reversed_at: string | null;
+};
+export type AccountingPaymentPostingQueueRow = {
+  payment_id: string;
+  company_id: string;
+  step: "payment" | "reversal";
+  status: "queued" | "failed" | "dead_letter" | "posted" | "skipped";
+  attempts: number;
+  last_error: string | null;
+  next_attempt_at: string | null;
+  queued_at: string;
+  processed_at: string | null;
 };
 
 export type AccountingChartAccount = {
@@ -63,6 +95,8 @@ export type AccountingSettings = {
   base_currency: string;
   decimal_places: number;
   require_separate_approver: boolean;
+  accounting_enabled: boolean;
+  payments_bank_account_id: string | null;
 };
 
 export type AccountingFiscalYear = {
@@ -855,6 +889,8 @@ export type AppDatabase = Omit<Database, "public"> & {
         Update: never;
         Relationships: [];
       };
+      invoice_payments: { Row: InvoicePaymentRow; Insert: never; Update: never; Relationships: [] };
+      accounting_payment_posting_queue: { Row: AccountingPaymentPostingQueueRow; Insert: never; Update: never; Relationships: [] };
       accounting_fiscal_years: { Row: AccountingFiscalYear; Insert: never; Update: never; Relationships: [] };
       accounting_periods: { Row: AccountingPeriod; Insert: never; Update: never; Relationships: [] };
       accounting_journal_entries: { Row: AccountingJournalEntry; Insert: never; Update: never; Relationships: [] };
@@ -1201,6 +1237,20 @@ export type AppDatabase = Omit<Database, "public"> & {
         Args: { p_company_id: string; p_invoice_id: string };
         Returns: string;
       };
+      invoice_record_payment: {
+        Args: {
+          p_company_id: string; p_invoice_id: string; p_request_id: string; p_amount: number;
+          p_payment_date: string; p_method: string; p_reference?: string | null; p_notes?: string | null;
+        };
+        Returns: Json;
+      };
+      invoice_reverse_payment: {
+        Args: { p_company_id: string; p_payment_id: string; p_reversal_date: string; p_reason: string };
+        Returns: Json;
+      };
+      accounting_set_enabled: { Args: { p_company_id: string; p_enabled: boolean }; Returns: undefined };
+      accounting_retry_payment_posting: { Args: { p_company_id: string; p_payment_id: string }; Returns: undefined };
+      accounting_enqueue_historical_signed_invoices: { Args: { p_company_id: string }; Returns: number };
       accounting_retry_invoice_posting: {
         Args: { p_company_id: string; p_invoice_id: string };
         Returns: Json;

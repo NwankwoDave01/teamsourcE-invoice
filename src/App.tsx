@@ -43,6 +43,8 @@ import AccountingReports from "./pages/tenant/AccountingReports";
 import JournalEntries from "./pages/tenant/JournalEntries";
 import JournalComposer from "./pages/tenant/JournalComposer";
 import JournalDetail from "./pages/tenant/JournalDetail";
+import AccountingWaiting from "./pages/tenant/AccountingWaiting";
+import { AccountingGate } from "./components/accounting/AccountingGate";
 import CrmDashboard from "./pages/tenant/crm/CrmDashboard";
 import CrmLeads from "./pages/tenant/crm/CrmLeads";
 import CrmLeadDetails from "./pages/tenant/crm/CrmLeadDetails";
@@ -147,6 +149,8 @@ const App = () => (
             <Route path="settings" element={<TenantSettings />} />
             <Route path="audit-logs" element={<AuditLogs />} />
             <Route element={<ProtectedRoute requireAccountingAccess />}>
+            <Route element={<AccountingGate />}>
+            <Route path="accounting/waiting" element={<AccountingWaiting />} />
             <Route path="accounting/reports" element={<AccountingReports />} />
             <Route path="accounting/chart-of-accounts" element={<ChartOfAccounts />} />
             <Route path="accounting/setup" element={<AccountingSetup />} />
@@ -154,6 +158,7 @@ const App = () => (
             <Route path="accounting/journals/new" element={<JournalComposer />} />
             <Route path="accounting/journals/:journalId/edit" element={<JournalComposer />} />
             <Route path="accounting/journals/:journalId" element={<JournalDetail />} />
+            </Route>
             </Route>
               </Route>
             </Route>

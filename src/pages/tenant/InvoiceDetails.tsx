@@ -16,8 +16,8 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { InvoicePaymentPill } from "@/components/shared/StatePill";
-import { InvoicePayments } from "@/components/accounting/InvoicePayments";
-import { InvoiceAccountingReconciliation } from "@/components/accounting/InvoiceAccountingReconciliation";
+import { InvoicePayments } from "@/components/invoices/InvoicePayments";
+import { InvoiceInAccounting } from "@/components/accounting/InvoiceInAccounting";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -481,17 +481,15 @@ export default function InvoiceDetails() {
           </Card>
           <NrsRecordCard key={invoice.id} invoice={invoice} checks={nrsChecks} updates={nrsUpdates} loadFailed={nrsRecord.isError} canManage={canManage} />
           <InvoicePayments
+            key={`payments-${invoice.id}`}
             invoiceId={invoice.id}
             invoiceStatus={invoice.status}
+            invoiceType={invoice.invoice_type}
             invoiceTotal={invoice.total_text}
             currency={invoice.currency ?? "NGN"}
+            markedPaid={invoice.nrs_payment_status === "PAID"}
           />
-          <InvoiceAccountingReconciliation
-            invoiceId={invoice.id}
-            invoiceStatus={invoice.status}
-            nrsPaymentStatus={nrsPayment}
-            reconciliationStatus={(invoice as { accounting_reconciliation_status?: "not_required" | "required" | "reconciled" }).accounting_reconciliation_status ?? "not_required"}
-          />
+          <InvoiceInAccounting invoiceId={invoice.id} signed={invoice.status === "Signed" || invoice.status === "Confirmed"} />
         </div>
 
         <div className="space-y-6">

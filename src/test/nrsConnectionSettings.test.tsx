@@ -12,6 +12,7 @@ vi.mock("@/hooks/useCompanyData", () => ({
   useUpdateCompany: () => ({ mutateAsync: mocks.save, isPending: false }),
 }));
 vi.mock("@/hooks/useNrsMasterData", () => ({ useNrsMasterData: () => ({ data: [] }) }));
+vi.mock("@/hooks/useAccountingSwitch", () => ({ useAccountingSwitch: () => ({ on: true }), useSetAccountingEnabled: () => ({}) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: mocks.toastError, warning: vi.fn() } }));
 
 const keys = { environment: "sandbox", api_key_configured: true, api_secret_configured: true, crypto_configured: true, crypto_status: "format_valid" };
@@ -36,7 +37,7 @@ afterEach(() => { cleanup(); client.clear(); });
 describe("settings page", () => {
   it("shows only the sections that work", () => {
     open();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Company", "NRS Integration"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Company", "NRS Integration", "Accounting"]);
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.queryByText(/APP|crypto(?!_keys)|metadata|Base URL/)).not.toBeInTheDocument();
   });
