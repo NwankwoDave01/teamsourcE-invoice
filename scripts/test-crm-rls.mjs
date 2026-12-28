@@ -2611,8 +2611,10 @@ try {
     }
     assert((await report(ent.admin, "leads")).by_source.every((s) => typeof s.converted === "number"), "Lead report lacks conversions by source.");
     assert(Array.isArray((await report(ent.admin, "activities")).by_type), "Activity report failed.");
-    const from = new Date(Date.now() - 27 * 864e5).toISOString();
-    const summary = must(await ent.admin.client.rpc("crm_dashboard_summary", { _company_id: ent.a, _from: from, _to: new Date(Date.now() + 864e5).toISOString() }), "dashboard");
+    // One clock reading: a millisecond between two would make the range five weeks, not four.
+    const now = Date.now();
+    const from = new Date(now - 27 * 864e5).toISOString();
+    const summary = must(await ent.admin.client.rpc("crm_dashboard_summary", { _company_id: ent.a, _from: from, _to: new Date(now + 864e5).toISOString() }), "dashboard");
     assert(summary.deal_trend.length === 4 && summary.deal_trend.some((b) => Number(b.current_value) > 0), "Dashboard trend is empty.");
     for (const user of [ent.admin, ent.staff, ent.finance, ent.viewer, ent.manager]) {
       for (const module of ["leads", "contacts", "deals", "activities"]) must(await user.client.rpc("crm_get_module_facet_counts", { _company_id: ent.a, _module_key: module }), `${module} facets`);
