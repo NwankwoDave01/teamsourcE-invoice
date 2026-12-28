@@ -54,8 +54,8 @@ describe("accounting invoice posting retry migration", () => {
 
   it("offers failed and dead-letter jobs for retry and distinguishes queued from already-posted success", () => {
     expect(retryUi).toContain('posting?.status === "failed" || posting?.status === "dead_letter"');
-    expect(retryUi).toContain("Accounting posting retry queued. The worker will process it.");
-    expect(retryUi).toContain("The accounting journal was already posted; the queue is reconciled.");
+    expect(retryUi).toContain("Trying again now.");
+    expect(retryUi).toContain("This invoice was already in your accounts.");
   });
 
   it("requeues dead-letter jobs without resetting the retry history and appends an audit event", () => {

@@ -442,7 +442,7 @@ describe("Invoices Page Workflow", () => {
       });
     });
 
-    it("keeps Void invoice safely disabled with informative title explaining FIRS requirements", async () => {
+    it("keeps Void invoice safely disabled with a title that points to credit notes", async () => {
       renderInvoices("/app/invoices");
 
       openRowActions("INV-2026-001");
@@ -451,7 +451,7 @@ describe("Invoices Page Workflow", () => {
       expect(voidItem).toHaveAttribute("aria-disabled", "true");
       expect(voidItem).toHaveAttribute(
         "title",
-        "Voiding is unsupported by the current status model. FIRS compliance requires Credit Note (381) issuance or cancellation submission to NRS.",
+        "Invoices can't be voided. To cancel a signed invoice, create a credit note for it.",
       );
     });
   });

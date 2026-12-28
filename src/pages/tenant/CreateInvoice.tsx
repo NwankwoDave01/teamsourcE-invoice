@@ -171,7 +171,7 @@ function LineClassificationFields({ line, hsCodes, serviceCodes, units, onChange
           onSelect={(option) => onChange(line.id, { unit_code: option.code })} />
       </div>
       {line.product_id && <p className="col-span-full text-[10px] text-muted-foreground">These come from the selected catalog item. Edit the item in Products to change them.</p>}
-      {!line.product_id && options.length === 0 && <p className="col-span-full text-[10px] text-amber-600">NRS master data has not loaded. Synchronize the {service ? "services-codes" : "hs-codes"} resource before selecting a code.</p>}
+      {!line.product_id && options.length === 0 && <p className="col-span-full text-[10px] text-amber-600">The {service ? "service" : "product"} codes are not loaded yet. An administrator can load them in Settings, under NRS Integration, with Update NRS lists.</p>}
     </div>
   );
 }
@@ -878,7 +878,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                             {line.product_id && (line.item_type === "service" ? (!line.isic_code || !line.service_category) : (!line.hsn_code || !line.product_category)) && (
                               <div className="text-[10px] text-amber-600 dark:text-amber-500 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/30 rounded px-2 py-0.5 inline-flex items-center gap-1">
                                 <Info className="h-3 w-3 shrink-0" />
-                                <span>NRS schema classification required before NRS sandbox signing.</span>
+                                <span>Add this item's NRS code and category in Products before sending.</span>
                               </div>
                             )}
                           </div>
@@ -1000,7 +1000,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                     {line.product_id && (line.item_type === "service" ? (!line.isic_code || !line.service_category) : (!line.hsn_code || !line.product_category)) && (
                       <div className="text-[10px] text-amber-600 dark:text-amber-500 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/30 rounded px-2 py-1 inline-flex items-center gap-1">
                         <Info className="h-3 w-3 shrink-0" />
-                        <span>NRS schema classification required before NRS sandbox signing.</span>
+                        <span>Add this item's NRS code and category in Products before sending.</span>
                       </div>
                     )}
 
@@ -1082,14 +1082,13 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
             <Card className="p-5 shadow-elegant-sm">
               <div className="mb-4 flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-success" />
-                <h2 className="text-sm font-semibold">Compliance preview</h2>
+                <h2 className="text-sm font-semibold">Before you send</h2>
               </div>
               <ul className="space-y-2.5 text-sm">
                 {transactionType !== "B2C" && <CheckRow ok={!!selectedCustomer && !!partyTin({ ...selectedCustomer })} label="Customer TIN provided" />}
                 {needsOriginal && <CheckRow ok={!!originalInvoiceId} label="Original invoice chosen" />}
                 <CheckRow ok={lines.every((l) => l.tax_rate > 0 || (l.tax_category ?? "S") !== "S")} label="Tax rates set on every line" />
-                <CheckRow info label="Will route to Finance Officer" />
-                 <CheckRow info label="Eligible for NRS sandbox signing after approval" />
+                <CheckRow info label="A finance officer or administrator sends it to NRS" />
               </ul>
             </Card>
           </div>

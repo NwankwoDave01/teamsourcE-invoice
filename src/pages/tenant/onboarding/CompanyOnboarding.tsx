@@ -76,7 +76,7 @@ export default function CompanyOnboarding() {
           <BrandMark variant="auth" size="md" />
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">Set up your workspace</h1>
           <p className="text-sm text-muted-foreground">
-            Create your TeamSource workspace first. You can connect your NRS / APP integration from Settings next.
+            Create your TeamSource workspace first. You can connect to NRS from Settings next.
           </p>
         </div>
 

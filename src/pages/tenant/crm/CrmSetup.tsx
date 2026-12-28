@@ -101,18 +101,6 @@ const RETENTION_RULES: Array<{ key: CrmRetentionPolicy["module_key"]; label: str
   { key: "webhook_deliveries", label: "Webhook history", effect: "Deletes completed and failed delivery records" },
 ];
 
-const DATA_MODEL_SUMMARY = [
-  { table: "crm_leads", desc: "Inbound prospects, scoring metadata, source, status, conversion links" },
-  { table: "crm_contacts", desc: "Individual people linked to canonical customer accounts" },
-  { table: "customers + crm_account_profiles", desc: "Canonical accounts shared with invoicing plus CRM tier/segment sidecar" },
-  { table: "crm_deals", desc: "Pipeline opportunities with amount, owner, expected close, stage history" },
-  { table: "crm_activities", desc: "Calls, emails, meetings, notes, and tasks linked to CRM records" },
-  { table: "crm_custom_modules / crm_custom_fields / crm_layouts", desc: "Tenant-scoped metadata & field-level permission rules" },
-  { table: "crm_workflows / crm_assignment_rules / crm_scoring_rules", desc: "Trigger-backed automation, routing, and lead scoring" },
-  { table: "crm_approval_processes / crm_approval_requests", desc: "Manager approval gates with audited decisions" },
-  { table: "crm_webhooks / crm_api_tokens / crm_org_variables", desc: "Developer integrations with column-level secret hiding" },
-];
-
 function MigrationPendingNotice({ label }: { label: string }) {
   return (
     <Card className="flex items-start gap-3 border-amber-300/60 bg-amber-50/70 p-4 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-100">
@@ -715,8 +703,8 @@ function CrmSetupContent() {
             </Card>)}
 
             {shows("teams") && (<Card className="space-y-4 p-5">
-              <h2 className="font-semibold">CRM teams and team scope</h2>
-              <p className="text-sm text-muted-foreground">Team scoped profiles only see and manage records owned by a member of one of their CRM teams.</p>
+              <h2 className="font-semibold">CRM teams</h2>
+              <p className="text-sm text-muted-foreground">People whose profile is limited to their team see and manage only records owned by their teammates.</p>
               <div className="flex flex-wrap gap-2">
                 <Input aria-label="CRM team name" placeholder="Team name" value={teamName} onChange={(event) => setTeamName(event.target.value)} className="max-w-sm" />
                 <Button disabled={!teamName.trim() || createTeam.isPending} onClick={() => createTeam.mutate()}>Create team</Button>
@@ -763,7 +751,7 @@ function CrmSetupContent() {
           <Card className="overflow-x-auto">
             <div className="p-5">
               <h2 className="font-semibold">Permission catalogue</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Profiles have fixed CRM-only permissions and explicit record scope. Company roles remain unchanged.</p>
+              <p className="mt-1 text-sm text-muted-foreground">What each profile can do in the CRM, and whose records it covers. Company roles are not affected.</p>
             </div>
             <table className="w-full text-sm">
               <thead className="border-y bg-muted/30 text-left text-xs uppercase text-muted-foreground">
@@ -1137,7 +1125,7 @@ function CrmSetupContent() {
         {/* DEVELOPER HUB */}
         {tab === "developer" && (
           <div className="space-y-5">
-            {webhooksQuery.data?.migrationPending && <MigrationPendingNotice label="Developer Hub tables" />}
+            {webhooksQuery.data?.migrationPending && <MigrationPendingNotice label="The Developer Hub" />}
 
             {/* Webhooks */}
             {shows("webhooks") && (<Card className="space-y-4 p-5">
@@ -1265,26 +1253,6 @@ function CrmSetupContent() {
               </div>
             </Card>)}
 
-            {/* Data Model */}
-            {shows("model") && (<Card className="overflow-x-auto">
-              <div className="p-4"><h2 className="font-semibold">CRM Data Model Overview</h2></div>
-              <table className="w-full text-sm">
-                <thead className="border-y bg-muted/30 text-left text-xs uppercase text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2">Table(s)</th>
-                    <th className="px-4 py-2">Responsibility</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {DATA_MODEL_SUMMARY.map((item) => (
-                    <tr key={item.table} className="border-b last:border-0">
-                      <td className="px-4 py-2 font-mono text-xs">{item.table}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{item.desc}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>)}
           </div>
         )}
 
@@ -1293,7 +1261,7 @@ function CrmSetupContent() {
           <Card className="overflow-x-auto">
             <div className="p-5">
               <h2 className="font-semibold">Settings audit history</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Append-only history of CRM access, team and customization changes.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Every change to CRM access, teams and setup. Entries can't be edited or removed.</p>
             </div>
             {audit.isLoading && <p className="px-5 pb-4 text-sm text-muted-foreground">Loading audit events…</p>}
             {audit.isError && <p role="alert" className="px-5 pb-4 text-sm text-destructive">{audit.error.message}</p>}

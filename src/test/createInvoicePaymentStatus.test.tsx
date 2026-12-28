@@ -17,7 +17,7 @@ describe("initial NRS invoice payment status", () => {
     expect(screen.getByRole("option", { name: "Paid" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Rejected" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Partial" })).toBeNull();
-    expect(screen.getByText(/does not create an accounting payment/i)).toBeInTheDocument();
-    expect(screen.getByText(/PARTIAL requires an amount/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not record a payment in your accounts/i)).toBeInTheDocument();
+    expect(screen.getByText(/Part payments can't be sent/i)).toBeInTheDocument();
   });
 });

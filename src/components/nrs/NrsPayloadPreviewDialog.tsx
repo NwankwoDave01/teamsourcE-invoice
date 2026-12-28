@@ -32,7 +32,7 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
     setResult(null);
     buildNrsPayload(invoiceId)
       .then((r) => { if (!cancelled) setResult(r); })
-      .catch((e) => { if (!cancelled) toast.error(e?.message ?? "Failed to build NRS preview"); })
+      .catch((e) => { if (!cancelled) toast.error(e?.message ?? "The preview could not be opened. Try again."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [open, invoiceId]);
@@ -44,16 +44,16 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
   const copy = async () => {
     if (!json) return;
     await navigator.clipboard.writeText(json);
-    toast.success("Payload JSON copied");
+    toast.success("Copied");
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>NRS Payload Preview</DialogTitle>
+          <DialogTitle>What NRS receives</DialogTitle>
           <DialogDescription>
-            The request this invoice would send to NRS, and anything that has to be corrected first. Looking at it sends nothing.
+            Check this invoice before you send it. Opening this sends nothing to NRS.
           </DialogDescription>
         </DialogHeader>
 
@@ -74,10 +74,10 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
                 ) : (
                   <CheckCircle2 className="h-3.5 w-3.5 text-success" />
                 )}
-                Validation ({errors.length + warnings.length})
+                To correct ({errors.length + warnings.length})
               </TabsTrigger>
               <TabsTrigger value="json" disabled={!result.payload}>
-                JSON Payload
+                Technical data
               </TabsTrigger>
             </TabsList>
 
@@ -115,7 +115,7 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
               )}
               {!result.payload && (
                 <p className="mt-3 text-xs text-muted-foreground">
-                  Resolve the errors above to generate the payload preview.
+                  Correct the errors above to see the technical data.
                 </p>
               )}
             </TabsContent>
@@ -123,11 +123,11 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
             <TabsContent value="json" className="mt-4">
               <div className="mb-2 flex items-center justify-between">
                 <p className="text-xs text-muted-foreground">
-                   Exactly what is sent, except the IRN, which is created when the invoice is sent.
+                   For your software team. The invoice reference number (IRN) is added when the invoice is sent.
                 </p>
                 <Button size="sm" variant="outline" onClick={copy} className="gap-1.5">
                   <Copy className="h-3.5 w-3.5" />
-                  Copy JSON
+                  Copy
                 </Button>
               </div>
               <ScrollArea className="h-80 rounded-md border bg-muted/30">

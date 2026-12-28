@@ -27,7 +27,7 @@ export default function AdminOverview() {
 
   return (
     <div>
-      <PageHeader title="Platform Overview" description="Cross-tenant health & performance." />
+      <PageHeader title="Platform Overview" description="Health and performance across all companies." />
       <div className="space-y-6 p-6">
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <StatCard label="Active companies" value={String(companies.length)} icon={Building2} />

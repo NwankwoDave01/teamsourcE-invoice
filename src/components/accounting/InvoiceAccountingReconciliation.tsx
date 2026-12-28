@@ -66,28 +66,28 @@ export function InvoiceAccountingReconciliation({
   return (
     <Card className="p-4 shadow-elegant-sm" aria-live="polite">
       <h2 className="text-base font-semibold">NRS and accounting status</h2>
-      <p className="mt-1 text-sm text-muted-foreground">NRS payment status: <strong className="text-foreground">{nrsPaymentStatus}</strong>. Accounting payments and journals are tracked separately.</p>
+      <p className="mt-1 text-sm text-muted-foreground">NRS payment status: <strong className="text-foreground">{nrsPaymentStatus}</strong>. Payments in your accounts are recorded separately.</p>
       {nrsPaymentStatus === "PAID" && reconciliationStatus !== "reconciled" && (
         <p className="mt-3 flex items-start gap-2 rounded-md border border-amber-300/60 bg-amber-50/50 p-3 text-sm dark:bg-amber-950/20">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>NRS marks this invoice PAID, but confirmed accounting payment allocations with posted journals do not yet cover the invoice total. Reconciliation is required; no accounting payment was created from the NRS status.</span>
+          <span>NRS shows this invoice as paid, but the payments recorded in your accounts don't cover the total yet. Record the payment to match them.</span>
         </p>
       )}
       {postingQuery.isLoading && canRetry && <p className="mt-3 flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Checking accounting posting…</p>}
       {postingQuery.isError && <p role="alert" className="mt-3 text-sm text-destructive">Accounting posting status is unavailable. Refresh to check whether the invoice journal was created.</p>}
-      {posting?.status === "queued" && <p className="mt-3 text-sm text-muted-foreground">Accounting posting is queued for the worker.</p>}
+      {posting?.status === "queued" && <p className="mt-3 text-sm text-muted-foreground">This invoice is waiting to be added to your accounts.</p>}
       {(posting?.status === "failed" || posting?.status === "dead_letter") && (
         <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
           <p role="alert" className="font-medium">Accounting posting needs attention. NRS status and signature are unchanged.</p>
-          <p className="mt-1 text-muted-foreground">{posting.status === "dead_letter" ? "Automatic retries are exhausted." : `Attempt ${posting.attempts}.`} Correct the accounting setup or period, then queue a manual retry. Error details are available to authorized accounting staff in the accounting queue.</p>
+          <p className="mt-1 text-muted-foreground">{posting.status === "dead_letter" ? "We stopped trying automatically." : `Attempt ${posting.attempts}.`} Correct the accounting setup or period, then try again.</p>
           {canRetry && <Button type="button" size="sm" className="mt-3" variant="outline" disabled={retryMutation.isPending} onClick={() => retryMutation.mutate()}>
             {retryMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCw className="mr-2 h-4 w-4" />}Retry accounting posting
           </Button>}
           {retryMutation.isError && <p role="alert" className="mt-2 text-sm text-destructive">Accounting retry failed. The NRS signature remains intact; resolve the accounting issue and try again.</p>}
         </div>
       )}
-      {retryMutation.isSuccess && <p role="status" className="mt-3 text-sm text-emerald-700">{retryMutation.data === "posted" ? "The accounting journal was already posted; the queue is reconciled." : "Accounting posting retry queued. The worker will process it."} NRS payment status remains unchanged.</p>}
-      {posting?.status === "posted" && <p className="mt-3 text-sm text-muted-foreground">Invoice posting journal is recorded. Customer payment reconciliation remains a separate accounting process.</p>}
+      {retryMutation.isSuccess && <p role="status" className="mt-3 text-sm text-emerald-700">{retryMutation.data === "posted" ? "This invoice was already in your accounts." : "Trying again now."} NRS payment status remains unchanged.</p>}
+      {posting?.status === "posted" && <p className="mt-3 text-sm text-muted-foreground">This invoice is in your accounts. Customer payments are recorded separately.</p>}
     </Card>
   );
 }

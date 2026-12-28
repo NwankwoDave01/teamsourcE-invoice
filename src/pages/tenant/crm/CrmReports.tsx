@@ -133,7 +133,7 @@ export default function CrmReports() {
       setReportName("");
       setReportDesc("");
     } catch (err) {
-      toast.error("Could not save report", { description: err instanceof Error ? err.message : "Apply Phase 6 migration first." });
+      toast.error("Could not save report", { description: err instanceof Error ? err.message : "Try again." });
     }
   };
 
@@ -191,7 +191,7 @@ export default function CrmReports() {
 
         {migrationPending && (
           <Card className="border-amber-500/30 bg-amber-500/5 p-5 text-sm text-muted-foreground">
-            Server-side CRM analytics require the Phase 6 migration (<span className="font-mono text-xs">crm_analytics_report</span> RPC &amp; <span className="font-mono text-xs">crm_saved_reports</span> table). Review and apply <span className="font-mono text-xs">20261225101000_crm_phase6_notes_attachments_preferences_and_reports.sql</span> to activate live charts and exports.
+            Reports can’t be used yet. Ask your administrator to finish the CRM update.
           </Card>
         )}
 

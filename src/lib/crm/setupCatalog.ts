@@ -125,7 +125,6 @@ const SETUP_CATEGORIES: SetupCategory[] = [
       { id: "webhooks", label: "Webhooks", description: "Tell other systems when CRM records change.", section: "developer", panel: "webhooks", keywords: "integration event" },
       { id: "tokens", label: "API tokens", description: "Keys that let other software use your CRM.", section: "developer", panel: "tokens", keywords: "key integration" },
       { id: "variables", label: "Organization variables", description: "Shared values your team reuses.", section: "developer", panel: "variables", keywords: "constant setting" },
-      { id: "data-model", label: "Data model", description: "How CRM information is organised.", section: "developer", panel: "model", keywords: "table schema" },
       { id: "api-docs", label: "API reference", description: "Technical guide for developers.", to: "/api-docs", keywords: "documentation" },
     ],
   },
@@ -134,7 +133,7 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     icon: ReceiptText,
     tone: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
     items: [
-      { id: "nrs", label: "NRS connection", description: "Your e-invoicing connection.", to: "/app/settings?tab=nrs", keywords: "tax e-invoice firs app" },
+      { id: "nrs", label: "NRS Integration", description: "Your e-invoicing connection.", to: "/app/settings?tab=nrs", keywords: "tax e-invoice firs connection keys certificate lists" },
       { id: "accounting-setup", label: "Accounting setup", description: "Periods, control accounts and posting.", to: "/app/accounting/setup", keywords: "ledger fiscal", allowed: (a) => a.canUseAccounting },
       { id: "chart", label: "Chart of accounts", description: "The accounts your books are built on.", to: "/app/accounting/chart-of-accounts", keywords: "ledger", allowed: (a) => a.canUseAccounting },
     ],

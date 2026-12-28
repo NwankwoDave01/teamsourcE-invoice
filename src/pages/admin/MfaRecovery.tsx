@@ -42,17 +42,17 @@ export default function MfaRecovery() {
 
   async function approve(id: string) {
     setBusy(true); setError(""); setMessage("");
-    try { await recoveryRequest("approve", { requestId: id }); setMessage("Recovery completed. Supabase revoked the affected user’s active sessions."); await reload(); }
+    try { await recoveryRequest("approve", { requestId: id }); setMessage("Recovery completed. The user has been signed out everywhere."); await reload(); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not approve recovery request."); await reload().catch(() => undefined); }
     finally { setBusy(false); }
   }
 
   return <div className="p-6 space-y-5">
     <PageHeader title="MFA account recovery" description="Two-person administrator workflow for a user who has lost every enrolled authenticator." />
-    <Card className="flex gap-3 border-amber-500/30 bg-amber-500/5 p-4 text-sm"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" /><div><p className="font-medium">Verify the account holder out of band before creating a request.</p><p className="mt-1 text-muted-foreground">Record a support case ID and the verification method only; do not store identity documents or sensitive personal details. A different, recently authenticated super administrator must approve. For a super administrator target, both recovery administrators must be separate from the target. If two independent administrators are unavailable, recovery is blocked and escalated through the organization-owner security process; there is no one-person bypass. Supabase then removes all TOTP factors and revokes the user’s sessions. The user must enroll a new authenticator at next sign-in. This process stays disabled until the complete isolated-staging recovery test passes and management enables the server feature flag.</p></div></Card>
+    <Card className="flex gap-3 border-amber-500/30 bg-amber-500/5 p-4 text-sm"><ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" /><div><p className="font-medium">Verify the account holder another way, such as by phone, before creating a request.</p><p className="mt-1 text-muted-foreground">Record a support case ID and the verification method only; do not store identity documents or sensitive personal details. A different, recently authenticated super administrator must approve. For a super administrator target, both recovery administrators must be separate from the target. If two independent administrators are unavailable, recovery is blocked and escalated through the organization-owner security process; there is no one-person bypass. The user’s authenticators are then removed and they are signed out everywhere. They set up a new one at next sign-in. It stays off until testing is finished and management turns it on.</p></div></Card>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}{message && <p role="status" className="text-sm text-emerald-700">{message}</p>}
     <Card className="space-y-4 p-5"><h2 className="font-semibold">Start a recovery request</h2><form onSubmit={createRequest} className="space-y-3">
-      <div className="space-y-1"><Label htmlFor="target-user">Target user ID</Label><Input id="target-user" value={targetUserId} onChange={(e) => setTargetUserId(e.target.value)} placeholder="Supabase user UUID" required /></div>
+      <div className="space-y-1"><Label htmlFor="target-user">Target user ID</Label><Input id="target-user" value={targetUserId} onChange={(e) => setTargetUserId(e.target.value)} placeholder="The user's ID" required /></div>
       <div className="space-y-1"><Label htmlFor="recovery-reason">Support case and verification notes</Label><Input id="recovery-reason" value={reason} onChange={(e) => setReason(e.target.value)} minLength={10} maxLength={500} required placeholder="Case ID and approved identity verification completed" /></div>
       <Button disabled={busy || !user}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Submit for second-person approval</Button>
     </form></Card>
