@@ -71,6 +71,7 @@ export function needsOriginalInvoice(invoiceType: unknown): boolean {
 export function canBeOriginalInvoice(
   invoice: { irn?: unknown; status?: unknown; issue_date?: unknown } | null | undefined,
 ): boolean {
-  return Boolean(invoice?.irn && invoice.issue_date) &&
+  if (!invoice) return false;
+  return Boolean(invoice.irn && invoice.issue_date) &&
     (invoice.status === "Signed" || invoice.status === "Confirmed");
 }
