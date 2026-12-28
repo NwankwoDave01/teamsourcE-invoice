@@ -15,9 +15,10 @@ describe("initial NRS invoice payment status", () => {
 
     expect(await screen.findByRole("option", { name: "Pending" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Paid" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Rejected" })).toBeInTheDocument();
+    // NRS accepts only Pending or Paid on a new invoice.
+    expect(screen.queryByRole("option", { name: "Rejected" })).toBeNull();
     expect(screen.queryByRole("option", { name: "Partial" })).toBeNull();
     expect(screen.getByText(/does not record a payment in your accounts/i)).toBeInTheDocument();
-    expect(screen.getByText(/Part payments can't be sent/i)).toBeInTheDocument();
+    expect(screen.getByText(/as not paid until you record a payment/i)).toBeInTheDocument();
   });
 });

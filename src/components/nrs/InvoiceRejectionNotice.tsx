@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { explainNrsError, type NrsErrorHelp } from "@/lib/nrs/errorHelp";
 import { rejectionReasons, showsLastRejection, type ProtectedInvoice } from "@/lib/nrs/invoiceProtection";
 
 /** Why the invoice was rejected, and where to correct it. */
@@ -10,6 +11,13 @@ export function InvoiceRejectionNotice({ invoice, customerId, className }: {
   if (!showsLastRejection(invoice)) return null;
   const reasons = rejectionReasons(invoice);
   const rejected = invoice.status === "Rejected";
+  const links: Record<NonNullable<NrsErrorHelp["where"]>, [to: string, label: string] | null> = {
+    customer: customerId ? [`/app/customers/${customerId}/edit`, "Open customer"] : null,
+    company: ["/app/settings", "Open Settings"],
+    connection: ["/app/settings", "Open Settings"],
+    products: ["/app/products", "Open products"],
+    invoice: null,
+  };
 
   return (
     <section aria-label="Rejection details" className={className}>
@@ -17,7 +25,18 @@ export function InvoiceRejectionNotice({ invoice, customerId, className }: {
         <h3 className="font-semibold">{rejected ? "This invoice was rejected" : "Why it was rejected last time"}</h3>
         {reasons.length > 0 ? (
           <ul className="mt-2 list-disc space-y-1 pl-5">
-            {reasons.map((reason, index) => <li key={index} className="break-words">{reason}</li>)}
+            {reasons.map((reason, index) => {
+              const help = explainNrsError(reason);
+              if (!help) return <li key={index} className="break-words">{reason}</li>;
+              const link = help.where && links[help.where];
+              return (
+                <li key={index} className="break-words">
+                  <span className="font-medium">{help.problem}</span> {help.fix}{" "}
+                  {link && <Link className="font-medium underline underline-offset-4" to={link[0]}>{link[1]}</Link>}
+                  <span className="mt-0.5 block text-xs text-muted-foreground">NRS said: {reason}</span>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="mt-2 text-muted-foreground">No reason was saved with this invoice.</p>

@@ -23,51 +23,63 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   try {
-    const authHeader = req.headers.get("Authorization") ?? "";
-    if (!authHeader.startsWith("Bearer ")) return json({ error: "Unauthorized" }, 401);
-
-    // Validate the caller's Supabase session before creating a privileged database client.
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-    const userClient = createClient(supabaseUrl, anonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const { data: authData, error: authError } = await userClient.auth.getUser(authHeader.slice(7));
-    if (authError || !authData.user) return json({ error: "Unauthorized" }, 401);
-    const { data: mfaState, error: mfaError } = await userClient.rpc("current_mfa_access_state");
-    if (mfaError || !mfaState || typeof mfaState !== "object") return json({ error: "MFA authorization could not be confirmed", code: "mfa_state_unavailable" }, 503);
-    if (mfaState.session_active !== true) return json({ error: "Your session has ended. Sign in again.", code: "session_revoked" }, 401);
-    if (mfaState.requires_mfa === true && mfaState.aal2 !== true) return json({ error: "Authenticator verification is required", code: "mfa_required" }, 403);
+    let companyId = "";
+    // The weekly refresh has no signed-in user. It proves itself with a secret that only
+    // the database holds, and the database names the company whose NRS keys are used.
+    const scheduleSecret = req.headers.get("x-nrs-lists-secret");
+    if (scheduleSecret) {
+      const { data, error } = await createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!)
+        .rpc("nrs_lists_company_for_secret", { _secret: scheduleSecret });
+      if (error || typeof data !== "string" || !data) return json({ error: "Unauthorized" }, 401);
+      companyId = data;
+    } else {
+      const authHeader = req.headers.get("Authorization") ?? "";
+      if (!authHeader.startsWith("Bearer ")) return json({ error: "Unauthorized" }, 401);
+
+      // Validate the caller's Supabase session before creating a privileged database client.
+      const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+      const userClient = createClient(supabaseUrl, anonKey, {
+        global: { headers: { Authorization: authHeader } },
+      });
+      const { data: authData, error: authError } = await userClient.auth.getUser(authHeader.slice(7));
+      if (authError || !authData.user) return json({ error: "Unauthorized" }, 401);
+      const { data: mfaState, error: mfaError } = await userClient.rpc("current_mfa_access_state");
+      if (mfaError || !mfaState || typeof mfaState !== "object") return json({ error: "MFA authorization could not be confirmed", code: "mfa_state_unavailable" }, 503);
+      if (mfaState.session_active !== true) return json({ error: "Your session has ended. Sign in again.", code: "session_revoked" }, 401);
+      if (mfaState.requires_mfa === true && mfaState.aal2 !== true) return json({ error: "Authenticator verification is required", code: "mfa_required" }, 403);
+
+      const admin = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+      const body: unknown = await req.json().catch(() => ({}));
+      const bodyRecord = body && typeof body === "object" && !Array.isArray(body)
+        ? body as Record<string, unknown>
+        : null;
+      companyId = typeof bodyRecord?.company_id === "string" ? bodyRecord.company_id : "";
+
+      if (!companyId) {
+        const { data: memberships, error } = await admin
+          .from("company_members")
+          .select("company_id")
+          .eq("user_id", authData.user.id)
+          .eq("status", "Active");
+        if (error) return json({ error: "Unable to resolve company membership" }, 500);
+        if (!memberships?.length) return json({ error: "No active company membership" }, 403);
+        if (memberships.length !== 1) return json({ error: "company_id is required for users in multiple companies" }, 400);
+        companyId = memberships[0].company_id;
+      }
+
+      const { data: allowed, error: authorizationError } = await admin.rpc("can_manage_invoices", {
+        _user_id: authData.user.id,
+        _company_id: companyId,
+      });
+      if (authorizationError) {
+        console.error("[NRS-SYNC] Invoice authorization check failed");
+        return json({ error: "Unable to verify invoice permissions" }, 500);
+      }
+      if (allowed !== true) return json({ error: "Forbidden" }, 403);
+    }
 
     const admin = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    const body: unknown = await req.json().catch(() => ({}));
-    const bodyRecord = body && typeof body === "object" && !Array.isArray(body)
-      ? body as Record<string, unknown>
-      : null;
-    let companyId = typeof bodyRecord?.company_id === "string" ? bodyRecord.company_id : "";
-
-    if (!companyId) {
-      const { data: memberships, error } = await admin
-        .from("company_members")
-        .select("company_id")
-        .eq("user_id", authData.user.id)
-        .eq("status", "Active");
-      if (error) return json({ error: "Unable to resolve company membership" }, 500);
-      if (!memberships?.length) return json({ error: "No active company membership" }, 403);
-      if (memberships.length !== 1) return json({ error: "company_id is required for users in multiple companies" }, 400);
-      companyId = memberships[0].company_id;
-    }
-
-    const { data: allowed, error: authorizationError } = await admin.rpc("can_manage_invoices", {
-      _user_id: authData.user.id,
-      _company_id: companyId,
-    });
-    if (authorizationError) {
-      console.error("[NRS-SYNC] Invoice authorization check failed");
-      return json({ error: "Unable to verify invoice permissions" }, 500);
-    }
-    if (allowed !== true) return json({ error: "Forbidden" }, 403);
-
     const { data: company, error: companyError } = await admin
       .from("companies")
       .select("nrs_environment,nrs_sandbox_base_url,nrs_production_base_url")

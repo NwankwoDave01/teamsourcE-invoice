@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { formatDate } from "@/lib/format";
 import { supabase } from "@/integrations/supabase/client";
 
 const LISTS: Record<string, string> = {
@@ -29,6 +30,15 @@ export function NrsListsCard({ companyId }: { companyId: string }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ListResult[]>([]);
+
+  const { data: lastUpdated } = useQuery({
+    queryKey: ["nrs-master-data", "last-updated"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("nrs_master_data").select("updated_at").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+      if (error) throw error;
+      return data?.updated_at ?? null;
+    },
+  });
 
   const update = async () => {
     setBusy(true);
@@ -60,6 +70,7 @@ export function NrsListsCard({ companyId }: { companyId: string }) {
           <h4 className="text-sm font-semibold">NRS lists</h4>
           <p className="mt-1 text-xs text-muted-foreground">
             States, local governments, units and codes used in your forms. Updating reads them from NRS. No invoice is sent.
+            {lastUpdated && ` Last updated ${formatDate(lastUpdated)}.`}
           </p>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={update} disabled={busy}>

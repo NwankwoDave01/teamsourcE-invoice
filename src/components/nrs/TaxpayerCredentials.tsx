@@ -124,8 +124,8 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
       <p className="text-sm text-muted-foreground">Open the crypto_keys.txt file you downloaded from NRS and copy its public_key and certificate values here.</p>
       {admin && <form onSubmit={saveCryptoValues} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5"><Label htmlFor="taxpayer-public-key">Public key</Label><Input id="taxpayer-public-key" type="password" autoComplete="off" value={publicKey} onChange={(e) => setPublicKey(e.target.value)} disabled={blocked} /></div>
-          <div className="space-y-1.5"><Label htmlFor="taxpayer-certificate">Certificate</Label><Input id="taxpayer-certificate" type="password" autoComplete="off" value={certificate} onChange={(e) => setCertificate(e.target.value)} disabled={blocked} /></div>
+          <div className="space-y-1.5"><Label htmlFor="taxpayer-public-key">Public key</Label><Input id="taxpayer-public-key" type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" value={publicKey} onChange={(e) => setPublicKey(e.target.value)} disabled={blocked} /></div>
+          <div className="space-y-1.5"><Label htmlFor="taxpayer-certificate">Certificate</Label><Input id="taxpayer-certificate" type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" value={certificate} onChange={(e) => setCertificate(e.target.value)} disabled={blocked} /></div>
         </div>
         <p className="text-xs text-muted-foreground">The check looks at the format only. NRS checks the certificate itself when an invoice is sent.</p>
         <div className="flex flex-wrap gap-2">

@@ -15,13 +15,13 @@ export function InitialPaymentStatus({ value, onChange }: Props) {
       <Select value={value} onValueChange={(status) => onChange(status as NrsInvoicePaymentStatus)}>
         <SelectTrigger id="nrs-payment-status"><SelectValue /></SelectTrigger>
         <SelectContent>
-          {NRS_INVOICE_PAYMENT_STATUSES.map((status) => (
+          {NRS_INVOICE_PAYMENT_STATUSES.filter((status) => status !== "REJECTED" || value === "REJECTED").map((status) => (
             <SelectItem key={status} value={status}>{nrsPaymentStatusLabel(status)}</SelectItem>
           ))}
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        Sent to NRS with the invoice. This does not record a payment in your accounts. Part payments can't be sent to NRS yet.
+        This does not record a payment in your accounts. NRS gets the invoice as not paid until you record a payment. After signing, record it on the invoice, then tell NRS from the same page.
       </p>
     </div>
   );

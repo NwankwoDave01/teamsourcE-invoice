@@ -6,6 +6,27 @@ export type AccountingPeriodStatus = "open" | "closed" | "locked";
 export type AccountingFiscalYearStatus = "open" | "closed";
 export type AccountingJournalStatus = "draft" | "submitted" | "approved" | "rejected" | "posted" | "reversed";
 export type NrsInvoicePaymentStatus = "PENDING" | "PAID" | "REJECTED";
+export type NrsInvoiceCheckRow = {
+  id: string;
+  invoice_id: string;
+  company_id: string;
+  outcome: "found" | "not_found" | "unclear";
+  http_status: number | null;
+  nrs_payment_status: "PENDING" | "PARTIAL" | "PAID" | "REJECTED" | null;
+  message: string | null;
+  checked_at: string;
+};
+export type NrsPaymentUpdateRow = {
+  id: string;
+  invoice_id: string;
+  company_id: string;
+  payment_status: "PARTIAL" | "PAID";
+  amount: number | null;
+  status: "processing" | "confirmed" | "refused" | "unknown";
+  http_status: number | null;
+  message: string | null;
+  created_at: string;
+};
 export type AccountingReconciliationStatus = "not_required" | "required" | "reconciled";
 export type AccountingInvoicePostingQueueRow = {
   id: string;
@@ -756,6 +777,18 @@ export type AppDatabase = Omit<Database, "public"> & {
         Update: Database["public"]["Tables"]["customers"]["Update"] & {
           notes?: string | null;
         };
+      };
+      nrs_invoice_checks: {
+        Row: NrsInvoiceCheckRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      nrs_payment_updates: {
+        Row: NrsPaymentUpdateRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
       };
       products: Database["public"]["Tables"]["products"] & {
         Row: Database["public"]["Tables"]["products"]["Row"] & {

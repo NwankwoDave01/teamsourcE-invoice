@@ -2,7 +2,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, RotateCw } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import type { AccountingReconciliationStatus, NrsInvoicePaymentStatus } from "@/integrations/supabase/appSchema";
+import type { AccountingReconciliationStatus } from "@/integrations/supabase/appSchema";
+import { NRS_PAYMENT_LABELS, type NrsPaymentState } from "@/lib/nrs/invoiceRecord";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -13,7 +14,7 @@ export function InvoiceAccountingReconciliation({
   invoiceStatus,
 }: {
   invoiceId: string;
-  nrsPaymentStatus: NrsInvoicePaymentStatus;
+  nrsPaymentStatus: NrsPaymentState;
   reconciliationStatus: AccountingReconciliationStatus;
   invoiceStatus: string;
 }) {
@@ -66,7 +67,7 @@ export function InvoiceAccountingReconciliation({
   return (
     <Card className="p-4 shadow-elegant-sm" aria-live="polite">
       <h2 className="text-base font-semibold">NRS and accounting status</h2>
-      <p className="mt-1 text-sm text-muted-foreground">NRS payment status: <strong className="text-foreground">{nrsPaymentStatus}</strong>. Payments in your accounts are recorded separately.</p>
+      <p className="mt-1 text-sm text-muted-foreground">NRS payment status: <strong className="text-foreground">{NRS_PAYMENT_LABELS[nrsPaymentStatus]}</strong>. Payments in your accounts are recorded separately.</p>
       {nrsPaymentStatus === "PAID" && reconciliationStatus !== "reconciled" && (
         <p className="mt-3 flex items-start gap-2 rounded-md border border-amber-300/60 bg-amber-50/50 p-3 text-sm dark:bg-amber-950/20">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

@@ -33,15 +33,18 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { NrsPayloadPreviewDialog } from "@/components/nrs/NrsPayloadPreviewDialog";
+import { NrsRecordCard } from "@/components/nrs/NrsRecordCard";
 import { InvoiceRejectionNotice } from "@/components/nrs/InvoiceRejectionNotice";
 import { canReopenRejected } from "@/lib/nrs/invoiceProtection";
+import { currentNrsPayment, isResultUnknown, isSignedByNrs, NRS_PAYMENT_LABELS } from "@/lib/nrs/invoiceRecord";
+import { useNrsRecord } from "@/hooks/useNrsRecord";
 import { useNrsCheck } from "@/hooks/useNrsCheck";
 import { useNrsSubmit } from "@/hooks/useNrsSubmit";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNrsSubmissionHistory } from "@/hooks/useNrsSubmissionHistory";
 import { hasDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSafety";
 import { resolveQrImageSource } from "@/lib/nrs/qrDisplay";
-import { submissionStageLabel, type SubmitResult } from "@/lib/nrs/submitContract";
+import type { SubmitResult } from "@/lib/nrs/submitContract";
 import { SubmissionBadge, submissionLabel } from "@/components/shared/SubmissionBadge";
 import { submissionRepeatsStatus } from "@/lib/invoiceBadges";
 import { downloadInvoicePdf } from "@/lib/pdfExport";
@@ -107,6 +110,9 @@ export default function InvoiceDetails() {
   const isStaff = roles.includes("staff_user") && !roles.includes("company_admin") && !roles.includes("finance_officer") && !isSuperAdmin;
   const canManage = isSuperAdmin || roles.includes("company_admin") || roles.includes("finance_officer") || (!isStaff && roles.length === 0);
   const history = useNrsSubmissionHistory();
+  const nrsRecord = useNrsRecord(companyId, invoice?.id, Boolean(invoice && (isSignedByNrs(invoice) || isResultUnknown(invoice))));
+  const nrsChecks = nrsRecord.data?.checks ?? [];
+  const nrsUpdates = nrsRecord.data?.updates ?? [];
   const [confirmReject, setConfirmReject] = useState(false);
   const printableInvoice: PrintableInvoiceData | null = invoice
     ? {
@@ -143,6 +149,7 @@ export default function InvoiceDetails() {
     );
   }
 
+  const nrsPayment = currentNrsPayment(invoice, nrsChecks, nrsUpdates);
   const workflow = INVOICE_STATUSES.filter((s) => ["Draft", "Ready"].includes(s));
   const currentIdx = ["Draft", "In Review", "Approved"].includes(invoice.status)
     ? 0
@@ -299,7 +306,7 @@ export default function InvoiceDetails() {
                 <div className="mt-2 flex flex-wrap gap-2">
                   <StatusBadge status={invoice.status} />
                   <PaymentStatusBadge status={(invoice as { payment_status?: string | null }).payment_status} />
-                  <span className="rounded-full border px-2.5 py-0.5 text-xs">NRS payment: {(invoice as { nrs_payment_status?: string }).nrs_payment_status ?? "PENDING"}</span>
+                  <span className="rounded-full border px-2.5 py-0.5 text-xs">Payment at NRS: {NRS_PAYMENT_LABELS[nrsPayment]}</span>
                   {!submissionRepeatsStatus(invoice.status, (invoice as { submission_status?: string | null }).submission_status) && (
                     <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
                   )}
@@ -347,14 +354,13 @@ export default function InvoiceDetails() {
                 </p>
               </section>
             )}
-            {invoice.status === "Ready" && blocked && <p role="alert" className="mt-4 text-sm text-warning">{blocked} Backend safeguards remain authoritative across devices.</p>}
+            {invoice.status === "Ready" && blocked && <p role="alert" className="mt-4 text-sm text-warning">{blocked}</p>}
             {lastResult && lastResult.kind !== "success" && (
               <div role="alert" className={cn("mt-6 rounded-md border p-4 text-sm", lastResult.kind === "unconfirmed" ? "border-warning/30 bg-warning/5" : "border-destructive/30 bg-destructive/5")}>
                 <p className="font-medium">{lastResult.kind === "rejected" ? "Rejected" : lastResult.kind === "failed" ? "Submission failed" : "Result unconfirmed"}</p>
-                {lastResult.stage && <p className="mt-1 text-xs font-medium">Stage: {submissionStageLabel(lastResult.stage)} · Status: {lastResult.kind}</p>}
                 <p className="mt-1 text-muted-foreground">{lastResult.message}</p>
                 {lastResult.details && <p className="mt-1 break-words text-xs text-muted-foreground">{lastResult.details}</p>}
-                <p className="mt-2 text-xs text-muted-foreground">Next step: {invoice.status === "Rejected" ? "use Fix and resend to correct this invoice and send it again." : lastResult.retrySafe ? "nothing was signed. Correct the problem above, then try again." : "the invoice status has been refreshed. Contact support to review the recorded attempt before trying again."}</p>
+                <p className="mt-2 text-xs text-muted-foreground">Next step: {invoice.status === "Rejected" ? "use Fix and resend to correct this invoice and send it again." : lastResult.retrySafe ? "nothing was signed. Correct the problem above, then try again." : "use Check with NRS on this page before trying again."}</p>
               </div>
             )}
 
@@ -366,7 +372,7 @@ export default function InvoiceDetails() {
                   <Row label="NRS result" value={submissionLabel((invoice as { submission_status?: string | null }).submission_status)} />
                   {invoice.status === "Signed" && <Row label="NRS signature ID (CSID)" value={csid ?? "Not provided by NRS"} />}
                 </div>
-                {(invoice.status === "Validated" || invoice.status === "Signed") && <p className="mt-3 text-xs text-muted-foreground">{invoice.status === "Signed" ? "Signed by NRS. Send the invoice to your customer yourself: signing does not deliver it." : "Checked by NRS, but not signed yet."}</p>}
+                {(invoice.status === "Validated" || invoice.status === "Signed") && <p className="mt-3 text-xs text-muted-foreground">{invoice.status === "Signed" ? "Signed by NRS. Send the invoice to your customer yourself: signing does not deliver it." : isResultUnknown(invoice) ? "NRS didn't confirm whether it signed this invoice. Use Check with NRS below." : "Checked by NRS, but not signed yet."}</p>}
                 {qrImageSource ? (
                   <div className="mt-4 flex flex-col items-start gap-2">
                     <p className="text-xs font-medium text-muted-foreground">QR code</p>
@@ -473,6 +479,7 @@ export default function InvoiceDetails() {
               <Row label="Total" value={formatCurrency(invoice.total_text, invoice.currency ?? "NGN")} bold />
             </div>
           </Card>
+          <NrsRecordCard key={invoice.id} invoice={invoice} checks={nrsChecks} updates={nrsUpdates} loadFailed={nrsRecord.isError} canManage={canManage} />
           <InvoicePayments
             invoiceId={invoice.id}
             invoiceStatus={invoice.status}
@@ -482,7 +489,7 @@ export default function InvoiceDetails() {
           <InvoiceAccountingReconciliation
             invoiceId={invoice.id}
             invoiceStatus={invoice.status}
-            nrsPaymentStatus={(invoice as { nrs_payment_status?: "PENDING" | "PAID" | "REJECTED" }).nrs_payment_status ?? "PENDING"}
+            nrsPaymentStatus={nrsPayment}
             reconciliationStatus={(invoice as { accounting_reconciliation_status?: "not_required" | "required" | "reconciled" }).accounting_reconciliation_status ?? "not_required"}
           />
         </div>

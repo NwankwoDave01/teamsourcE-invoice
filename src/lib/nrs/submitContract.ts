@@ -86,9 +86,9 @@ export async function parseSubmitResult(data: unknown, invokeError: unknown): Pr
   const body = parseBody(data) ?? await invokeErrorBody(invokeError);
   if (!body) {
     if (invokeError) {
-      return unconfirmed("The result could not be confirmed. Do not resubmit — refresh the invoice to check its status.");
+      return unconfirmed("The result could not be confirmed. Do not send it again. Refresh the invoice, then use Check with NRS.");
     }
-    return unconfirmed("No readable response was received. Do not resubmit — refresh the invoice to check its status.");
+    return unconfirmed("No readable response was received. Do not send it again. Refresh the invoice, then use Check with NRS.");
   }
   const response = body.response && typeof body.response === "object" && !Array.isArray(body.response)
     ? body.response as Record<string, unknown>
@@ -123,7 +123,7 @@ export async function parseSubmitResult(data: unknown, invokeError: unknown): Pr
 
   if (outcome && UNKNOWN_OUTCOMES.has(outcome)) {
     return unconfirmed(
-      `${submissionStageLabel(stage)} outcome is unconfirmed. Do not resubmit — refresh the invoice to check its status.`,
+      `${submissionStageLabel(stage)} outcome is unconfirmed. Do not send it again. Refresh the invoice, then use Check with NRS.`,
       stage, details,
     );
   }
@@ -139,7 +139,7 @@ export async function parseSubmitResult(data: unknown, invokeError: unknown): Pr
         kind: "failed",
         stage,
         retrySafe: false,
-        message: `${submissionStageLabel(stage)} failed${serverMsg ? `: ${serverMsg}` : "."} Do not resubmit until the status has been reviewed.`,
+        message: `${submissionStageLabel(stage)} failed${serverMsg ? `: ${serverMsg}` : "."} Do not send it again until you have used Check with NRS.`,
         details,
       };
     }
@@ -149,7 +149,7 @@ export async function parseSubmitResult(data: unknown, invokeError: unknown): Pr
       kind: "rejected",
       stage,
       retrySafe,
-      message: `${submissionStageLabel(stage)} rejected${serverMsg ? `: ${serverMsg}` : "."}${retrySafe ? " Fix the issue and try again." : " Do not resubmit until the status has been reviewed."}`,
+      message: `${submissionStageLabel(stage)} rejected${serverMsg ? `: ${serverMsg}` : "."}${retrySafe ? " Fix the issue and try again." : " Do not send it again until you have used Check with NRS."}`,
       details,
     };
   }
@@ -159,7 +159,7 @@ export async function parseSubmitResult(data: unknown, invokeError: unknown): Pr
   }
 
   return unconfirmed(
-    `${submissionStageLabel(stage)} outcome is unconfirmed. Do not resubmit — refresh the invoice to check its status.`,
+    `${submissionStageLabel(stage)} outcome is unconfirmed. Do not send it again. Refresh the invoice, then use Check with NRS.`,
     stage,
     details,
   );
