@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Loader2, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDisconnectNrsCredentials, useNrsCredentialStatus, useSaveNrsCredentials, useSaveNrsCrypto, useValidateNrsCrypto } from "@/hooks/useNrsCredentials";
-import { canAdministerCredentials, isSigningReady, cryptoStatusLabel } from "@/lib/nrs/credentialContract";
+import { canAdministerCredentials, cryptoStatusLabel } from "@/lib/nrs/credentialContract";
 
 export function TaxpayerCredentials({ companyName, environment, environmentUnsaved }: {
   companyName: string; environment: string; environmentUnsaved: boolean;
@@ -25,6 +26,7 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
   const [failure, setFailure] = useState("");
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const admin = canAdministerCredentials(roles, companyId);
+  const modeName = environment === "production" ? "live" : "testing";
   const metadata = status.data;
   const busy = save.isPending || disconnect.isPending || saveCrypto.isPending || validateCrypto.isPending;
   const scopeMatches = metadata?.environment === environment;
@@ -36,9 +38,9 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     setNotice(""); setFailure("");
     try {
       await save.mutateAsync({ api_key: apiKey, api_secret: apiSecret });
-      setNotice("API credentials saved. Saving does not verify SI readiness or connect the APP.");
+      setNotice("Keys saved.");
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "Could not save credentials.");
+      setFailure(error instanceof Error ? error.message : "Keys not saved. Try again.");
     } finally {
       setApiKey(""); setApiSecret(""); save.reset();
     }
@@ -51,9 +53,9 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
       await disconnect.mutateAsync();
       setApiKey(""); setApiSecret("");
       setConfirmDisconnect(false);
-      setNotice(`Taxpayer credentials disconnected for ${environment}. Other environments remain unchanged.`);
+      setNotice(`Keys and certificate removed from ${modeName} mode.`);
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "Could not disconnect credentials.");
+      setFailure(error instanceof Error ? error.message : "Keys not removed. Try again.");
     }
   }
 
@@ -63,9 +65,9 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     setNotice(""); setFailure("");
     try {
       await saveCrypto.mutateAsync(() => ({ public_key: publicKey, certificate }));
-      setNotice("Crypto save request completed. Review refreshed metadata; saving is not NRS verification.");
+      setNotice("Certificate saved.");
     } catch {
-      setFailure("Crypto save was not confirmed. Refresh status before trying again.");
+      setFailure("We couldn't confirm that the certificate was saved. Refresh, then try again.");
     } finally {
       setPublicKey(""); setCertificate(""); saveCrypto.reset();
     }
@@ -76,65 +78,59 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     setNotice(""); setFailure("");
     try {
       await validateCrypto.mutateAsync();
-      setNotice("Local format check completed. Review refreshed metadata; this does not verify NRS certificate or signature acceptance.");
+      setNotice("The certificate was checked. The result is shown above.");
     } catch {
-      setFailure("Local format check did not confirm validity. Review refreshed crypto status.");
+      setFailure("The certificate check did not pass. Copy both values from your NRS file again.");
     } finally { validateCrypto.reset(); }
   }
 
-  return <section className="space-y-4 border-t border-border pt-6" aria-labelledby="taxpayer-heading">
+  return <Card className="space-y-4 p-6 shadow-elegant-sm" role="region" aria-labelledby="taxpayer-heading">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h4 id="taxpayer-heading" className="text-sm font-semibold">SI taxpayer credentials</h4>
-        <p className="mt-1 text-sm text-muted-foreground">{companyName} · Saved environment: {environment}</p>
+        <h3 id="taxpayer-heading" className="text-base font-semibold">Keys and certificate</h3>
+        <p className="mt-1 text-sm text-muted-foreground">These let TeamSource sign invoices for {companyName}. Testing and live use separate keys.</p>
       </div>
       <Button variant="outline" size="sm" onClick={() => void status.refetch()} disabled={busy || status.isFetching}>
-        <RefreshCw className="mr-2 h-4 w-4" /> Refresh status
+        <RefreshCw className="mr-2 h-4 w-4" /> Refresh
       </Button>
     </div>
-    <p className="text-sm text-muted-foreground">Separate from APP onboarding and TeamSource sign-in. Requests use your authenticated active company; no company ID or global credentials are supplied by this form.</p>
-    <p className="text-xs text-muted-foreground">API credentials and crypto belong to your active company and saved environment. The credential service resolves this scope; save environment changes before making updates.</p>
-    {environmentUnsaved && <p role="alert" className="text-sm text-warning">Save the company environment before managing credentials.</p>}
-    {status.isFetching && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading credential metadata…</p>}
+    {environmentUnsaved && <p role="alert" className="text-sm text-warning">You changed the mode. Save NRS details first, then add the keys for that mode.</p>}
+    {status.isFetching && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Checking what is saved…</p>}
     {status.isError && <p role="alert" className="text-sm text-destructive">{status.error.message}</p>}
     {metadata && !status.isError && <>
-      {!scopeMatches && <p role="alert" className="text-sm text-destructive">The server environment differs from the saved company environment. Refresh company settings before making changes.</p>}
-      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+      {!scopeMatches && <p role="alert" className="text-sm text-destructive">The mode was changed somewhere else. Refresh the page before making changes.</p>}
+      <dl className="grid gap-3 text-sm sm:grid-cols-4">
         <Metadata label="API key" value={yesNo(metadata.api_key_configured, "Saved", "Not saved")} />
         <Metadata label="API secret" value={yesNo(metadata.api_secret_configured, "Saved", "Not saved")} />
-        <Metadata label="Credentials verified (server record)" value={metadata.credentials_verified === true ? `Recorded${metadata.verified_at ? ` · ${metadata.verified_at}` : ""}` : yesNo(metadata.credentials_verified, "", "Not verified")} />
-        <Metadata label="Crypto keys" value={yesNo(metadata.crypto_configured, "Configured", "Not configured")} />
-        <Metadata label="Crypto format status" value={cryptoStatusLabel(metadata.crypto_status)} />
-        <Metadata label="Crypto verification record" value={metadata.crypto_verified_at ? `Server record · ${metadata.crypto_verified_at} (not proof of NRS acceptance)` : "No NRS verification established"} />
-        {metadata.connection_status && <Metadata label="Connection status (server)" value={metadata.connection_status} />}
-        <Metadata label="NRS sandbox signing readiness" value={isSigningReady(metadata) ? "Credentials and crypto reported configured" : "Not established"} />
+        <Metadata label="Certificate" value={yesNo(metadata.crypto_configured, "Saved", "Not saved")} />
+        <Metadata label="Certificate check" value={cryptoStatusLabel(metadata.crypto_status)} />
       </dl>
-      {metadata.last_error && <p className="text-xs text-muted-foreground">A previous API verification error was recorded.</p>}
+      {metadata.last_error && <p className="text-xs text-muted-foreground">NRS did not accept these keys the last time they were checked.</p>}
       {metadata.crypto_validation_error && <p role="alert" className="text-sm text-destructive">{metadata.crypto_validation_error}</p>}
     </>}
     {admin ? <form onSubmit={saveCredentials} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5"><Label htmlFor="taxpayer-api-key">Taxpayer API key</Label><Input id="taxpayer-api-key" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} disabled={blocked} maxLength={4096} /></div>
-        <div className="space-y-1.5"><Label htmlFor="taxpayer-api-secret">Taxpayer API secret</Label><Input id="taxpayer-api-secret" type="password" autoComplete="new-password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} disabled={blocked} maxLength={4096} /></div>
+        <div className="space-y-1.5"><Label htmlFor="taxpayer-api-key">API key</Label><Input id="taxpayer-api-key" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} disabled={blocked} maxLength={4096} /></div>
+        <div className="space-y-1.5"><Label htmlFor="taxpayer-api-secret">API secret</Label><Input id="taxpayer-api-secret" type="password" autoComplete="new-password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} disabled={blocked} maxLength={4096} /></div>
       </div>
-      <p className="flex items-start gap-2 text-xs text-muted-foreground"><ShieldCheck className="h-4 w-4 shrink-0" /> Saved values are never returned or prefilled. Entries are sent only to the credential service and cleared after each save attempt; never saved on this device.</p>
+      <p className="flex items-start gap-2 text-xs text-muted-foreground"><ShieldCheck className="h-4 w-4 shrink-0" /> Saved keys are never shown again, not even to you. To change them, enter new ones.</p>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={blocked || !apiKey.trim() || !apiSecret.trim()}>{save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save API credentials</Button>
-        <Button type="button" variant="outline" disabled={blocked || !(metadata?.api_key_configured || metadata?.api_secret_configured || metadata?.taxpayer_password_configured)} onClick={() => setConfirmDisconnect(true)}><Unplug className="mr-2 h-4 w-4" />Disconnect taxpayer credentials</Button>
+        <Button type="submit" disabled={blocked || !apiKey.trim() || !apiSecret.trim()}>{save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save keys</Button>
+        <Button type="button" variant="outline" disabled={blocked || !(metadata?.api_key_configured || metadata?.api_secret_configured || metadata?.taxpayer_password_configured)} onClick={() => setConfirmDisconnect(true)}><Unplug className="mr-2 h-4 w-4" />Remove keys and certificate</Button>
       </div>
-    </form> : <p className="text-sm text-muted-foreground">Only an active company administrator can save or disconnect taxpayer credentials.</p>}
+    </form> : <p className="text-sm text-muted-foreground">Only a company administrator can change these.</p>}
     <div className="space-y-4 border-t border-border pt-4">
-      <h5 className="text-sm font-semibold">Taxpayer crypto setup</h5>
-      <p className="text-sm text-muted-foreground">Use the public_key and certificate values from your taxpayer NRS crypto_keys.txt. Local format validation is not NRS-verified certificate or signature acceptance.</p>
+      <h4 className="text-sm font-semibold">Certificate</h4>
+      <p className="text-sm text-muted-foreground">Open the crypto_keys.txt file you downloaded from NRS and copy its public_key and certificate values here.</p>
       {admin && <form onSubmit={saveCryptoValues} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5"><Label htmlFor="taxpayer-public-key">Public key (PEM / Base64 PEM)</Label><Input id="taxpayer-public-key" type="password" autoComplete="off" value={publicKey} onChange={(e) => setPublicKey(e.target.value)} disabled={blocked} /></div>
-          <div className="space-y-1.5"><Label htmlFor="taxpayer-certificate">NRS certificate value</Label><Input id="taxpayer-certificate" type="password" autoComplete="off" value={certificate} onChange={(e) => setCertificate(e.target.value)} disabled={blocked} /></div>
+          <div className="space-y-1.5"><Label htmlFor="taxpayer-public-key">Public key</Label><Input id="taxpayer-public-key" type="password" autoComplete="off" value={publicKey} onChange={(e) => setPublicKey(e.target.value)} disabled={blocked} /></div>
+          <div className="space-y-1.5"><Label htmlFor="taxpayer-certificate">Certificate</Label><Input id="taxpayer-certificate" type="password" autoComplete="off" value={certificate} onChange={(e) => setCertificate(e.target.value)} disabled={blocked} /></div>
         </div>
-        <p className="text-xs text-muted-foreground">Stored values are never shown or prefilled. Both entries are cleared after every save attempt.</p>
+        <p className="text-xs text-muted-foreground">The check looks at the format only. NRS checks the certificate itself when an invoice is sent.</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={blocked || !publicKey.trim() || !certificate.trim()}>{saveCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save crypto values</Button>
-          <Button type="button" variant="outline" disabled={blocked || metadata?.crypto_configured !== true} onClick={() => void checkCryptoFormat()}>{validateCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Check saved crypto format</Button>
+          <Button type="submit" disabled={blocked || !publicKey.trim() || !certificate.trim()}>{saveCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save certificate</Button>
+          <Button type="button" variant="outline" disabled={blocked || metadata?.crypto_configured !== true} onClick={() => void checkCryptoFormat()}>{validateCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Check saved certificate</Button>
         </div>
       </form>}
     </div>
@@ -142,15 +138,15 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
     <AlertDialog open={confirmDisconnect} onOpenChange={(open) => { if (!busy) setConfirmDisconnect(open); }}>
       <AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>Disconnect taxpayer credentials?</AlertDialogTitle><AlertDialogDescription>Remove API credentials and crypto configuration for {companyName} in the saved {environment} environment. Other environments remain unchanged.</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={blocked} onClick={() => void removeCredentials()}>{disconnect.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Disconnect</Button></AlertDialogFooter>
+        <AlertDialogHeader><AlertDialogTitle>Remove keys and certificate?</AlertDialogTitle><AlertDialogDescription>{companyName} won't be able to send invoices in {modeName} mode until new ones are added. The other mode is not affected.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={blocked} onClick={() => void removeCredentials()}>{disconnect.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Remove</Button></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </section>;
+  </Card>;
 }
 
 function yesNo(v: boolean | null, yes: string, no: string) {
-  return v === null ? "Not reported" : v ? yes : no;
+  return v === null ? "Not known" : v ? yes : no;
 }
 
 function Metadata({ label, value }: { label: string; value: string }) {

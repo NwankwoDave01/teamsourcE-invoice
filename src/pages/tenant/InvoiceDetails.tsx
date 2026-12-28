@@ -270,7 +270,7 @@ export default function InvoiceDetails() {
               className="gap-1.5"
             >
               <FileJson className="h-4 w-4" />
-              Preview NRS Payload
+              Preview what NRS receives
             </Button>
             {canManage && invoice.status !== "Confirmed" && invoice.status !== "Rejected" && (nextStatus || invoice.status === "Ready") && (
               <Button size="sm" onClick={advance} disabled={updateStatus.isPending || submitting || (invoice.status === "Ready" && (Boolean(blocked) || problems.length > 0))} className="gap-1.5">
@@ -363,10 +363,10 @@ export default function InvoiceDetails() {
                 <h3 className="text-sm font-semibold">Submission status</h3>
                 <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                   <Row label="IRN" value={invoice.irn ?? "Not available"} />
-                  <Row label="NRS sandbox submission" value={submissionLabel((invoice as { submission_status?: string | null }).submission_status)} />
-                  {invoice.status === "Signed" && <Row label="CSID" value={csid ?? "CSID not returned by NRS"} />}
+                  <Row label="NRS result" value={submissionLabel((invoice as { submission_status?: string | null }).submission_status)} />
+                  {invoice.status === "Signed" && <Row label="NRS signature ID (CSID)" value={csid ?? "Not provided by NRS"} />}
                 </div>
-                {(invoice.status === "Validated" || invoice.status === "Signed") && <p className="mt-3 text-xs text-muted-foreground">Current path: direct NRS sandbox validation and signing. APP handoff is planned and not live.</p>}
+                {(invoice.status === "Validated" || invoice.status === "Signed") && <p className="mt-3 text-xs text-muted-foreground">{invoice.status === "Signed" ? "Signed by NRS. Send the invoice to your customer yourself: signing does not deliver it." : "Checked by NRS, but not signed yet."}</p>}
                 {qrImageSource ? (
                   <div className="mt-4 flex flex-col items-start gap-2">
                     <p className="text-xs font-medium text-muted-foreground">QR code</p>
@@ -489,8 +489,8 @@ export default function InvoiceDetails() {
 
         <div className="space-y-6">
           <Card className="p-5 shadow-elegant-sm">
-            <h3 className="text-base font-semibold">Compliance workflow</h3>
-            <p className="mb-4 text-xs text-muted-foreground">Draft → Ready → Validate & sign (NRS sandbox)</p>
+            <h3 className="text-base font-semibold">Invoice progress</h3>
+            <p className="mb-4 text-xs text-muted-foreground">Draft → Ready → Signed by NRS</p>
             <ol className="space-y-3">
               {workflow.map((s, i) => {
                 const done = i <= currentIdx;
@@ -512,9 +512,8 @@ export default function InvoiceDetails() {
             </ol>
             {invoice.status !== "Draft" && invoice.status !== "In Review" && (
               <div className="mt-6 border-t border-border pt-4">
-                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">NRS sandbox submission</p>
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">NRS result</p>
                 <SubmissionBadge status={(invoice as { submission_status?: string | null }).submission_status} showUnknown />
-                <p className="mt-3 text-xs text-muted-foreground">Shown from the recorded submission status only. APP handoff is planned and not live.</p>
               </div>
             )}
             {canManage && MANUAL_REJECTION_STATUSES.includes(invoice.status) && (

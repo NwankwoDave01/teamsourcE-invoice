@@ -148,7 +148,7 @@ describe("NRS outbound base URL validation", () => {
   });
 
   it("does not present a default endpoint in tenant settings", () => {
-    const settings = readFileSync(resolve(process.cwd(), "src/pages/tenant/Settings.tsx"), "utf8");
+    const settings = readFileSync(resolve(process.cwd(), "src/components/nrs/NrsConnectionSettings.tsx"), "utf8");
     expect(settings).not.toMatch(/DEFAULT_NRS_(SANDBOX|PRODUCTION)_BASE_URL/);
     expect(settings).not.toMatch(/nrs_(sandbox|production)_base_url\.trim\(\)\s*\|\|/);
   });

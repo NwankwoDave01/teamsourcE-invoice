@@ -9,7 +9,7 @@ const str = (v: unknown, max = 300): string | null => (typeof v === "string" && 
 
 export function parseCredentialStatus(value: unknown): NrsCredentialStatus {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Credential status is unreadable. No configuration has been confirmed.");
+    throw new Error("We couldn't read what is saved. Refresh and try again.");
   }
   const d = value as Record<string, unknown>;
   const result: NrsCredentialStatus = {
@@ -23,12 +23,12 @@ export function parseCredentialStatus(value: unknown): NrsCredentialStatus {
     verified_at: str(d.verified_at, 60),
     crypto_configured: bool(d.crypto_configured),
     crypto_status: str(d.crypto_status ?? d.crypto_validation_status ?? d.validation_status, 60),
-    crypto_validation_error: typeof (d.crypto_validation_error ?? d.validation_error) === "string" && (d.crypto_validation_error ?? d.validation_error) ? "A crypto validation error was recorded. Check the supplied key and certificate format." : null,
+    crypto_validation_error: typeof (d.crypto_validation_error ?? d.validation_error) === "string" && (d.crypto_validation_error ?? d.validation_error) ? "There is a problem with the saved certificate. Copy both values from your NRS file again." : null,
     crypto_verified_at: str(d.crypto_verified_at, 60),
     last_error: str(d.last_error),
   };
   if (result.api_key_configured === null && result.api_secret_configured === null && result.connection_status === null) {
-    throw new Error("Credential status is incompatible with the available contract. Confirm the deployed function version.");
+    throw new Error("We couldn't read what is saved. Contact support if this keeps happening.");
   }
   return result;
 }
@@ -46,7 +46,7 @@ export function credentialSaveBody(input: { api_key: string; api_secret: string 
   const api_key = input.api_key.trim();
   const api_secret = input.api_secret.trim();
   if (!api_key || !api_secret || api_key.length > 4096 || api_secret.length > 4096) {
-    throw new Error("Enter both API credentials, each no longer than 4096 characters.");
+    throw new Error("Enter both the API key and the API secret (up to 4,096 characters each).");
   }
   // Never spread caller input: company/user/environment IDs cannot cross this boundary.
   return { action: "save" as const, api_key, api_secret };
@@ -56,12 +56,12 @@ export function credentialSaveBody(input: { api_key: string; api_secret: string 
 export function cryptoSaveBody(input: { public_key: string; certificate: string }) {
   const public_key = input.public_key.trim();
   const certificate = input.certificate.trim();
-  if (!public_key || !certificate) throw new Error("Enter both the public key and NRS certificate value.");
+  if (!public_key || !certificate) throw new Error("Enter both the public key and the certificate.");
   return { action: "save_crypto" as const, public_key, certificate };
 }
 
 export function cryptoStatusLabel(status: string | null): string {
-  if (status === "format_valid") return "Local format valid — not NRS-verified";
-  if (status === "format_invalid" || status === "invalid") return "Local format invalid";
-  return status ? `Server crypto status: ${status} (not proof of NRS acceptance)` : "Not reported";
+  if (status === "format_valid") return "Format looks right";
+  if (status === "format_invalid" || status === "invalid") return "Format is wrong";
+  return status ? "Not confirmed" : "Not checked";
 }

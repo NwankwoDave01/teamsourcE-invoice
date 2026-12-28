@@ -43,12 +43,12 @@ function detailsText(value: unknown): string | null {
 }
 
 export function submissionStageLabel(stage: string | null) {
-  if (stage === "validate" || stage === "validation" || stage === "nrs_validate") return "NRS validation";
+  if (stage === "validate" || stage === "validation" || stage === "nrs_validate") return "NRS check";
   if (stage === "sign" || stage === "signing" || stage === "nrs_sign") return "NRS signing";
   if (stage === "transmit" || stage === "transmission") return "NRS transmission";
   if (stage === "authenticate" || stage === "authentication") return "NRS authentication";
-  if (stage === "local_validation") return "Local checks";
-  if (stage === "claim_attempt") return "Submission attempt claim";
+  if (stage === "local_validation") return "Our checks";
+  if (stage === "claim_attempt") return "Starting the send";
   return "NRS processing";
 }
 

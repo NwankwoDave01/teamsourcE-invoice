@@ -37,10 +37,10 @@ describe("nrs-submit result handling", () => {
     expect(result).toMatchObject({
       kind: "rejected",
       stage: "nrs_validate",
-      message: expect.stringContaining("NRS validation rejected: Invoice validation failed"),
+      message: expect.stringContaining("NRS check rejected: Invoice validation failed"),
       details: expect.stringContaining("invoicerequest.invoice.billingreference: [REQUIRED] billingreference is required"),
     });
-    expect(submissionStageLabel(result.stage)).toBe("NRS validation");
+    expect(submissionStageLabel(result.stage)).toBe("NRS check");
   });
 
   it("reads nested errors from the successful invoke data shape", async () => {

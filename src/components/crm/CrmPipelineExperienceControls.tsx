@@ -116,7 +116,7 @@ export function CrmPipelineExperienceControls({
         requiredFields,
         checklistItems,
       });
-      toast.success("Stage transition requirements saved.");
+      toast.success("What a stage needs saved.");
       setRulesOpen(false);
     } catch (error) {
       toast.error("Stage requirements could not be saved", { description: error instanceof Error ? error.message : "CRM pipeline-management access is required to manage stage requirements." });
@@ -173,8 +173,8 @@ export function CrmPipelineExperienceControls({
       {canManage && <Dialog open={rulesOpen} onOpenChange={setRulesOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>Stage transition requirements</DialogTitle>
-            <DialogDescription>These rules are checked again by the database when a deal moves into the selected stage. Existing deals are not changed.</DialogDescription>
+            <DialogTitle>What a stage needs</DialogTitle>
+            <DialogDescription>A deal can't move into the stage until these are filled in. Deals already there are not changed.</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">
             <Label>Pipeline stage</Label>

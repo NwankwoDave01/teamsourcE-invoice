@@ -7,9 +7,9 @@ const FN = "nrs-credentials";
 
 async function callFn(body: Record<string, unknown>) {
   const { data, error } = await supabase.functions.invoke(FN, { body });
-  if (error) throw new Error("Credential service unavailable or access denied. Check your active company membership and try again.");
+  if (error) throw new Error("We couldn't reach your saved keys. Refresh and try again.");
   if (data && typeof data === "object" && "error" in data) {
-    throw new Error("The credential service could not complete this request. No success has been confirmed.");
+    throw new Error("We couldn't confirm that this was done. Refresh and check before trying again.");
   }
   return parseCredentialStatus(data);
 }
@@ -30,7 +30,7 @@ export function useSaveNrsCredentials() {
   const { user, companyId, roles } = useAuth();
   return useMutation({
     mutationFn: async (input: { api_key: string; api_secret: string }) => {
-      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("An active company administrator is required.");
+      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("Only a company administrator can change these.");
       return callFn(credentialSaveBody(input));
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["nrs-credential-status", user?.id, companyId] }),
@@ -44,7 +44,7 @@ export function useDisconnectNrsCredentials() {
   const { user, companyId, roles } = useAuth();
   return useMutation({
     mutationFn: async () => {
-      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("An active company administrator is required.");
+      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("Only a company administrator can change these.");
       return callFn({ action: "disconnect" });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["nrs-credential-status", user?.id, companyId] }),
@@ -57,10 +57,10 @@ export function useSaveNrsCrypto(environment: string) {
   const { user, companyId, roles } = useAuth();
   return useMutation({
     mutationFn: async (readInput: () => { public_key: string; certificate: string }) => {
-      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("An active company administrator is required.");
+      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("Only a company administrator can change these.");
       const { data, error } = await supabase.functions.invoke(FN, { body: cryptoSaveBody(readInput()) });
       if (error || !data || typeof data !== "object" || data.ok === false || data.error) {
-        throw new Error("Crypto save was not confirmed. Refresh status before trying again.");
+        throw new Error("The certificate save was not confirmed.");
       }
       // Action responses may differ from status. Never return/cache their raw body.
     },
@@ -75,10 +75,10 @@ export function useValidateNrsCrypto(environment: string) {
   const { user, companyId, roles } = useAuth();
   return useMutation({
     mutationFn: async () => {
-      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("An active company administrator is required.");
+      if (!user || !canAdministerCredentials(roles, companyId)) throw new Error("Only a company administrator can change these.");
       const { data, error } = await supabase.functions.invoke(FN, { body: { action: "validate_crypto" } });
       if (error || !data || typeof data !== "object" || data.ok === false || data.error) {
-        throw new Error("Local format check did not confirm validity. Refresh crypto status.");
+        throw new Error("The certificate check did not pass.");
       }
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["nrs-credential-status", user?.id, companyId, environment] }),

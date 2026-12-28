@@ -18,7 +18,7 @@ export default function AdminIntegrationHealth() {
     <div>
       <PageHeader
         title="Integration Health"
-        description="Status of NRS / FIRS connectors and external services."
+        description="Status of NRS and other outside services."
         actions={<Button variant="outline" size="sm" className="gap-1.5"><RefreshCw className="h-4 w-4" />Re-check now</Button>}
       />
       <div className="grid gap-4 p-6 md:grid-cols-2 xl:grid-cols-3">

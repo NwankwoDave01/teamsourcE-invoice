@@ -21,9 +21,8 @@ export function InitialPaymentStatus({ value, onChange }: Props) {
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        This value is sent to NRS and does not create an accounting payment. Paid invoices remain flagged for reconciliation until a confirmed payment and posted journal match the invoice.
+        Sent to NRS with the invoice. This does not record a payment in your accounts. Part payments can't be sent to NRS yet.
       </p>
-      <p className="text-xs text-muted-foreground">PARTIAL requires an amount in the NRS payment-status update flow and is not available during invoice creation.</p>
     </div>
   );
 }

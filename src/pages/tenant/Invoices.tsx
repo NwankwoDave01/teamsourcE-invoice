@@ -726,10 +726,6 @@ export default function Invoices() {
         </Card>
 
         {/* ============================== TABLE ============================== */}
-        <p className="text-xs text-muted-foreground">
-          Current path: direct NRS sandbox validation and signing. APP handoff is not live. Recorded
-          attempts require review; the backend remains the final retry safeguard.
-        </p>
         <Card className="overflow-hidden shadow-elegant-sm">
           {/* Bulk actions bar */}
           {selected.size > 0 && (
@@ -1276,7 +1272,7 @@ function RowActions({
         <DropdownMenuItem
           disabled
           className="text-muted-foreground cursor-not-allowed opacity-50"
-          title="Voiding is unsupported by the current status model. FIRS compliance requires Credit Note (381) issuance or cancellation submission to NRS."
+          title="Invoices can't be voided. To cancel a signed invoice, create a credit note for it."
         >
           <XCircle className="mr-2 h-4 w-4" />
           Void invoice

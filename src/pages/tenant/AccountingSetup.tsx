@@ -297,7 +297,7 @@ export default function AccountingSetup() {
         <section aria-labelledby="fiscal-years-title">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-muted-foreground" /><h2 id="fiscal-years-title" className="text-base font-semibold">Fiscal years and periods</h2></div>
-            <div className="text-xs text-muted-foreground">Dates are company-scoped; the server enforces final overlap and close rules.</div>
+            <div className="text-xs text-muted-foreground">Years can't overlap, and a closed period can't be used.</div>
           </div>
           {yearsQuery.isLoading || periodsQuery.isLoading ? (
             <Card className="flex min-h-40 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading fiscal calendar…</Card>
