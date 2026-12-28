@@ -13,7 +13,7 @@ export function submissionBlockReason(invoice: SubmissionRecord, companyId: stri
   if (history === undefined) return "Submission history is unavailable or refreshing. Signing is blocked.";
   if (deviceBlocked || history.has(invoice.id)) return "A previous attempt is recorded. Do not send it again. Refresh the page to see its result.";
   if (invoice.irn || (invoice.submission_status != null && invoice.submission_status !== "not_submitted")) return "A submission state is already recorded. Do not resubmit; review its status.";
-  if (invoice.status !== "Ready") return "Only approved, ready invoices can be signed in the NRS sandbox.";
+  if (invoice.status !== "Ready") return "Only approved, ready invoices can be sent to NRS.";
   return null;
 }
 

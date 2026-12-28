@@ -493,7 +493,7 @@ export default function Invoices() {
       }
       const notRun = eligible.length - success - rejected - failed - unconfirmed;
       if (success > 0)
-        toast.success(`${success} invoice${success === 1 ? "" : "s"} validated and signed (NRS sandbox)`);
+        toast.success(`${success} invoice${success === 1 ? "" : "s"} signed by NRS`);
       if (rejected > 0) toast.error(`${rejected} rejected — open each invoice for details`);
       if (failed > 0) toast.error(`${failed} failed — open each invoice for details`);
       if (unconfirmed > 0)
@@ -711,7 +711,7 @@ export default function Invoices() {
                   }
                 >
                   <Send className="h-3.5 w-3.5" />
-                  Validate & sign (NRS sandbox)
+                  Send to NRS
                 </Button>
                 <Button
                   variant="outline"
@@ -1140,7 +1140,7 @@ function RowActions({
           }}
         >
           <Send className="mr-2 h-4 w-4" />
-          Validate & sign (NRS sandbox)
+          Send to NRS
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={(e) => {

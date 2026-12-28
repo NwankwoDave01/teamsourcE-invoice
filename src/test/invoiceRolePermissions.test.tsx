@@ -164,8 +164,15 @@ function openRowActions(invoiceNumber: string) {
   return trigger;
 }
 
+async function openInvoiceMenu() {
+  const trigger = screen.getByRole("button", { name: "More actions" });
+  fireEvent.pointerDown(trigger, { pointerId: 1, button: 0 });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  await screen.findByRole("menuitem", { name: "What NRS receives" });
+}
+
 function openBulkMore() {
-  const bulkSubmitBtn = screen.getByRole("button", { name: /Validate & sign/i });
+  const bulkSubmitBtn = screen.getByRole("button", { name: "Send to NRS" });
   const moreBtn = within(bulkSubmitBtn.parentElement!).getByRole("button", { name: /More/i });
   fireEvent.pointerDown(moreBtn, { pointerId: 1, button: 0 });
   fireEvent.keyDown(moreBtn, { key: "Enter" });
@@ -190,7 +197,7 @@ describe("Invoice role permissions enforcement", () => {
       );
 
       // Submit and Mark as Draft should be disabled for staff user
-      const validateItem = await screen.findByRole("menuitem", { name: /Validate & sign/i });
+      const validateItem = await screen.findByRole("menuitem", { name: "Send to NRS" });
       expect(validateItem).toHaveAttribute("aria-disabled", "true");
       const markDraftItem = await screen.findByRole("menuitem", { name: /Mark as Draft/i });
       expect(markDraftItem).toHaveAttribute("aria-disabled", "true");
@@ -221,8 +228,9 @@ describe("Invoice role permissions enforcement", () => {
 
       // The Ready transition is reserved for invoice managers.
       expect(screen.queryByRole("button", { name: /Mark as ready/i })).not.toBeInTheDocument();
-      // Mark as rejected button must not be rendered
-      expect(screen.queryByRole("button", { name: /Mark as rejected/i })).not.toBeInTheDocument();
+      // Neither may be offered from the menu
+      await openInvoiceMenu();
+      expect(screen.queryByRole("menuitem", { name: /Mark as/i })).not.toBeInTheDocument();
     });
 
     it("disables bulk submit, mark as draft, and delete for Staff Users", async () => {
@@ -233,8 +241,8 @@ describe("Invoice role permissions enforcement", () => {
       const selectAll = screen.getByLabelText("Select all");
       fireEvent.click(selectAll);
 
-      // Bulk action bar should show disabled Validate & sign
-      const bulkSubmitBtn = screen.getByRole("button", { name: /Validate & sign \(NRS sandbox\)/i });
+      // Bulk action bar should show disabled Send to NRS
+      const bulkSubmitBtn = screen.getByRole("button", { name: "Send to NRS" });
       expect(bulkSubmitBtn).toBeDisabled();
 
       // More dropdown in bulk actions
@@ -279,7 +287,6 @@ describe("Invoice role permissions enforcement", () => {
       // Finance can mark an invoice Ready directly; NRS signing remains separate.
       const markReady = screen.getByRole("button", { name: /Mark as ready/i });
       expect(markReady).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Mark as rejected/i })).toBeInTheDocument();
       fireEvent.click(markReady);
       await waitFor(() => {
         expect(invoiceDataMock.updateStatusMutateAsync).toHaveBeenCalledWith({
@@ -287,6 +294,8 @@ describe("Invoice role permissions enforcement", () => {
           status: "Ready",
         });
       });
+      await openInvoiceMenu();
+      expect(screen.getByRole("menuitem", { name: /Mark as rejected/i })).toBeInTheDocument();
     });
   });
 
@@ -309,7 +318,8 @@ describe("Invoice role permissions enforcement", () => {
       renderInvoiceDetailsPage("inv-draft-001");
 
       expect(screen.getByRole("button", { name: /Mark as ready/i })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Mark as rejected/i })).toBeInTheDocument();
+      await openInvoiceMenu();
+      expect(screen.getByRole("menuitem", { name: /Mark as rejected/i })).toBeInTheDocument();
     });
   });
 
@@ -330,7 +340,7 @@ describe("Invoice role permissions enforcement", () => {
 
     renderInvoiceDetailsPage("inv-draft-001");
 
-    fireEvent.click(screen.getByRole("button", { name: /Validate & sign \(NRS sandbox\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Send to NRS" }));
 
     await waitFor(() => expect(invoiceDataMock.nrsSubmit).toHaveBeenCalledWith("inv-draft-001"));
     expect(invoiceDataMock.updateStatusMutateAsync).not.toHaveBeenCalled();

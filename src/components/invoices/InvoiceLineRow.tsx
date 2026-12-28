@@ -76,8 +76,8 @@ export function InvoiceLineRow({ line, product, currency, goods, services, units
           )}
           {!codeFromProduct && (
             <div className="space-y-1.5">
-              <p className="text-sm font-medium">What does NRS call it?</p>
-              <NrsCodeSearch key={line.item_type} label={`What NRS calls ${name}`} value={(service ? line.isic_code : line.hsn_code) ?? ""} category={service ? line.service_category : line.product_category}
+              <p className="text-sm font-medium">NRS code</p>
+              <NrsCodeSearch key={line.item_type} itemName={line.description ?? ""} kind={service ? "service" : "goods"} label={`What NRS calls ${name}`} value={(service ? line.isic_code : line.hsn_code) ?? ""} category={service ? line.service_category : line.product_category}
                 options={service ? services : goods} loading={listsLoading}
                 onSelect={(option) => onChange(service
                   ? { isic_code: option.code, service_category: option.label.slice(0, 255) }

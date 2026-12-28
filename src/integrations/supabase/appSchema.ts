@@ -10,6 +10,7 @@ export type NrsInvoiceCheckRow = {
   id: string;
   invoice_id: string;
   company_id: string;
+  environment?: string;
   outcome: "found" | "not_found" | "unclear";
   http_status: number | null;
   nrs_payment_status: "PENDING" | "PARTIAL" | "PAID" | "REJECTED" | null;
@@ -20,6 +21,7 @@ export type NrsPaymentUpdateRow = {
   id: string;
   invoice_id: string;
   company_id: string;
+  environment?: string;
   payment_status: "PARTIAL" | "PAID";
   amount: number | null;
   status: "processing" | "confirmed" | "refused" | "unknown";

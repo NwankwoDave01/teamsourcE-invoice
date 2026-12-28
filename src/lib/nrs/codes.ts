@@ -71,6 +71,34 @@ export function searchOptions<T extends PickerOption>(options: readonly T[], sea
     .map(({ option }) => option);
 }
 
+/** Everyday words NRS writes another way, with the start of the codes they belong to. Only ever a suggestion. */
+const EVERYDAY_WORDS: Record<string, string[]> = {
+  laptop: ["8471.30"], computer: ["8471", "6202", "6201"], phone: ["8517.13", "8517.14"], tv: ["8528"], fridge: ["8418"], generator: ["8502"],
+  car: ["8703"], tyre: ["4011"], petrol: ["2710.12"], diesel: ["2710.19"], solar: ["8541.43"], medicine: ["3004"], drug: ["3004"],
+  shoe: ["6403", "6404", "6402", "6405"], software: ["6201", "5820"], website: ["6201", "6312"], app: ["6201"], consulting: ["7020"],
+  delivery: ["4923", "5320"], haulage: ["4923"], logistics: ["4923", "5229"], lawyer: ["6910"], salon: ["9602"], training: ["8549"], hotel: ["5510"],
+};
+
+const FILLER = new Set(["and", "for", "the", "with", "from", "within", "per", "kg"]);
+
+/** Codes that could fit an item's name: everyday words first, then the codes sharing most whole words with it. */
+export function suggestCodes<T extends PickerOption>(options: readonly T[], name: string): T[] {
+  const words = [...new Set((name.toLowerCase().match(/[a-z]+/g) ?? [])
+    .map((word) => word.length > 3 && /[^s]s$/.test(word) ? word.slice(0, -1) : word))]
+    .filter((word) => EVERYDAY_WORDS[word] || (word.length > 2 && !FILLER.has(word)));
+  if (!words.length) return [];
+  const prefixes = words.flatMap((word) => EVERYDAY_WORDS[word] ?? []);
+  const tests = words.map((word) => new RegExp(`(^|[^a-z])${word}(s|es)?($|[^a-z])`));
+  return options.map((option) => {
+    const label = option.label.toLowerCase();
+    const at = prefixes.findIndex((prefix) => option.code.startsWith(prefix));
+    return { option, score: (at < 0 ? 0 : 100 - at) + tests.filter((test) => test.test(label)).length };
+  }).filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, OPTIONS_SHOWN)
+    .map(({ option }) => option);
+}
+
 /** Everyday units, shown before the other 2,000 or so on the NRS list. */
 const EVERYDAY_UNITS = ["EA", "H87", "XBG", "XCT", "XBX", "XPK", "XBO", "X3H", "KGM", "GRM", "TNE", "LTR", "MTR", "HUR", "DAY", "WEE", "MON", "ANN", "E51", "SET"];
 

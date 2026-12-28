@@ -3,7 +3,7 @@ import type { DBCustomer } from "@/hooks/useCompanyData";
 import { customerRecord, draftFromCustomer, emptyCustomer, findSameCustomer, fullPhone } from "@/lib/customerDraft";
 import { customerMoney } from "@/lib/customerMoney";
 import { nextInvoiceNumber } from "@/lib/invoiceNumber";
-import { readableCode, searchOptions } from "@/lib/nrs/codes";
+import { readableCode, searchOptions, suggestCodes } from "@/lib/nrs/codes";
 import { customerGap, needsNrsCode, productGap } from "@/lib/nrs/readiness";
 
 const customer = { name: "A Ltd", buyer_type: "business", tin: "12345678-0001", email: "a@example.invalid", address_line1: "1 Road", city: "Ikeja", state: "Lagos", country_code: "NG" };
@@ -65,5 +65,13 @@ describe("figures and lists", () => {
     const list = [{ code: "1", label: "Liquorice; dried" }, { code: "2", label: "Cereals; rice, broken" }];
     expect(searchOptions(list, "rice").map((row) => row.code)).toEqual(["2", "1"]);
     expect(readableCode(list[1])).toEqual({ name: "Rice, broken", group: "Cereals" });
+  });
+
+  it("suggests codes for an item's name, even when NRS words it another way", () => {
+    const list = [{ code: "8471.30", label: "Automatic data processing machines; portable" }, { code: "1006.30", label: "Cereals; rice, semi-milled" }, { code: "1211.10", label: "Liquorice roots" }];
+    const codes = (name: string) => suggestCodes(list, name).map((row) => row.code);
+    expect(codes("HP Laptops 15")).toEqual(["8471.30"]);
+    expect(codes("Long grain rice, 50kg")).toEqual(["1006.30"]);
+    expect(codes("")).toEqual([]);
   });
 });
