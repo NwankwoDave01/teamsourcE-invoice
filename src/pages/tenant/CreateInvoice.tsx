@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowLeft, ChevronDown, CircleAlert, Loader2, Pencil, Plus, Save, UserPlus } from "lucide-react";
+import { AlertCircle, ArrowLeft, ChevronDown, CircleAlert, Eye, Loader2, Pencil, Plus, Save, UserPlus } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { CustomerSheet } from "@/components/customers/CustomerSheet";
 import { CountUp } from "@/components/home/CountUp";
+import { InvoicePreview } from "@/components/invoices/InvoicePreview";
 import { InvoiceLineRow } from "@/components/invoices/InvoiceLineRow";
 import { SearchAdd } from "@/components/invoices/SearchAdd";
 import { InvoiceRejectionNotice } from "@/components/nrs/InvoiceRejectionNotice";
@@ -21,6 +22,7 @@ import { useCreateInvoice, useCurrentCompany, useCustomers, useInvoice, useInvoi
 import { useNrsMasterData } from "@/hooks/useNrsMasterData";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { lineFromProduct, oneOffLine, type LineDraft } from "@/lib/invoiceDraft";
+import { invoiceDocument } from "@/lib/invoiceDocument";
 import { invoiceLineAmounts } from "@/lib/invoiceLineAmounts";
 import { nextInvoiceNumber } from "@/lib/invoiceNumber";
 import { TRANSACTION_TYPE_OPTIONS, UNIT_CODE_OPTIONS, transactionTypeFor, unitsForPicking } from "@/lib/nrs/codes";
@@ -33,6 +35,7 @@ import { cn } from "@/lib/utils";
 const dayText = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const daysFromNow = (days: number) => { const date = new Date(); date.setDate(date.getDate() + days); return dayText(date); };
 
+const PANEL_ACTION = "flex-1 gap-2 px-3 text-white hover:bg-white/10 hover:text-white";
 const supportedInvoiceTypeCodes: ReadonlySet<string> = new Set(NRS_INVOICE_TYPE_CODES);
 const MAIN_TYPES = [{ code: "381", label: "Sales invoice" }, { code: "380", label: "Credit note" }, { code: "384", label: "Debit note" }];
 const BANK_TRANSFER = "30";
@@ -91,6 +94,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
   const [paymentMeansCode, setPaymentMeansCode] = useState("");
   const [nrsPaymentStatus, setNrsPaymentStatus] = useState<NrsInvoicePaymentStatus>("PENDING");
   const [currency, setCurrency] = useState("NGN");
+  const [showPreview, setShowPreview] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [initialized, setInitialized] = useState(false);
 
@@ -322,6 +326,13 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
   const customerRows = customers.filter((customer) => customer.status !== "Disabled").map((customer) => ({
     id: customer.id, title: customer.name, detail: customerFacts(customer), words: [customer.tin, customer.rc_number, customer.city, customer.email], end: <ReadyPill gap={customerGap(customer)} />,
   }));
+  const paper = invoiceDocument({
+    invoice: {
+      number, customer_name: selectedCustomer?.name ?? "", invoice_type: invoiceType, issue_date: issueDate, due_date: dueDate, status: "Draft", currency,
+      subtotal: subtotal.toFixed(2), tax: tax.toFixed(2), total: (subtotal + tax).toFixed(2), notes, po_reference: poRef, payment_means_code: paymentMeansCode, lines,
+    },
+    company, customer: selectedCustomer, original: needsOriginal ? original : null, invoiceTypes: invoiceTypesRaw, paymentMeans: paymentMeansRaw, units: unitsForPicking(unitCodesRaw?.length ? unitCodesRaw : UNIT_CODE_OPTIONS),
+  });
   const cancelTo = isEditing && id ? `/app/invoices/${id}` : "/app/invoices";
   const dateBox = (value: string, onChange: (value: string) => void) => (fieldId: string) => <Input id={fieldId} type="date" value={value} onChange={(event) => onChange(event.target.value)} className="h-11 bg-card" />;
 
@@ -465,7 +476,10 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
             <Button type="button" disabled={saving} onClick={() => handleSubmit(false)} className="mt-5 h-11 w-full gap-2 bg-white text-primary hover:bg-white/90">
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}{isEditing ? "Save changes" : typeLabel && typeLabel !== "Sales invoice" ? `Create ${typeLabel.toLowerCase()}` : "Create invoice"}
             </Button>
-            {!isEditing && <Button type="button" variant="ghost" disabled={saving} onClick={() => handleSubmit(true)} className="mt-1 w-full gap-2 text-white hover:bg-white/10 hover:text-white"><Save className="h-4 w-4" />Save as draft</Button>}
+            <div className="mt-1 flex flex-wrap gap-1">
+              <Button type="button" variant="ghost" onClick={() => setShowPreview(true)} className={PANEL_ACTION}><Eye className="h-4 w-4" />Preview</Button>
+              {!isEditing && <Button type="button" variant="ghost" disabled={saving} onClick={() => handleSubmit(true)} className={PANEL_ACTION}><Save className="h-4 w-4" />Save as draft</Button>}
+            </div>
           </Card>
 
           <Card className="p-6 shadow-elegant-sm">
@@ -488,6 +502,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
         </div>
       </div>
 
+      {showPreview && <InvoicePreview document={paper} open onOpenChange={setShowPreview} />}
       {sheet && (
         <CustomerSheet customer={sheet.customer} name={sheet.name} customers={customers} onClose={() => setSheet(null)}
           onSaved={(customer) => { setJustSaved(customer); chooseCustomer(customer.id); if (sheet.customer) setChosenSaleType(null); setSheet(null); }} />

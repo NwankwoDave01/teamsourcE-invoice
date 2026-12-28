@@ -1,112 +1,75 @@
 import { describe, it, expect, vi } from "vitest";
 import fs from "fs";
-import { generateInvoicePdf, downloadInvoicePdf, type PdfInvoice, type PdfCompany } from "@/lib/pdfExport";
+import { invoiceDocument, type DocumentInvoice } from "@/lib/invoiceDocument";
+import { downloadInvoicePdf, generateInvoicePdf } from "@/lib/pdfExport";
 
-describe("PDF Export Utilities", () => {
-  const sampleCompany: PdfCompany = {
-    name: "Acme Nigeria Ltd",
-    tin: "12345678-0001",
-    address: "12 Marina Street, Lagos",
-    email: "billing@acme.ng",
-    phone: "+234 1 234 5678",
-  };
+const company = { name: "Acme Nigeria Ltd", tin: "12345678-0001", address_line1: "12 Marina Street", city: "Lagos", state: "Lagos", email: "billing@acme.ng", phone: "+234 1 234 5678" };
+const customer = { name: "Dangote Industries", tin: "98765432-0001", address_line1: "1 Alfred Rewane Road", city: "Ikoyi", state: "Lagos" };
+const qrImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAF0lEQVR4nGNgYGD4//8/FhK7KAQMPh0AXXNfodQ6cUAAAAAASUVORK5CYII=";
 
-  const sampleInvoice: PdfInvoice = {
-    id: "inv-test-1",
-    number: "INV-2026-00042",
-    customer_name: "Dangote Industries",
-    customer_tin: "98765432-0001",
-    customer_address: "Ikoyi, Lagos",
-    issue_date: "2026-10-20",
-    due_date: "2026-11-20",
-    currency: "NGN",
-    subtotal: 500000,
-    tax: 37500,
-    total: 537500,
-    status: "Draft",
-    po_reference: "PO-2026-99",
-    notes: "Payment due within 30 days.",
-    lines: [
-      {
-        description: "Cloud Architecture Advisory",
-        qty: 1,
-        unit_price: 500000,
-        tax_rate: 7.5,
-        line_total: 537500,
-        unit_code: "EA",
-      },
-    ],
-  };
+const draft: DocumentInvoice = {
+  number: "INV-2026-00042", customer_name: "Dangote Industries", invoice_type: "381", issue_date: "2026-10-20", due_date: "2026-11-20", currency: "NGN",
+  subtotal: 499999.99, tax: 37500, total: 537499.99, status: "Draft", po_reference: "PO-2026-99", payment_means_code: "30", notes: "Payment due within 30 days.",
+  lines: [{ description: "Cloud Architecture Advisory", qty: 1, unit_price: 500000, tax_rate: 7.5, tax_category: "S", discount_amount: 0.01, unit_code: "EA" }],
+};
+const signed: DocumentInvoice = { ...draft, status: "Signed", irn: "INV202600042-A66F5328-20261020", nrs_signed_at: "2026-10-20T09:00:00Z", qr_code: qrImage, qr_code_data: "encrypted-qr-payload" };
+const paper = (invoice = draft, extra = {}) => invoiceDocument({ invoice, company, customer, ...extra });
 
-  it("generates a valid jsPDF instance with expected pages", () => {
-    const doc = generateInvoicePdf(sampleInvoice, sampleCompany);
-    expect(doc).toBeDefined();
-    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(1);
+describe("the invoice a customer receives", () => {
+  it("names both sides in full and shows the amounts", () => {
+    const doc = paper();
+    expect(doc.title).toBe("Invoice");
+    expect(doc.seller.facts).toEqual(["12 Marina Street, Lagos", "TIN 12345678-0001", "billing@acme.ng · +234 1 234 5678"]);
+    expect(doc.buyer.facts).toEqual(["1 Alfred Rewane Road, Ikoyi, Lagos", "TIN 98765432-0001"]);
+    expect(doc.lines[0]).toMatchObject({ quantity: "1", price: "₦500,000.00", vat: "7.5%", amount: "₦499,999.99", discount: "₦0.01 off" });
+    expect(doc.total).toBe("₦537,499.99");
   });
 
-  it("handles invoice with empty line items gracefully", () => {
-    const invoiceWithoutLines: PdfInvoice = {
-      ...sampleInvoice,
-      lines: [],
-    };
-    const doc = generateInvoicePdf(invoiceWithoutLines, sampleCompany);
-    expect(doc).toBeDefined();
-    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(1);
+  it("uses the right name for a credit note and says which invoice it corrects", () => {
+    const doc = paper({ ...draft, invoice_type: "380" }, { original: { number: "INV-1" } });
+    expect(doc.title).toBe("Credit note");
+    expect(doc.facts).toContainEqual({ label: "Corrects invoice", value: "INV-1" });
   });
 
-  it("includes FIRS/NRS metrics only when legitimately present", () => {
-    const unverifiedDoc = generateInvoicePdf(sampleInvoice, sampleCompany);
-    expect(unverifiedDoc).toBeDefined();
-
-    const verifiedInvoice: PdfInvoice = {
-      ...sampleInvoice,
-      status: "Confirmed",
-      irn: "IRN-VALID-123456-ABCDEF",
-    };
-    const verifiedDoc = generateInvoicePdf(verifiedInvoice, sampleCompany);
-    expect(verifiedDoc).toBeDefined();
+  it("says when a copy is not a real tax invoice", () => {
+    expect(paper().mark).toBe("Not signed by NRS yet");
+    expect(paper(signed, { mode: "sandbox" }).mark).toBe("Test. Not a real tax invoice");
+    expect(paper(signed, { mode: "production" }).mark).toBeNull();
   });
 
-  it("embeds the saved QR image when qr_code_data contains encrypted payload", () => {
-    const qrImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAF0lEQVR4nGNgYGD4//8/FhK7KAQMPh0AXXNfodQ6cUAAAAAASUVORK5CYII=";
+  it("shows the NRS reference and QR code only once NRS has signed", () => {
+    expect(paper(signed)).toMatchObject({ irn: signed.irn, qr: qrImage });
+    expect(paper({ ...signed, status: "Ready", nrs_signed_at: null })).toMatchObject({ irn: null, qr: null });
+    expect(paper({ ...signed, qr_code: null }).qr).toBeNull();
+  });
+});
 
-    const signedInvoice: PdfInvoice = {
-      ...sampleInvoice,
-      status: "Signed",
-      irn: "IRN-VALID-123456-ABCDEF",
-      qr_code: qrImage,
-      qr_code_data: "encrypted-qr-payload",
-    };
-
-    const doc = generateInvoicePdf(signedInvoice, sampleCompany);
-
-    expect(doc.output()).toContain("/Subtype /Image");
+describe("the PDF", () => {
+  it("fits a normal invoice on one page and continues a long one", async () => {
+    expect((await generateInvoicePdf(paper())).getNumberOfPages()).toBe(1);
+    const long = paper({ ...draft, lines: Array.from({ length: 60 }, () => draft.lines![0]) });
+    expect((await generateInvoicePdf(long)).getNumberOfPages()).toBeGreaterThan(1);
+    expect((await generateInvoicePdf(paper({ ...draft, lines: [] }))).getNumberOfPages()).toBe(1);
   });
 
-  it("does not embed encrypted QR payload as an image", () => {
-    const signedInvoice: PdfInvoice = {
-      ...sampleInvoice,
-      status: "Signed",
-      irn: "INV202600057-A66F5328-20261023",
-      qr_code_data: "Q0N4V1ZlcnlMb25nRW5jcnlwdGVkU2lnbmVkUXJQYXlsb2Fk",
-      qr_code: null,
-    };
-
-    const doc = generateInvoicePdf(signedInvoice, sampleCompany);
-
-    expect(doc.output()).not.toContain("/Subtype /Image");
+  it("uses a font that has the naira sign", async () => {
+    const doc = await generateInvoicePdf(paper());
+    expect(Object.keys(doc.getFontList())).toContain("Geologica");
+    const { REGULAR, SEMIBOLD } = await import("@/lib/invoiceFont");
+    expect(REGULAR.length).toBeGreaterThan(10_000);
+    expect(SEMIBOLD.length).toBeGreaterThan(10_000);
   });
 
-  it("safely sanitizes filename during downloadInvoicePdf invocation", () => {
-    const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementation(() => {});
+  it("includes the QR code image, and survives a damaged one", async () => {
+    expect((await generateInvoicePdf(paper(signed))).output()).toContain("/Subtype /Image");
+    expect((await generateInvoicePdf(paper())).output()).not.toContain("/Subtype /Image");
+    await expect(generateInvoicePdf({ ...paper(signed), qr: "data:image/png;base64,broken" })).resolves.toBeDefined();
+  });
 
-    const invoiceWithUnsafeChars: PdfInvoice = {
-      ...sampleInvoice,
-      number: "INV/2026/001 #Special!",
-    };
-
-    downloadInvoicePdf(invoiceWithUnsafeChars, sampleCompany);
-    expect(writeSpy).toHaveBeenCalledWith("invoice-INV_2026_001__Special_.pdf", expect.anything());
-    writeSpy.mockRestore();
+  it("gives the file a safe name", async () => {
+    const write = vi.spyOn(fs, "writeFileSync").mockImplementation(() => {});
+    await downloadInvoicePdf(paper({ ...draft, number: "INV/2026/001 #Special!" }));
+    expect(write).toHaveBeenCalledWith("invoice-INV_2026_001__Special_.pdf", expect.anything());
+    write.mockRestore();
   });
 });

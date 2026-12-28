@@ -52,9 +52,7 @@ import {
   useInvoices,
   useUpdateInvoiceStatus,
   useDeleteInvoice,
-  useCurrentCompany,
   type DBInvoiceStatus,
-  type DBInvoiceLine,
 } from "@/hooks/useCompanyData";
 import { toast } from "sonner";
 import { formatCurrency, formatDate, formatNGN } from "@/lib/format";
@@ -69,8 +67,9 @@ import { canReopenRejected, isSentToNrs, type ProtectedInvoice } from "@/lib/nrs
 import { hasDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSafety";
 import { generateInvoicesCsv, downloadCsv } from "@/lib/csvExport";
 import { downloadInvoicePdf } from "@/lib/pdfExport";
-import { PrintableInvoice, type PrintableInvoiceData } from "@/components/shared/PrintableInvoice";
-import { supabase } from "@/integrations/supabase/client";
+import { PrintableInvoice } from "@/components/shared/PrintableInvoice";
+import { useInvoiceDocuments } from "@/hooks/useInvoiceDocuments";
+import type { InvoiceDocument } from "@/lib/invoiceDocument";
 
 /** Short enough to take in at a glance. */
 const PAGE_SIZE = 8;
@@ -146,8 +145,8 @@ export default function Invoices() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmBulkDraft, setConfirmBulkDraft] = useState(false);
   const [draftTarget, setDraftTarget] = useState<(typeof invoices)[number] | null>(null);
-  const { data: currentCompany } = useCurrentCompany();
-  const [invoicesToPrint, setInvoicesToPrint] = useState<PrintableInvoiceData[] | null>(null);
+  const loadDocuments = useInvoiceDocuments();
+  const [invoicesToPrint, setInvoicesToPrint] = useState<InvoiceDocument[] | null>(null);
 
   // Reset to page 1 whenever filter or search query changes
   useEffect(() => {
@@ -317,75 +316,27 @@ export default function Invoices() {
     }
   };
 
-  const handlePrintSingle = async (inv: (typeof invoices)[number]) => {
-    let lines: DBInvoiceLine[] = [];
-    try {
-      const { data: dbLines } = await supabase
-        .from("invoice_lines")
-        .select("*")
-        .eq("invoice_id", inv.id)
-        .order("position");
-      if (dbLines) lines = dbLines;
-    } catch {
-      // fallback without lines
-    }
-    setInvoicesToPrint([{ ...inv, lines }]);
-    setTimeout(() => {
-      if (typeof window !== "undefined") {
-        window.print();
-      }
-    }, 100);
-  };
-
-  const handleBulkPrint = async () => {
-    const selectedInvoices = invoices.filter((i) => selected.has(i.id));
-    if (selectedInvoices.length === 0) {
+  const printInvoices = async (chosen: typeof invoices) => {
+    if (!chosen.length) {
       toast.error("No invoices selected to print");
       return;
     }
-    const ids = selectedInvoices.map((i) => i.id);
-    const linesByInvoice: Record<string, DBInvoiceLine[]> = {};
     try {
-      const { data: dbLines } = await supabase
-        .from("invoice_lines")
-        .select("*")
-        .in("invoice_id", ids)
-        .order("position");
-      if (dbLines) {
-        for (const line of dbLines) {
-          if (!linesByInvoice[line.invoice_id]) linesByInvoice[line.invoice_id] = [];
-          linesByInvoice[line.invoice_id].push(line);
-        }
-      }
+      setInvoicesToPrint(await loadDocuments(chosen));
+      setTimeout(() => window.print(), 100);
     } catch {
-      // fallback without lines
+      toast.error("The invoices couldn't be loaded to print", { description: "Check your connection and try again." });
     }
-    const prepared: PrintableInvoiceData[] = selectedInvoices.map((inv) => ({
-      ...inv,
-      lines: linesByInvoice[inv.id] || [],
-    }));
-    setInvoicesToPrint(prepared);
-    setTimeout(() => {
-      if (typeof window !== "undefined") {
-        window.print();
-      }
-    }, 100);
   };
 
   const handleDownloadPdfSingle = async (inv: (typeof invoices)[number]) => {
-    let lines: DBInvoiceLine[] = [];
     try {
-      const { data: dbLines } = await supabase
-        .from("invoice_lines")
-        .select("*")
-        .eq("invoice_id", inv.id)
-        .order("position");
-      if (dbLines) lines = dbLines;
+      const [document] = await loadDocuments([inv]);
+      await downloadInvoicePdf(document);
+      toast.success(`Downloaded PDF for ${inv.number}`);
     } catch {
-      // fallback
+      toast.error("The PDF couldn't be made", { description: "Check your connection and try again." });
     }
-    downloadInvoicePdf({ ...inv, lines }, currentCompany);
-    toast.success(`Downloaded PDF for ${inv.number}`);
   };
 
   // Draft reversion handlers
@@ -553,7 +504,7 @@ export default function Invoices() {
       updatingStatus={updateStatus.isPending}
       onSubmitApp={() => submitRowToApp(inv.id)}
       onMarkDraft={() => setDraftTarget(inv)}
-      onPrint={() => handlePrintSingle(inv)}
+      onPrint={() => void printInvoices([inv])}
       onDownloadPdf={() => handleDownloadPdfSingle(inv)}
     />
   );
@@ -562,7 +513,7 @@ export default function Invoices() {
     <div>
       <div className="print-only">
         {invoicesToPrint && invoicesToPrint.length > 0 && (
-          <PrintableInvoice invoices={invoicesToPrint} company={currentCompany} />
+          <PrintableInvoice documents={invoicesToPrint} />
         )}
       </div>
 
@@ -726,7 +677,7 @@ export default function Invoices() {
                   variant="outline"
                   size="sm"
                   className="gap-1.5"
-                  onClick={handleBulkPrint}
+                  onClick={() => void printInvoices(invoices.filter((i) => selected.has(i.id)))}
                 >
                   <Printer className="h-3.5 w-3.5" />
                   Print

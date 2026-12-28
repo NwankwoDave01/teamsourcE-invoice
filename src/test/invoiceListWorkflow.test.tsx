@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   updateStatusMutateAsync: vi.fn(),
   deleteMutateAsync: vi.fn(),
   nrsSubmit: vi.fn(),
+  linesFail: false,
 }));
 
 type InvoiceFixture = Pick<
@@ -64,21 +65,16 @@ vi.mock("@/lib/pdfExport", () => ({
   generateInvoicePdf: vi.fn(),
 }));
 
-vi.mock("@/integrations/supabase/client", () => {
-  const builder = {
-    select: vi.fn().mockReturnThis(),
-    eq: vi.fn().mockReturnThis(),
-    in: vi.fn().mockReturnThis(),
-    order: vi.fn().mockResolvedValue({ data: [], error: null }),
-    maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
-    single: vi.fn().mockResolvedValue({ data: null, error: null }),
-  };
-  return {
-    supabase: {
-      from: vi.fn().mockReturnValue(builder),
+// Plain functions, so clearing mocks between tests doesn't take the answers away.
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    from: (table: string) => {
+      const answer = () => Promise.resolve(table === "invoice_lines" && mocks.linesFail ? { data: null, error: new Error("offline") } : { data: [], error: null });
+      const query = { select: () => query, eq: () => query, in: () => query, order: () => query, maybeSingle: () => query, then: (...next: Parameters<Promise<unknown>["then"]>) => answer().then(...next) };
+      return query;
     },
-  };
-});
+  },
+}));
 
 function createSampleInvoices(count: number): InvoiceFixture[] {
   const statuses: DBInvoiceStatus[] = [
@@ -429,6 +425,21 @@ describe("Invoices Page Workflow", () => {
       await waitFor(() => {
         expect(downloadInvoicePdf).toHaveBeenCalled();
       });
+    });
+
+    it("never downloads an invoice with its items missing", async () => {
+      const { downloadInvoicePdf } = await import("@/lib/pdfExport");
+      vi.mocked(downloadInvoicePdf).mockClear();
+      mocks.linesFail = true;
+      try {
+        renderInvoices("/app/invoices");
+        openRowActions("INV-2026-001");
+        fireEvent.click(await screen.findByRole("menuitem", { name: /^Download PDF$/i }));
+        await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+        expect(downloadInvoicePdf).not.toHaveBeenCalled();
+      } finally {
+        mocks.linesFail = false;
+      }
     });
 
     it("triggers window.print when single row print is clicked", async () => {
