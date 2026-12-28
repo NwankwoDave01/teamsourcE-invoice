@@ -3,6 +3,7 @@ import { CalendarDays, ChevronDown, Loader2, Plus, Settings2 } from "lucide-reac
 import { Navigate } from "react-router-dom";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { PaymentsAccountCard } from "@/components/accounting/PaymentsAccountCard";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -293,6 +294,8 @@ export default function AccountingSetup() {
             </Card>
           )}
         </section>
+
+        <PaymentsAccountCard />
 
         <section aria-labelledby="fiscal-years-title">
           <div className="mb-3 flex items-center justify-between gap-3">

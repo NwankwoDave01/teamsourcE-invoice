@@ -37,6 +37,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { useAccountingSwitch } from "@/hooks/useAccountingSwitch";
 import { useAuth } from "@/contexts/AuthContext";
 import { validateWebhookTargetUrl } from "@/lib/crm/webhookUrl";
 import { defaultCsvMapping, mapCsvRows, MAX_IMPORT_ROWS, parseCsv } from "@/lib/crm/csvImport";
@@ -117,6 +118,7 @@ export default function CrmSetup() {
 
 function CrmSetupContent() {
   const { companyId, user, roles } = useAuth();
+  const { on: accountingOn } = useAccountingSwitch();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const paramSection = searchParams.get("section") as SetupTab | null;
@@ -131,7 +133,7 @@ function CrmSetupContent() {
     isCompanyAdmin,
     canManagePipelines: Boolean(crmAccess?.canManagePipelines) || isCompanyAdmin,
     canReadCustomRecords: Boolean(crmAccess?.canReadCustomRecords),
-    canUseAccounting: isCompanyAdmin || roles.includes("finance_officer"),
+    canUseAccounting: accountingOn && (isCompanyAdmin || roles.includes("finance_officer")),
   });
   const visibleCategories = searchSetup(setupCategories, settingsSearch);
   const activeItem = findSetupItem(tab, panel);

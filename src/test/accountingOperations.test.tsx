@@ -81,6 +81,7 @@ vi.mock("@/hooks/useAccountingOperations", () => ({
   usePostJournal: () => mocks.postJournal,
   useReverseJournal: () => mocks.reverseJournal,
 }));
+vi.mock("@/components/accounting/PaymentsAccountCard", () => ({ PaymentsAccountCard: () => null }));
 vi.mock("@/hooks/useAccountingChartOfAccounts", () => ({ useChartOfAccounts: () => mocks.accountsQuery }));
 
 const fiscalYear: AccountingFiscalYear = {

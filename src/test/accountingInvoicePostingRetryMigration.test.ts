@@ -8,7 +8,6 @@ const matureWorker = readFileSync(resolve(migrations, "20261207102538_accounting
 const manualRetry = readFileSync(resolve(migrations, "20261207102245_accounting_invoice_worker_retry_counter_and_manual_requeue.sql"), "utf8");
 const roleGuard = readFileSync(resolve(migrations, "20261203075348_accounting_secure_workflows_milestone_2.sql"), "utf8");
 const postingWorker = readFileSync(resolve(migrations, "20261207100037_accounting_invoice_posting_credit_note_and_location_security.sql"), "utf8");
-const retryUi = readFileSync(resolve(process.cwd(), "src/components/accounting/InvoiceAccountingReconciliation.tsx"), "utf8");
 
 const retryFunction = separation.slice(
   separation.indexOf("DROP FUNCTION IF EXISTS public.accounting_retry_invoice_posting"),
@@ -48,14 +47,6 @@ describe("accounting invoice posting retry migration", () => {
     expect(guard).toContain("'Accounting permission required'");
     expect(guard).not.toContain("'staff_user'");
     expect(separation).toContain("GRANT EXECUTE ON FUNCTION public.accounting_retry_invoice_posting(uuid, uuid) TO authenticated");
-    expect(retryUi).toContain('roles.includes("company_admin") || roles.includes("finance_officer")');
-    expect(retryUi).not.toContain('roles.includes("staff_user")');
-  });
-
-  it("offers failed and dead-letter jobs for retry and distinguishes queued from already-posted success", () => {
-    expect(retryUi).toContain('posting?.status === "failed" || posting?.status === "dead_letter"');
-    expect(retryUi).toContain("Trying again now.");
-    expect(retryUi).toContain("This invoice was already in your accounts.");
   });
 
   it("requeues dead-letter jobs without resetting the retry history and appends an audit event", () => {

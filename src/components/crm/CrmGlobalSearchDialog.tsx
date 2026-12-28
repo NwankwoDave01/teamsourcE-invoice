@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Building2, Clock3, ContactRound, CornerDownRight, FileText, Package, TrendingUp, Users, Search, type LucideIcon } from "lucide-react";
+import { useAccountingSwitch } from "@/hooks/useAccountingSwitch";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
@@ -38,6 +39,7 @@ function usePages() {
   const { roles, crmProfiles = [] } = useAuth();
   const crmAccess = useCrmAccess();
   const { modules } = useCrmCustomModules();
+  const { on: accountingOn } = useAccountingSwitch();
   const isAdmin = roles.includes("company_admin");
   const isFinance = roles.includes("finance_officer");
   const canAccessCrm = crmProfiles.length > 0 || isAdmin || isFinance || roles.includes("staff_user");
@@ -65,7 +67,7 @@ function usePages() {
     { label: "Invoices", path: "/app/invoices" },
     { label: "Create invoice", path: "/app/invoices/new" },
     { label: "Reports", path: "/app/reports" },
-    ...(isAdmin || isFinance ? [{ label: "Chart of Accounts", path: "/app/accounting/chart-of-accounts" }] : []),
+    ...((isAdmin || isFinance) && accountingOn ? [{ label: "Chart of Accounts", path: "/app/accounting/chart-of-accounts" }] : []),
     ...(isAdmin ? [{ label: "Team", path: "/app/team" }] : []),
     { label: "Settings", path: "/app/settings" },
   ];

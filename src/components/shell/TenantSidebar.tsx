@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   BarChart3, BookOpen, BookOpenCheck, Building2, CalendarCheck2, ChevronDown, ChevronsLeft, ContactRound, FileText,
-  GitBranch, Handshake, Home, Landmark, LayoutDashboard, LineChart, Package, PieChart, ScrollText, Search, UserCog,
+  GitBranch, Handshake, Home, Hourglass, Landmark, LayoutDashboard, LineChart, Package, PieChart, ScrollText, Search, UserCog,
   UserPlus, Users, Workflow, type LucideIcon,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/shared/BrandMark";
 import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
+import { useAccountingSwitch } from "@/hooks/useAccountingSwitch";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
 import { modulePath } from "@/lib/crm/customModules";
@@ -70,6 +71,7 @@ export function TenantSidebar() {
     || roles.includes("finance_officer");
   const isCompanyAdmin = roles.includes("company_admin");
   const canAccessAccounting = isCompanyAdmin || roles.includes("finance_officer");
+  const { on: accountingOn } = useAccountingSwitch();
   const canManageTeam = isCompanyAdmin || roles.includes("super_admin");
   const canOpenSetup = isCompanyAdmin || Boolean(crmAccess?.canManageProfiles || crmAccess?.canCustomize);
   const canManagePipelines = Boolean(crmAccess?.canManagePipelines);
@@ -107,9 +109,10 @@ export function TenantSidebar() {
         { title: "Products", url: "/app/products", icon: Package },
       ],
     },
-    ...(canAccessAccounting ? [{
+    ...(canAccessAccounting && accountingOn ? [{
       title: "Accounting",
       items: [
+        { title: "Waiting list", url: "/app/accounting/waiting", icon: Hourglass },
         { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen },
         { title: "Journal entries", url: "/app/accounting/journals", icon: BookOpenCheck },
         { title: "Financial reports", url: "/app/accounting/reports", icon: PieChart },

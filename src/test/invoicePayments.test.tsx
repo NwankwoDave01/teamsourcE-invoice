@@ -1,102 +1,111 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { InvoicePayments } from "@/components/accounting/InvoicePayments";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InvoicePayments } from "@/components/invoices/InvoicePayments";
 
-const mocks = vi.hoisted(() => ({
-  roles: ["finance_officer"] as string[],
-  companyId: "company-1" as string | null,
-  history: [] as unknown[],
-  bankAccounts: [] as unknown[],
-  record: vi.fn(),
-  reverse: vi.fn(),
-  createBank: vi.fn(),
-}));
+const mocks = vi.hoisted(() => ({ roles: ["finance_officer"] as string[], rows: [] as unknown[], fails: false, rpc: vi.fn(), tables: [] as string[] }));
 
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ companyId: mocks.companyId, roles: mocks.roles }) }));
-vi.mock("@/lib/accounting/payments", () => ({
-  getActiveBankAccounts: async () => mocks.bankAccounts,
-  getActiveAssetAccounts: async () => [],
-  getInvoicePaymentHistory: async () => mocks.history,
-  recordInvoicePayment: mocks.record,
-  reverseCustomerPayment: mocks.reverse,
-  createBankAccount: mocks.createBank,
-}));
-vi.mock("@/lib/accounting/operations", () => ({ getAccountingSettings: async () => ({ base_currency: "NGN" }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ companyId: "company-1", roles: mocks.roles }) }));
+vi.mock("@/integrations/supabase/client", () => {
+  const query = {
+    select: () => query, eq: () => query, order: () => query,
+    then: (resolve: (value: unknown) => void) => resolve(mocks.fails ? { data: null, error: { message: "relation x", code: "42P01" } } : { data: mocks.rows, error: null }),
+  };
+  return { supabase: { from: (table: string) => { mocks.tables.push(table); return query; }, rpc: mocks.rpc } };
+});
 
-function renderPayments() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const view = render(<QueryClientProvider client={queryClient}>
-    <InvoicePayments invoiceId="invoice-1" invoiceStatus="Confirmed" invoiceTotal="100" currency="NGN" />
+const row = (id: string, amount: number, extra = {}) => ({
+  id, payment_number: `PAY-${id}`, amount, payment_date: "2026-12-01", method: "cash", reference: null, notes: null, status: "recorded", ...extra,
+});
+function show(props: Partial<Parameters<typeof InvoicePayments>[0]> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(<QueryClientProvider client={client}>
+    <InvoicePayments invoiceId="invoice-1" invoiceStatus="Signed" invoiceType="381" invoiceTotal="107.5000" currency="NGN" markedPaid={false} {...props} />
   </QueryClientProvider>);
-  return { ...view, queryClient };
 }
+const owed = async () => (await screen.findByText("Still owed")).nextSibling;
 
-describe("invoice payment workflow", () => {
+describe("payments on an invoice", () => {
   beforeEach(() => {
-    mocks.roles = ["finance_officer"];
-    mocks.companyId = "company-1";
-    mocks.history = [];
-    mocks.bankAccounts = [{ id: "bank-1", account_name: "Main account", institution_name: null, account_number_masked: null, currency: "NGN", gl_account_id: "gl-1" }];
-    mocks.record.mockReset().mockResolvedValue({ payment_id: "payment-1", payment_number: "PAY-1", journal_id: "journal-1", invoice_id: "invoice-1", amount_paid: 100, payment_status: "Paid", outstanding_balance: 0 });
-    mocks.reverse.mockReset().mockResolvedValue({ payment_id: "payment-1", status: "refunded", reversal_journal_id: "journal-2" });
+    mocks.roles = ["finance_officer"]; mocks.rows = []; mocks.fails = false; mocks.tables = [];
+    mocks.rpc.mockReset().mockResolvedValue({ data: {}, error: null });
   });
+  afterEach(cleanup);
 
-  it("hides payment controls from unauthorized roles", () => {
-    mocks.roles = ["staff_user"];
-    const { container } = renderPayments();
-    expect(container).toBeEmptyDOMElement();
-    expect(mocks.record).not.toHaveBeenCalled();
-  });
-
-  it("shows payment history and totals from confirmed allocations", async () => {
-    mocks.history = [{ id: "payment-1", payment_number: "PAY-1", payment_date: "2026-12-01", amount: "60", allocated_amount: "60", payment_method: "bank_transfer", reference: "REF-1", status: "confirmed", notes: null }];
-    renderPayments();
-    expect(await screen.findByText("PAY-1")).toBeInTheDocument();
-    expect(screen.getByText("REF-1")).toBeInTheDocument();
-    expect(screen.getAllByText("₦60.00")).toHaveLength(2);
-    expect(screen.getByText("₦40.00")).toBeInTheDocument();
-  });
-
-  it("does not count refunded allocations in the outstanding balance", async () => {
-    mocks.history = [
-      { id: "confirmed", payment_number: "PAY-OK", payment_date: "2026-12-01", amount: "50.25", allocated_amount: "50.25", payment_method: "bank_transfer", reference: null, status: "confirmed", notes: null },
-      { id: "refunded", payment_number: "PAY-REFUNDED", payment_date: "2026-12-02", amount: "49.75", allocated_amount: "49.75", payment_method: "cash", reference: null, status: "refunded", notes: null },
-    ];
-    renderPayments();
-    expect(await screen.findByText("PAY-REFUNDED")).toBeInTheDocument();
-    expect(screen.getAllByText("₦50.25")).toHaveLength(2);
-    expect(screen.getAllByText("₦49.75")).toHaveLength(2);
-  });
-
-  it("blocks entry and explains how to resolve missing active bank accounts", async () => {
-    mocks.bankAccounts = [];
-    renderPayments();
-    expect(await screen.findByText("No active bank or cash account is configured.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Record payment" })).not.toBeInTheDocument();
-  });
-
-  it("requires a reversal reason before invoking the reversal RPC", async () => {
-    mocks.history = [{ id: "payment-1", payment_number: "PAY-1", payment_date: "2026-12-01", amount: "60", allocated_amount: "60", payment_method: "cash", reference: null, status: "confirmed", notes: null }];
-    renderPayments();
-    fireEvent.click(await screen.findByRole("button", { name: /Reverse/ }));
-    const form = screen.getByRole("heading", { name: /Reverse payment/ }).closest("form");
-    expect(form).not.toBeNull();
-    fireEvent.submit(form!);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a reversal date and a reason of at least 3 characters.");
-    expect(mocks.reverse).not.toHaveBeenCalled();
-  });
-
-  it("records a valid allocation through the RPC and invalidates related reads", async () => {
-    const { queryClient } = renderPayments();
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-    fireEvent.change(await screen.findByLabelText("Amount"), { target: { value: "100" } });
-    fireEvent.click(screen.getByRole("button", { name: "Record payment" }));
-    await waitFor(() => expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: "company-1", invoiceId: "invoice-1", amount: "100", bankAccountId: "bank-1", paymentMethod: "bank_transfer",
+  it("records a payment without asking accounting for anything", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Record payment" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("Amount")).toHaveValue("107.50");
+    fireEvent.change(within(dialog).getByLabelText("Amount"), { target: { value: "40" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Record payment" }));
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("invoice_record_payment", expect.objectContaining({
+      p_company_id: "company-1", p_invoice_id: "invoice-1", p_amount: 40, p_method: "bank_transfer", p_request_id: expect.any(String),
     })));
-    expect(await screen.findByRole("status")).toHaveTextContent("Payment recorded and accounting journal posted.");
-    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["invoices"] }));
-    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["accounting-report", "accounting_receivables_aging", "company-1"] }));
+    expect(await screen.findByRole("status")).toHaveTextContent("₦40.00 recorded.");
+    expect(new Set(mocks.tables)).toEqual(new Set(["invoice_payments"]));
+  });
+
+  it("sends the same request when an unconfirmed payment is tried again", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "Failed to fetch" } });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Record payment" }));
+    const save = within(screen.getByRole("dialog")).getByRole("button", { name: "Record payment" });
+    fireEvent.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent("It won't be recorded twice");
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(2));
+    expect(mocks.rpc.mock.calls[1][1].p_request_id).toBe(mocks.rpc.mock.calls[0][1].p_request_id);
+  });
+
+  it("refuses more than is owed and shows a refusal in its own words", async () => {
+    mocks.rows = [row("1", 100)];
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Record payment" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Amount"), { target: { value: "8" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Record payment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That is more than the ₦7.50 still owed.");
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "The payment date cannot be in the future" } });
+    fireEvent.change(dialog.getByLabelText("Amount"), { target: { value: "7.5" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Record payment" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The payment date cannot be in the future."));
+  });
+
+  it("leaves reversed payments out of the total, and needs a reason to reverse one", async () => {
+    mocks.rows = [row("1", 60), row("2", 47.5, { status: "reversed", reversal_date: "2026-12-02", reversal_reason: "Bounced" })];
+    show();
+    expect(await owed()).toHaveTextContent("₦47.50");
+    expect(screen.getByText(/Bounced/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reverse PAY-2" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reverse PAY-1" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Reason"), { target: { value: "x" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Reverse payment" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Give a short reason");
+    fireEvent.change(dialog.getByLabelText("Reason"), { target: { value: "Refunded" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Reverse payment" }));
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("invoice_reverse_payment", expect.objectContaining({ p_payment_id: "1", p_reason: "Refunded" })));
+  });
+
+  it("points out an invoice sent as paid with no payment recorded", async () => {
+    show({ markedPaid: true });
+    expect(await screen.findByText(/marked as paid when it was sent to NRS/)).toBeInTheDocument();
+  });
+
+  it("offers nothing on a credit note, a draft or to staff", () => {
+    expect(show({ invoiceType: "380" }).container).toBeEmptyDOMElement();
+    expect(show({ invoiceStatus: "Draft" }).container).toBeEmptyDOMElement();
+    mocks.roles = ["staff_user"];
+    expect(show().container).toBeEmptyDOMElement();
+  });
+
+  it("shows no totals and no button when payments cannot be loaded", async () => {
+    mocks.fails = true;
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("The payments could not be loaded.");
+    expect(screen.queryByText("Still owed")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Record payment" })).not.toBeInTheDocument();
   });
 });

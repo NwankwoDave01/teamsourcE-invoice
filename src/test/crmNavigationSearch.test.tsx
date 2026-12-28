@@ -10,11 +10,13 @@ const mocks = vi.hoisted(() => ({
   modules: [] as Array<{ id: string; module_key: string; label: string; singular_label: string | null; icon: string; is_hidden: boolean }>,
   roles: ["company_admin"] as string[],
   access: {} as Record<string, boolean>,
+  accounting: true,
   useInvoices: vi.fn(),
   useProducts: vi.fn(),
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ roles: mocks.roles, crmProfiles: [], user: { id: "me" }, companyId: "co" }) }));
 vi.mock("@/hooks/useCrmCustomModules", () => ({ useCrmCustomModules: () => ({ modules: mocks.modules, visibleModules: mocks.modules.filter((module) => !module.is_hidden) }) }));
+vi.mock("@/hooks/useAccountingSwitch", () => ({ useAccountingSwitch: () => ({ on: mocks.accounting }) }));
 vi.mock("@/hooks/useCrmAccess", () => ({ useCrmAccess: () => ({ data: mocks.access }) }));
 vi.mock("@/hooks/useCrmEnterprise", () => ({
   useCrmGlobalSearch: (_query: string, enabled: boolean) => ({
@@ -34,6 +36,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   mocks.roles = ["company_admin"];
   mocks.access = {};
+  mocks.accounting = true;
   localStorage.clear();
   mocks.useInvoices.mockReturnValue({ data: [{ id: "i1", number: "INV-204", customer_name: "Lagos Foods" }] });
   mocks.useProducts.mockReturnValue({ data: [{ id: "p1", name: "Lagos Rice", sku: "RICE" }] });
@@ -59,6 +62,16 @@ describe("CRM navigation", () => {
     mocks.access = {};
     sidebar();
     expect(crmLinks().map((link) => link.textContent)).not.toContain("Pipelines");
+  });
+
+  it("shows the Accounting folder only to companies that use accounting", () => {
+    sidebar();
+    expect(screen.getByRole("button", { name: "Accounting" })).toBeInTheDocument();
+    cleanup();
+    mocks.accounting = false;
+    sidebar();
+    expect(screen.queryByRole("button", { name: "Accounting" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Invoices" })).toBeInTheDocument();
   });
 
   it("closes a folder, remembers it, and finds its links by search", () => {

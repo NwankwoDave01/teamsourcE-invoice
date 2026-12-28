@@ -7,7 +7,7 @@ type Props = {
   onChange: (status: NrsInvoicePaymentStatus) => void;
 };
 
-/** NRS invoice state is separate from accounting's confirmed payment state. */
+/** NRS invoice state is separate from the payments recorded on the invoice. */
 export function InitialPaymentStatus({ value, onChange }: Props) {
   return (
     <div className="space-y-1.5">
