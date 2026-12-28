@@ -67,6 +67,7 @@ import { cn } from "@/lib/utils";
 import { useNrsSubmit } from "@/hooks/useNrsSubmit";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNrsSubmissionHistory } from "@/hooks/useNrsSubmissionHistory";
+import { canReopenRejected, isSentToNrs, type ProtectedInvoice } from "@/lib/nrs/invoiceProtection";
 import { hasDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSafety";
 import { SubmissionBadge } from "@/components/shared/SubmissionBadge";
 import { submissionRepeatsStatus } from "@/lib/invoiceBadges";
@@ -130,7 +131,7 @@ export default function Invoices() {
       inv,
       companyId,
       history.isSuccess && !history.isFetching ? history.data : undefined,
-      hasDeviceAttempt(user?.id, companyId, inv.id),
+      hasDeviceAttempt(user?.id, companyId, inv.id, inv.nrs_reopen_count ?? 0),
     );
   };
 
@@ -510,19 +511,28 @@ export default function Invoices() {
     }
   };
 
+  const selectedSentCount = invoices.filter((inv) => selected.has(inv.id) && isSentToNrs(inv)).length;
+
   const performBulkDelete = async () => {
     if (!canManage) {
       toast.error("Staff users cannot delete invoices.");
       return;
     }
-    const ids = Array.from(selected);
+    const chosen = invoices.filter((inv) => selected.has(inv.id));
+    const deletable = chosen.filter((inv) => !isSentToNrs(inv));
+    const kept = chosen.length - deletable.length;
     try {
-      await Promise.all(ids.map((id) => deleteMut.mutateAsync(id)));
-      toast.success(`Deleted ${ids.length} invoice${ids.length === 1 ? "" : "s"}`);
+      const results = await Promise.allSettled(deletable.map((inv) => deleteMut.mutateAsync(inv.id)));
+      const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+      const deleted = results.length - failures.length;
+      if (deleted > 0) toast.success(`Deleted ${deleted} invoice${deleted === 1 ? "" : "s"}`);
+      if (kept > 0) toast.message(`Kept ${kept} invoice${kept === 1 ? "" : "s"} already sent to NRS`);
+      if (failures.length > 0) {
+        toast.error(`${failures.length} invoice${failures.length === 1 ? "" : "s"} could not be deleted`, {
+          description: (failures[0].reason as Error | undefined)?.message,
+        });
+      }
       setSelected(new Set());
-    } catch (e: unknown) {
-      const err = e as Error;
-      toast.error(err.message ?? "Failed to delete invoices");
     } finally {
       setConfirmDelete(false);
     }
@@ -802,7 +812,8 @@ export default function Invoices() {
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
-                      disabled={!canManage}
+                      disabled={!canManage || selectedSentCount === selected.size}
+                      title={selectedSentCount === selected.size ? "Invoices sent to NRS must be kept." : undefined}
                       onClick={() => setConfirmDelete(true)}
                       className="text-destructive focus:text-destructive"
                     >
@@ -972,11 +983,16 @@ export default function Invoices() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Delete {selected.size} invoice{selected.size === 1 ? "" : "s"}?
+              Delete {selected.size - selectedSentCount} invoice{selected.size - selectedSentCount === 1 ? "" : "s"}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently removes the selected invoice{selected.size === 1 ? "" : "s"} and{" "}
-              {selected.size === 1 ? "its" : "their"} line items. This action cannot be undone.
+              This permanently removes {selected.size - selectedSentCount === 1 ? "the invoice and its" : "the invoices and their"} line
+              items. This action cannot be undone.
+              {selectedSentCount > 0 && (
+                <span className="mt-2 block text-foreground">
+                  {selectedSentCount} other selected invoice{selectedSentCount === 1 ? "" : "s"} {selectedSentCount === 1 ? "was" : "were"} sent to NRS and will be kept.
+                </span>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1139,7 +1155,7 @@ function RowActions({
   onPrint,
   onDownloadPdf,
 }: {
-  invoice: { id: string; number: string; status: DBInvoiceStatus };
+  invoice: ProtectedInvoice & { id: string; number: string; status: DBInvoiceStatus };
   canManage?: boolean;
   canSubmit: boolean;
   submitting: boolean;
@@ -1180,7 +1196,14 @@ function RowActions({
             View details
           </Link>
         </DropdownMenuItem>
-        {isProtected ? (
+        {canManage && canReopenRejected(invoice) ? (
+          <DropdownMenuItem asChild>
+            <Link to={`/app/invoices/${invoice.id}`}>
+              <Pencil className="mr-2 h-4 w-4" />
+              Fix and resend
+            </Link>
+          </DropdownMenuItem>
+        ) : isProtected ? (
           <DropdownMenuItem
             disabled
             title="Protected compliance stage. Invoices that have entered external verification cannot be edited."

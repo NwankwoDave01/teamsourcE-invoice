@@ -1,4 +1,4 @@
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import {
   ArrowLeft,
@@ -6,6 +6,7 @@ import {
   Circle,
   Download,
   Loader2,
+  Pencil,
   Printer,
   Send,
   XCircle,
@@ -21,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   useInvoice,
+  useReopenRejectedInvoice,
   useUpdateInvoiceStatus,
   useCustomer,
   useCurrentCompany,
@@ -31,6 +33,8 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { NrsPayloadPreviewDialog } from "@/components/nrs/NrsPayloadPreviewDialog";
+import { InvoiceRejectionNotice } from "@/components/nrs/InvoiceRejectionNotice";
+import { canReopenRejected } from "@/lib/nrs/invoiceProtection";
 import { useNrsSubmit } from "@/hooks/useNrsSubmit";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNrsSubmissionHistory } from "@/hooks/useNrsSubmissionHistory";
@@ -78,6 +82,8 @@ export default function InvoiceDetails() {
   const { data: customer } = useCustomer(invoice?.customer_id ?? undefined);
   const { data: company } = useCurrentCompany();
   const updateStatus = useUpdateInvoiceStatus();
+  const reopenRejected = useReopenRejectedInvoice();
+  const navigate = useNavigate();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastResult, setLastResult] = useState<SubmitResult | null>(null);
@@ -142,7 +148,7 @@ export default function InvoiceDetails() {
       : -1;
   const nextStatus = NEXT_STATUS[invoice.status];
   const nextLabel = NEXT_LABEL[invoice.status];
-  const blocked = submissionBlockReason(invoice, companyId, history.isSuccess && !history.isFetching ? history.data : undefined, hasDeviceAttempt(user?.id, companyId, invoice.id));
+  const blocked = submissionBlockReason(invoice, companyId, history.isSuccess && !history.isFetching ? history.data : undefined, hasDeviceAttempt(user?.id, companyId, invoice.id, invoice.nrs_reopen_count ?? 0));
 
   const advance = async () => {
     if (!canManage) {
@@ -170,6 +176,16 @@ export default function InvoiceDetails() {
       toast.success(`Invoice marked as ${nextStatus}`);
     } catch (e: unknown) {
       toast.error("Failed to update status", { description: (e as Error).message });
+    }
+  };
+
+  const fixAndResend = async () => {
+    try {
+      await reopenRejected.mutateAsync(invoice.id);
+      toast.success(`${invoice.number} is a draft again. Correct it, mark it as ready, then send it.`);
+      navigate(`/app/invoices/${invoice.id}/edit`);
+    } catch (e: unknown) {
+      toast.error("This invoice could not be reopened", { description: (e as Error).message });
     }
   };
 
@@ -256,6 +272,12 @@ export default function InvoiceDetails() {
                 {nextLabel}
               </Button>
             )}
+            {canManage && canReopenRejected(invoice) && (
+              <Button size="sm" onClick={fixAndResend} disabled={reopenRejected.isPending} className="gap-1.5">
+                {reopenRejected.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                Fix and resend
+              </Button>
+            )}
           </>
         }
       />
@@ -305,6 +327,7 @@ export default function InvoiceDetails() {
               </div>
             </div>
 
+            <InvoiceRejectionNotice invoice={invoice} customerId={invoice.customer_id} className="mt-6" />
             {invoice.status === "Ready" && blocked && <p role="alert" className="mt-4 text-sm text-warning">{blocked} Backend safeguards remain authoritative across devices.</p>}
             {lastResult && lastResult.kind !== "success" && (
               <div role="alert" className={cn("mt-6 rounded-md border p-4 text-sm", lastResult.kind === "unconfirmed" ? "border-warning/30 bg-warning/5" : "border-destructive/30 bg-destructive/5")}>
@@ -312,7 +335,7 @@ export default function InvoiceDetails() {
                 {lastResult.stage && <p className="mt-1 text-xs font-medium">Stage: {submissionStageLabel(lastResult.stage)} · Status: {lastResult.kind}</p>}
                 <p className="mt-1 text-muted-foreground">{lastResult.message}</p>
                 {lastResult.details && <p className="mt-1 break-words text-xs text-muted-foreground">{lastResult.details}</p>}
-                <p className="mt-2 text-xs text-muted-foreground">Next step: {lastResult.retrySafe ? "correct the invoice data, then request review before retrying." : "the invoice status has been refreshed. Contact support to review the recorded attempt before trying again."}</p>
+                <p className="mt-2 text-xs text-muted-foreground">Next step: {invoice.status === "Rejected" ? "use Fix and resend to correct this invoice and send it again." : lastResult.retrySafe ? "nothing was signed. Correct the problem above, then try again." : "the invoice status has been refreshed. Contact support to review the recorded attempt before trying again."}</p>
               </div>
             )}
 
@@ -501,7 +524,7 @@ export default function InvoiceDetails() {
           <AlertDialogHeader>
             <AlertDialogTitle>Reject invoice {invoice.number}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This marks the invoice as Rejected and removes it from the active compliance workflow. You will need to create a new invoice to resubmit.
+              This marks the invoice as Rejected and removes it from the active compliance workflow. You can bring it back later with Fix and resend.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

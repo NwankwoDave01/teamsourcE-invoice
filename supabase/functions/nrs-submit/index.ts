@@ -4,6 +4,7 @@ import QRCode from "npm:qrcode@1.5.4";
 import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
 import { toNrsPaymentStatus } from "../_shared/nrsPaymentStatus.ts";
 import { deriveInvoiceKind, mapNrsLineClassification } from "../_shared/nrsMap.ts";
+import { nrsSubmissionGate } from "../_shared/nrsSubmissionGate.ts";
 import {
   createNrsMonetaryTotals,
   validateNrsInvoiceAmounts,
@@ -239,6 +240,21 @@ function validateInput(
   if (!company?.email) errors.push("Supplier email is required");
   if (!customer?.tin) errors.push("Customer TIN is required");
   if (!customer?.email) errors.push("Customer email is required");
+  for (const [label, partyRecord] of [["Supplier", company], ["Customer", customer]] as const) {
+    if (!String(partyRecord?.address_line1 ?? "").trim()) errors.push(label + " street address is required");
+    if (!String(partyRecord?.city ?? "").trim()) errors.push(label + " city is required");
+    if (!String(partyRecord?.state ?? "").trim()) errors.push(label + " state is required");
+    const country = String(partyRecord?.country_code ?? "NG").trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(country)) errors.push(label + " country must be an ISO 3166-1 alpha-2 code");
+  }
+  const supplierPhone = String(company?.phone ?? "").trim();
+  const customerPhone = String(customer?.phone ?? "").trim();
+  if (supplierPhone && !/^\+[1-9]\d{6,14}$/.test(supplierPhone)) {
+    errors.push("Supplier telephone must use international E.164 format starting with +");
+  }
+  if (customerPhone && !/^\+[1-9]\d{6,14}$/.test(customerPhone)) {
+    errors.push("Customer telephone must use international E.164 format starting with +");
+  }
   if (!lines.length) errors.push("At least one invoice line is required");
 
   if (!deriveInvoiceKind(invoice, lines)) {
@@ -508,6 +524,8 @@ function buildPayload(
 
     invoice_type_code: invoiceTypeCode,
 
+    invoice_kind: deriveInvoiceKind(invoice, lines),
+
     payment_status:
       toNrsPaymentStatus(invoice.nrs_payment_status),
 
@@ -538,8 +556,6 @@ function buildPayload(
 
     buyer_reference:
       invoice.customer_name,
-
-    invoice_kind: deriveInvoiceKind(invoice, lines),
 
     accounting_supplier_party:
       party(
@@ -739,6 +755,9 @@ Deno.serve(async (request) => {
   let attemptId: string | null = null;
   let activeInvoiceId: string | null = null;
   let signingStarted = false;
+  // Set once this request has marked the invoice as pending, so a failure before
+  // signing can put it back instead of leaving it stuck.
+  let undoPending: (() => Promise<void>) | null = null;
 
   try {
     /* -----------------------------------------------
@@ -929,6 +948,22 @@ Deno.serve(async (request) => {
     }
 
     /* -----------------------------------------------
+       4b. Refuse before any check that could change the invoice
+    ------------------------------------------------ */
+
+    stage = "submission_state";
+
+    const { data: priorAttempts, error: priorAttemptsError } = await db
+      .from("nrs_submission_attempts")
+      .select("status")
+      .eq("invoice_id", invoiceId);
+    if (priorAttemptsError || !priorAttempts) {
+      return json({ ok: false, stage, error: "Submission history could not be checked. Nothing was sent.", retry_safe: true }, 500);
+    }
+    const refusal = nrsSubmissionGate(invoice, priorAttempts.map((attempt) => String(attempt.status)));
+    if (refusal) return json({ ok: false, stage, ...refusal.body }, refusal.http);
+
+    /* -----------------------------------------------
        5. Load invoice context
     ------------------------------------------------ */
 
@@ -938,12 +973,15 @@ Deno.serve(async (request) => {
     const [
       {
         data: lines,
+        error: linesError,
       },
       {
         data: company,
+        error: companyError,
       },
       {
         data: customer,
+        error: customerError,
       },
     ] =
       await Promise.all([
@@ -982,14 +1020,23 @@ Deno.serve(async (request) => {
               .maybeSingle()
           : Promise.resolve({
               data: null,
+              error: null,
             }),
       ]);
+
+    // A failed read is not the same as missing details: never reject because of it.
+    if (linesError || companyError || customerError) {
+      return json({ ok: false, stage, error: "Invoice details could not be loaded. Nothing was sent.", retry_safe: true }, 500);
+    }
+
+    // Compared again after the attempt is claimed, when the details are locked.
+    const checkedContent = JSON.stringify([invoice, lines]);
 
     const environment = resolveNrsEnvironment(company?.nrs_environment);
 
     // Never silently treat a real tenant as a mock invoice flow.
     if (!environment) {
-      return json({ ok: false, stage: "resolve_environment", error: "Company NRS environment must be explicitly set to sandbox or production. Mock signing is disabled in this endpoint." }, 422);
+      return json({ ok: false, stage: "resolve_environment", error: "Company NRS environment must be explicitly set to sandbox or production. Mock signing is disabled in this endpoint.", retry_safe: true }, 422);
     }
 
     const configuredBaseUrl = environment === "production"
@@ -1001,6 +1048,7 @@ Deno.serve(async (request) => {
         ok: false,
         stage: "resolve_base_url",
         error: `NRS ${environment} base URL must use the approved HTTPS origin`,
+        retry_safe: true,
       }, 422);
     }
 
@@ -1047,6 +1095,7 @@ Deno.serve(async (request) => {
           ok: false,
           stage,
           error: "Unable to generate NRS IRN from company configuration",
+          retry_safe: true,
         },
         422,
       );
@@ -1136,6 +1185,36 @@ Deno.serve(async (request) => {
     stage =
       "build_payload";
 
+    // The NRS payment status must not be trusted from a stale/manual UI field.
+    // Derive it from the server-maintained paid amount, which is updated by
+    // confirmed accounting payment allocations.
+    const invoiceTotal = Number(invoice.total ?? 0);
+    const invoiceAmountPaid = Number(invoice.amount_paid ?? 0);
+    if (!Number.isFinite(invoiceTotal) || invoiceTotal < 0 ||
+        !Number.isFinite(invoiceAmountPaid) || invoiceAmountPaid < 0 ||
+        invoiceAmountPaid > invoiceTotal + 0.01) {
+      return json({
+        ok: false,
+        stage: "payment_status_validation",
+        error: "Invoice payment totals are invalid; reconcile the payment ledger before NRS submission",
+        retry_safe: true,
+      }, 422);
+    }
+    const ledgerNrsPaymentStatus =
+      invoiceTotal > 0 && invoiceAmountPaid + 0.01 >= invoiceTotal
+        ? "PAID"
+        : "PENDING";
+    if (String(invoice.nrs_payment_status ?? "").toUpperCase() !== ledgerNrsPaymentStatus) {
+      console.warn("NRS_PAYMENT_STATUS_DERIVED_FROM_LEDGER", {
+        invoice_id: invoiceId,
+        stored_status: invoice.nrs_payment_status ?? null,
+        derived_status: ledgerNrsPaymentStatus,
+        amount_paid: invoiceAmountPaid,
+        invoice_total: invoiceTotal,
+      });
+    }
+    invoice.nrs_payment_status = ledgerNrsPaymentStatus;
+
     const payload =
       buildPayload(
         invoice,
@@ -1147,7 +1226,7 @@ Deno.serve(async (request) => {
       );
 
     /* -----------------------------------------------
-       9. Load taxpayer crypto
+       8b. Load taxpayer crypto (before an attempt is opened)
     ------------------------------------------------ */
 
     stage =
@@ -1200,6 +1279,7 @@ Deno.serve(async (request) => {
           stage,
           error:
             "Taxpayer cryptographic configuration is required",
+          retry_safe: true,
         },
         422,
       );
@@ -1217,56 +1297,7 @@ Deno.serve(async (request) => {
     );
 
     /* -----------------------------------------------
-       10. Persist pending
-    ------------------------------------------------ */
-
-    stage =
-      "persist_pending";
-
-    const {
-      error:
-        pendingError,
-    } =
-      await db
-        .from("invoices")
-        .update({
-          irn,
-
-          submission_status:
-            "pending",
-        })
-        .eq(
-          "id",
-          invoiceId,
-        );
-
-    if (pendingError) {
-      throw pendingError;
-    }
-
-    /* Mock signing is disabled: only real sandbox/production NRS calls may succeed. */
-
-    /* -----------------------------------------------
-       12. Resolve NRS base URL
-    ------------------------------------------------ */
-
-    stage =
-      "resolve_base_url";
-
-    console.log(
-      "NRS_STAGE",
-      {
-        stage,
-        invoice_id:
-          invoiceId,
-        environment,
-        base_url:
-          baseUrl,
-      },
-    );
-
-    /* -----------------------------------------------
-       13. Load taxpayer credentials
+       8c. Load taxpayer credentials (before an attempt is opened)
     ------------------------------------------------ */
 
     stage =
@@ -1303,6 +1334,7 @@ Deno.serve(async (request) => {
           stage,
           error:
             "Unable to load taxpayer NRS credentials",
+          retry_safe: true,
         },
         500,
       );
@@ -1346,6 +1378,7 @@ Deno.serve(async (request) => {
           stage,
           error:
             "Taxpayer NRS API credentials are not configured for this company/environment",
+          retry_safe: true,
         },
         422,
       );
@@ -1356,15 +1389,111 @@ Deno.serve(async (request) => {
      * Do NOT log apiKey or apiSecret.
      */
     console.log("NRS_STAGE", { stage, invoice_id: invoiceId, taxpayer_credentials_loaded: true });
+
+
+    /* -----------------------------------------------
+       9. Claim the attempt and record what will be sent
+    ------------------------------------------------ */
+
+    stage = "claim_attempt";
+
     const { data: claimedAttempt, error: claimError } = await db.rpc("nrs_claim_submission_attempt", {
       _invoice_id: invoiceId, _company_id: invoice.company_id, _environment: environment, _created_by: user.id,
     });
     if (claimError || !claimedAttempt) {
       const message = claimError?.message ?? "Unable to create submission attempt";
-      const duplicate = /already (completed|processing)/i.test(message);
-      return json({ ok: false, stage: "claim_attempt", error: duplicate ? message : "Unable to safely start submission" }, duplicate ? 409 : 500);
+      const refused = /already (completed|processing)|not ready to send|outcome is unknown/i.test(message);
+      return json({ ok: false, stage, error: refused ? message : "Unable to safely start submission" }, refused ? 409 : 500);
     }
     attemptId = String(claimedAttempt);
+
+    const [{ data: claimedInvoice }, { data: claimedLines }] = await Promise.all([
+      db.from("invoices").select("*").eq("id", invoiceId).maybeSingle(),
+      db.from("invoice_lines").select("*").eq("invoice_id", invoiceId).order("position"),
+    ]);
+    if (JSON.stringify([claimedInvoice, claimedLines]) !== checkedContent) {
+      await db.rpc("nrs_finish_submission_attempt", {
+        _attempt_id: attemptId, _status: "failed", _stage: stage, _irn: irn,
+        _error_code: "INVOICE_CHANGED_BEFORE_SEND",
+        _error_message: "The invoice changed while it was being prepared; nothing was sent",
+      });
+      return json({ ok: false, stage,
+        error: "The invoice changed while it was being prepared. Nothing was sent.",
+        retry_safe: true }, 409);
+    }
+
+    const { error: payloadAuditError } = await db
+      .from("nrs_submission_attempts")
+      .update({ request_payload: payload })
+      .eq("id", attemptId)
+      .eq("status", "processing");
+    if (payloadAuditError) {
+      console.error("NRS_PAYLOAD_AUDIT_PERSIST_FAILED", { stage, invoice_id: invoiceId });
+      await db.rpc("nrs_finish_submission_attempt", {
+        _attempt_id: attemptId, _status: "failed", _stage: "payload_audit",
+        _irn: irn, _error_code: "NRS_PAYLOAD_AUDIT_FAILED",
+        _error_message: "Could not persist canonical invoice request",
+      });
+      return json({ ok: false, stage: "payload_audit",
+        error: "Unable to safely record NRS invoice request; submission was not sent",
+        retry_safe: true }, 500);
+    }
+
+    /* -----------------------------------------------
+       10. Persist pending
+    ------------------------------------------------ */
+
+    stage =
+      "persist_pending";
+
+    const {
+      error:
+        pendingError,
+    } =
+      await db
+        .from("invoices")
+        .update({
+          irn,
+          nrs_payment_status: ledgerNrsPaymentStatus,
+
+          submission_status:
+            "pending",
+        })
+        .eq(
+          "id",
+          invoiceId,
+        );
+
+    if (pendingError) {
+      throw pendingError;
+    }
+    undoPending = async () => {
+      await db.from("invoices").update({
+        irn: invoice.irn ?? null,
+        submission_status: invoice.submission_status ?? "not_submitted",
+      }).eq("id", invoiceId).eq("submission_status", "pending");
+    };
+
+    /* Mock signing is disabled: only real sandbox/production NRS calls may succeed. */
+
+    /* -----------------------------------------------
+       12. Resolve NRS base URL
+    ------------------------------------------------ */
+
+    stage =
+      "resolve_base_url";
+
+    console.log(
+      "NRS_STAGE",
+      {
+        stage,
+        invoice_id:
+          invoiceId,
+        environment,
+        base_url:
+          baseUrl,
+      },
+    );
 
     /* -----------------------------------------------
        14. Build NRS headers
@@ -1444,7 +1573,8 @@ Deno.serve(async (request) => {
         _error_code: "NRS_VALIDATE_NETWORK_ERROR",
         _error_message: "Network failure before signing; review before retrying",
       });
-      return json({ ok: false, stage, error: "Unable to reach NRS validate endpoint" }, 502);
+      await undoPending();
+      return json({ ok: false, stage, error: "NRS could not be reached. The invoice was not signed.", retry_safe: true }, 502);
     }
 
     stage =
@@ -1855,6 +1985,13 @@ Deno.serve(async (request) => {
           }).eq("id", activeInvoiceId);
         } catch {
           console.error("NRS_INVOICE_RECONCILIATION_STATE_FAILED", { stage });
+        }
+      }
+      if (!signingStarted && undoPending) {
+        try {
+          await undoPending();
+        } catch {
+          console.error("NRS_INVOICE_RELEASE_FAILED", { stage });
         }
       }
     }

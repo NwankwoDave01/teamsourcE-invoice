@@ -24,7 +24,7 @@ export default function SLA() {
           </div>
           <p className="mt-5 max-w-4xl text-lg leading-8 text-slate-300">
             This Service Level Agreement (SLA) defines the service commitments of Teamsource Technologies 
-            (Accredited SI & APP) in delivering e-Invoicing services to taxpayers under the Nigeria Revenue 
+            (System Integrator, SI) in delivering e-Invoicing services to taxpayers under the Nigeria Revenue 
             Service (NRS) Electronic Fiscal System via the Merchant Buyer Solution (MBS) platform. 
             NRS e-invoicing mandates that all invoices must be generated, validated, and transmitted 
             electronically before they are legally valid.
@@ -45,7 +45,7 @@ export default function SLA() {
           ))}
         </section>
 
-        {/* 3. Scope of Services (SI & APP) */}
+        {/* 3. Scope of Services (SI) */}
         <section className="mt-8 grid gap-6 md:grid-cols-2">
           <div className="rounded-3xl border border-white/10 bg-white/5 p-8">
             <h2 className="text-2xl font-bold text-cyan-300">System Integrator (SI)</h2>
@@ -59,11 +59,11 @@ export default function SLA() {
           </div>
 
           <div className="rounded-3xl border border-white/10 bg-white/5 p-8">
-            <h2 className="text-2xl font-bold text-cyan-300">Application Provider (APP)</h2>
+            <h2 className="text-2xl font-bold text-cyan-300">Signing and records</h2>
             <ul className="mt-5 space-y-3 text-slate-300">
               <li>• Authenticate and manage API access</li>
               <li>• Digitally sign invoices</li>
-              <li>• Transmit invoices securely to NRS</li>
+              <li>• Pass signed invoices to a licensed Access Point Provider (APP) for delivery, once one is appointed</li>
               <li>• Receive validation response (QR code, CSID)</li>
               <li>• Maintain transaction logs and audit trails</li>
             </ul>
@@ -105,7 +105,7 @@ export default function SLA() {
           <h2 className="text-2xl font-bold">Data Flow Architecture</h2>
           <div className="mt-6 rounded-2xl bg-slate-950 p-6 border border-cyan-400/10">
             <p className="text-center text-lg font-semibold text-cyan-300">
-              ERP/POS → SI Layer → APP Gateway → NRS Platform → Response → Client System
+              ERP/POS → Teamsource (SI) → NRS Platform → Response → Client System
             </p>
           </div>
           <div className="mt-8 grid gap-4 md:grid-cols-2">
@@ -227,9 +227,10 @@ export default function SLA() {
 
         {/* 10. Governance & Final Declaration */}
         <section className="mt-8 rounded-3xl border border-cyan-400/20 bg-cyan-400/10 p-8">
-          <h2 className="text-2xl font-bold">Governance & Accredited Declaration</h2>
+          <h2 className="text-2xl font-bold">Governance & Declaration</h2>
           <p className="mt-5 max-w-4xl leading-8 text-slate-300">
-            Teamsource Technologies confirms full compliance with NRS & MBS standards as a capable SI & APP provider. 
+            Teamsource Technologies provides these services as a System Integrator (SI). It is not an Access Point
+            Provider (APP); invoice delivery between businesses needs a licensed APP.{" "}
             All taxpayer data is protected under the Nigeria Data Protection Regulation (NDPR) and NRS policies. 
             This SLA is governed by the Nigeria Tax Administration Act (NTAA 2025) and NRS e-Invoicing Guidelines.
           </p>

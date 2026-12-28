@@ -777,6 +777,7 @@ export type AppDatabase = Omit<Database, "public"> & {
           accounting_reconciliation_status: AccountingReconciliationStatus;
           payment_status: string;
           amount_paid: number;
+          nrs_reopen_count: number;
         };
         Insert: Database["public"]["Tables"]["invoices"]["Insert"] & {
           discount_total?: number;
@@ -1157,6 +1158,10 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       update_invoice_atomic: {
         Args: { p_invoice_id: string; p_company_id: string; p_header: Json; p_lines: Json };
+        Returns: Json;
+      };
+      nrs_reopen_rejected_invoice: {
+        Args: { p_company_id: string; p_invoice_id: string };
         Returns: Json;
       };
       accounting_process_invoice: {
