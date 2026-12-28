@@ -21,6 +21,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { NrsCodePicker } from "@/components/nrs/NrsCodePicker";
 import { InvoiceRejectionNotice } from "@/components/nrs/InvoiceRejectionNotice";
 import { InitialPaymentStatus } from "@/components/invoices/InitialPaymentStatus";
 import { Button } from "@/components/ui/button";
@@ -53,8 +54,8 @@ import {
   type DBProduct,
   type DBInvoiceStatus,
 } from "@/hooks/useCompanyData";
-import { TRANSACTION_TYPE_OPTIONS } from "@/lib/nrs/codes";
-import { NRS_INVOICE_TYPE_CODES } from "@/lib/nrs/invoiceTypeCode";
+import { TRANSACTION_TYPE_OPTIONS, UNIT_CODE_OPTIONS, transactionTypeFor, unitText } from "@/lib/nrs/codes";
+import { NRS_INVOICE_TYPE_CODES, canBeOriginalInvoice, needsOriginalInvoice } from "@/lib/nrs/invoiceTypeCode";
 import { useNrsMasterData } from "@/hooks/useNrsMasterData";
 import {
   invoiceTypeDisplayLabel,
@@ -62,7 +63,8 @@ import {
 } from "@/lib/nrs/displayLabels";
 import type { NrsInvoicePaymentStatus } from "@/lib/nrs/paymentStatus";
 import type { NRSResource } from "@/hooks/useNrsMasterData";
-import { formatCurrency, formatNGN } from "@/lib/format";
+import { formatCurrency, formatDate, formatNGN } from "@/lib/format";
+import { partyTin } from "../../../supabase/functions/_shared/nrsMap";
 import { invoiceLineAmounts } from "@/lib/invoiceLineAmounts";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
@@ -124,16 +126,16 @@ type LineClassificationProps = {
   line: LineDraft;
   hsCodes: NRSResource[];
   serviceCodes: NRSResource[];
+  units: readonly { code: string; label: string }[];
   onChange: (id: string, patch: Partial<LineDraft>) => void;
 };
 
-function LineClassificationFields({ line, hsCodes, serviceCodes, onChange }: LineClassificationProps) {
-  const [codePickerOpen, setCodePickerOpen] = useState(false);
+function LineClassificationFields({ line, hsCodes, serviceCodes, units, onChange }: LineClassificationProps) {
   const service = line.item_type === "service";
   const options = service ? serviceCodes : hsCodes;
   const selectedCode = service ? (line.isic_code ?? "") : (line.hsn_code ?? "");
   return (
-    <div className="grid gap-2 rounded-md border border-border bg-muted/10 p-3 sm:grid-cols-3">
+    <div className="grid gap-2 rounded-md border border-border bg-muted/10 p-3 sm:grid-cols-2 xl:grid-cols-4">
       <div className="space-y-1">
         <Label className="text-[10px] font-medium uppercase text-muted-foreground">NRS item type</Label>
         <Select value={service ? "service" : "goods"} disabled={Boolean(line.product_id)} onValueChange={(value) => onChange(line.id, {
@@ -145,34 +147,13 @@ function LineClassificationFields({ line, hsCodes, serviceCodes, onChange }: Lin
       </div>
       <div className="space-y-1">
         <Label className="text-[10px] font-medium uppercase text-muted-foreground">{service ? "ISIC code" : "HSN code"}</Label>
-        <Popover open={codePickerOpen} onOpenChange={setCodePickerOpen}>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="outline" role="combobox" aria-expanded={codePickerOpen}
-              disabled={Boolean(line.product_id) || options.length === 0}
-              className="h-9 w-full justify-between text-left text-xs font-mono font-normal">
-              <span className="truncate">{selectedCode ? (options.find((item) => item.code === selectedCode)?.label || selectedCode) : (options.length ? "Select NRS code" : "NRS codes not loaded")}</span>
-              <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-[320px] p-0" align="start">
-            <Command>
-              <CommandInput placeholder="Search NRS code or description..." />
-              <CommandList className="max-h-64">
-                <CommandEmpty>No NRS code found in the synchronized resource.</CommandEmpty>
-                <CommandGroup>{options.map((option) => (
-                  <CommandItem key={option.code} value={`${option.code} ${option.label}`} onSelect={() => {
-                    if (service) onChange(line.id, { isic_code: option.code, service_category: option.label || line.service_category || "" });
-                    else onChange(line.id, { hsn_code: option.code, item_classification_code: option.code, product_category: option.label || line.product_category || "" });
-                    setCodePickerOpen(false);
-                  }}>
-                    <span className="mr-2 font-mono font-medium">{option.code}</span>
-                    <span className="truncate text-muted-foreground">{option.label}</span>
-                  </CommandItem>
-                ))}</CommandGroup>
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
+        <NrsCodePicker label={service ? "ISIC code" : "HSN code"} value={selectedCode}
+          text={options.find((item) => item.code === selectedCode)?.label} options={options}
+          disabled={Boolean(line.product_id) || options.length === 0}
+          placeholder={options.length ? "Select NRS code" : "NRS codes not loaded"} className="h-9 text-xs"
+          onSelect={(option) => service
+            ? onChange(line.id, { isic_code: option.code, service_category: option.label || line.service_category || "" })
+            : onChange(line.id, { hsn_code: option.code, item_classification_code: option.code, product_category: option.label || line.product_category || "" })} />
       </div>
       <div className="space-y-1">
         <Label className="text-[10px] font-medium uppercase text-muted-foreground">{service ? "Service category" : "Product category"}</Label>
@@ -183,8 +164,14 @@ function LineClassificationFields({ line, hsCodes, serviceCodes, onChange }: Lin
             : onChange(line.id, { product_category: event.target.value })}
           placeholder="Required by NRS" />
       </div>
-      {line.product_id && <p className="sm:col-span-3 text-[10px] text-muted-foreground">Classification is copied from the selected catalog item. Edit the item in Products to change it.</p>}
-      {!line.product_id && options.length === 0 && <p className="sm:col-span-3 text-[10px] text-amber-600">NRS master data has not loaded. Synchronize the {service ? "services-codes" : "hs-codes"} resource before selecting a code.</p>}
+      <div className="space-y-1">
+        <Label className="text-[10px] font-medium uppercase text-muted-foreground">Unit</Label>
+        <NrsCodePicker label="Unit" value={line.unit_code} text={unitText(units, line.unit_code)} options={units}
+          disabled={Boolean(line.product_id)} placeholder="Choose a unit" className="h-9 text-xs"
+          onSelect={(option) => onChange(line.id, { unit_code: option.code })} />
+      </div>
+      {line.product_id && <p className="col-span-full text-[10px] text-muted-foreground">These come from the selected catalog item. Edit the item in Products to change them.</p>}
+      {!line.product_id && options.length === 0 && <p className="col-span-full text-[10px] text-amber-600">NRS master data has not loaded. Synchronize the {service ? "services-codes" : "hs-codes"} resource before selecting a code.</p>}
     </div>
   );
 }
@@ -225,6 +212,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [invoiceType, setInvoiceType] = useState<string>("381");
   const [transactionType, setTransactionType] = useState<string>("B2B");
+  const [originalInvoiceId, setOriginalInvoiceId] = useState<string>("");
   const [supplyDate, setSupplyDate] = useState<string>("");
   const [paymentMeansCode, setPaymentMeansCode] = useState<string>("");
   const [nrsPaymentStatus, setNrsPaymentStatus] = useState<NrsInvoicePaymentStatus>("PENDING");
@@ -236,7 +224,9 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
   const { data: invoiceTypesRaw } = useNrsMasterData("invoice-types");
   const { data: hsnCodesRaw } = useNrsMasterData("hs-codes");
   const { data: serviceCodesRaw } = useNrsMasterData("services-codes");
+  const { data: unitCodesRaw } = useNrsMasterData("unit-codes");
 
+  const units = unitCodesRaw?.length ? unitCodesRaw : UNIT_CODE_OPTIONS;
   const currencies = currenciesRaw ?? [];
   const paymentMeans = paymentMeansRaw ?? [];
   const invoiceTypes = (invoiceTypesRaw ?? []).filter((option) =>
@@ -251,6 +241,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
         setNumber(sourceInvoice.number);
         setIssueDate(sourceInvoice.issue_date);
         setDueDate(sourceInvoice.due_date);
+        setOriginalInvoiceId(sourceInvoice.original_invoice_id ?? "");
       }
       setPoRef(sourceInvoice.po_reference ?? "");
       setNotes(sourceInvoice.notes ?? "");
@@ -305,10 +296,28 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
   useEffect(() => {
     if (!customerId && customers.length && !sourceId) {
       setCustomerId(customers[0].id);
+      setTransactionType(transactionTypeFor(customers[0].buyer_type));
     }
   }, [customers, customerId, sourceId]);
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
+
+  const chooseCustomer = (nextId: string) => {
+    setCustomerId(nextId);
+    setTransactionType(transactionTypeFor(customers.find((c) => c.id === nextId)?.buyer_type));
+    setOriginalInvoiceId("");
+  };
+
+  const needsOriginal = needsOriginalInvoice(invoiceType);
+  const originalOptions = useMemo(
+    () => existingInvoices
+      .filter((inv) => inv.customer_id === customerId && inv.id !== id && canBeOriginalInvoice(inv))
+      .map((inv) => ({
+        code: inv.id,
+        label: `${inv.number} · ${formatDate(inv.issue_date)} · ${formatCurrency(inv.total, inv.currency ?? "NGN")}`,
+      })),
+    [existingInvoices, customerId, id],
+  );
 
   const subtotal = lines.reduce((s, l) => s + invoiceLineAmounts(l).net, 0);
   const tax = lines.reduce((s, l) => s + invoiceLineAmounts(l).tax, 0);
@@ -382,6 +391,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
           payment_means_code: paymentMeansCode,
           nrs_payment_status: nrsPaymentStatus,
           currency,
+          original_invoice_id: needsOriginal ? originalInvoiceId || null : null,
           lines: lines.map((l) => ({
             product_id: l.product_id,
             description: l.description,
@@ -416,6 +426,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
           payment_means_code: paymentMeansCode,
           nrs_payment_status: nrsPaymentStatus,
           currency,
+          original_invoice_id: needsOriginal ? originalInvoiceId || null : null,
           lines: lines.map((l) => ({
             product_id: l.product_id,
             description: l.description,
@@ -608,7 +619,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                     </Link>
                   </p>
                 ) : (
-                  <Select value={customerId} onValueChange={setCustomerId}>
+                  <Select value={customerId} onValueChange={chooseCustomer}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -672,6 +683,16 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                   </SelectContent>
                 </Select>
               </Field>
+              {needsOriginal && (
+                <Field label="Original invoice" required>
+                  <NrsCodePicker label="Original invoice" value={originalInvoiceId} options={originalOptions} showCode={false}
+                    text={originalOptions.find((option) => option.code === originalInvoiceId)?.label}
+                    disabled={originalOptions.length === 0}
+                    placeholder={originalOptions.length ? "Choose the invoice this corrects" : "No signed invoice for this customer"}
+                    onSelect={(option) => setOriginalInvoiceId(option.code)} />
+                  <FieldHint>NRS needs the signed invoice that this note corrects. You can save a draft without it.</FieldHint>
+                </Field>
+              )}
               <Field label="Transaction type">
                 <Select value={transactionType} onValueChange={setTransactionType}>
                   <SelectTrigger>
@@ -839,7 +860,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                           </div>
                         </div>
 
-                        <LineClassificationFields line={line} hsCodes={hsnCodesRaw ?? []} serviceCodes={serviceCodesRaw ?? []} onChange={updateLine} />
+                        <LineClassificationFields line={line} hsCodes={hsnCodesRaw ?? []} serviceCodes={serviceCodesRaw ?? []} units={units} onChange={updateLine} />
 
                         {/* Inline validation and NRS advisory banner */}
                         {(isMissingDesc || isInvalidQty || (line.product_id && (line.item_type === "service" ? (!line.isic_code || !line.service_category) : (!line.hsn_code || !line.product_category)))) && (
@@ -968,7 +989,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                         />
                       </div>
                     </div>
-                    <LineClassificationFields line={line} hsCodes={hsnCodesRaw ?? []} serviceCodes={serviceCodesRaw ?? []} onChange={updateLine} />
+                    <LineClassificationFields line={line} hsCodes={hsnCodesRaw ?? []} serviceCodes={serviceCodesRaw ?? []} units={units} onChange={updateLine} />
                     {isInvalidQty && (
                       <p className="text-[11px] text-destructive flex items-center gap-1">
                         <AlertCircle className="h-3 w-3" /> Quantity must be greater than 0
@@ -1064,7 +1085,8 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                 <h2 className="text-sm font-semibold">Compliance preview</h2>
               </div>
               <ul className="space-y-2.5 text-sm">
-                <CheckRow ok={!!selectedCustomer?.tin} label="Customer TIN provided" />
+                {transactionType !== "B2C" && <CheckRow ok={!!selectedCustomer && !!partyTin({ ...selectedCustomer })} label="Customer TIN provided" />}
+                {needsOriginal && <CheckRow ok={!!originalInvoiceId} label="Original invoice chosen" />}
                 <CheckRow ok={lines.every((l) => l.tax_rate > 0 || (l.tax_category ?? "S") !== "S")} label="Tax rates set on every line" />
                 <CheckRow info label="Will route to Finance Officer" />
                  <CheckRow info label="Eligible for NRS sandbox signing after approval" />

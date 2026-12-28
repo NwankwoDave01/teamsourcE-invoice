@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useCurrentCompany, useUpdateCompany } from "@/hooks/useCompanyData";
 import type { NrsCompanyExtra } from "@/integrations/supabase/nrsTypes";
 import { useAuth } from "@/contexts/AuthContext";
+import { NrsPlaceFields } from "@/components/nrs/NrsPlaceFields";
 import { toast } from "sonner";
 import { Link, useSearchParams } from "react-router-dom";
 import { TaxpayerCredentials } from "@/components/nrs/TaxpayerCredentials";
@@ -250,12 +251,9 @@ export default function Settings() {
                 <Field label="City">
                   <Input value={form.city} onChange={(e) => set("city")(e.target.value)} placeholder="e.g. Lagos" />
                 </Field>
-                <Field label="State">
-                  <Input value={form.state} onChange={(e) => set("state")(e.target.value)} placeholder="e.g. Lagos" />
-                </Field>
-                <Field label="LGA">
-                  <Input value={form.lga} onChange={(e) => set("lga")(e.target.value)} placeholder="Local Government Area" />
-                </Field>
+                <NrsPlaceFields state={form.state} lga={form.lga} country={form.country_code}
+                  labelClassName="text-xs font-medium text-muted-foreground"
+                  onChange={(place) => setForm((prev) => ({ ...prev, ...place }))} />
                 <Field label="Postcode">
                   <Input value={form.postcode} onChange={(e) => set("postcode")(e.target.value)} placeholder="e.g. 100001" />
                 </Field>

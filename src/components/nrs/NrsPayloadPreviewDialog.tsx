@@ -53,7 +53,7 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
         <DialogHeader>
           <DialogTitle>NRS Payload Preview</DialogTitle>
           <DialogDescription>
-            Standard NRS invoice-schema mapping. Local preview only — this is not NRS validation and sends nothing to the APP or NRS.
+            The request this invoice would send to NRS, and anything that has to be corrected first. Looking at it sends nothing.
           </DialogDescription>
         </DialogHeader>
 
@@ -85,7 +85,7 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
               {errors.length === 0 && warnings.length === 0 ? (
                 <div className="flex items-center gap-2 rounded-md border border-success/30 bg-success/10 p-3 text-sm text-success">
                   <CheckCircle2 className="h-4 w-4" />
-                   All required schema checks passed.
+                   Nothing to correct. NRS makes its own checks when the invoice is sent.
                 </div>
               ) : (
                 <ScrollArea className="h-72 rounded-md border">
@@ -123,7 +123,7 @@ export function NrsPayloadPreviewDialog({ invoiceId, open, onOpenChange }: Props
             <TabsContent value="json" className="mt-4">
               <div className="mb-2 flex items-center justify-between">
                 <p className="text-xs text-muted-foreground">
-                   Standard invoice mapping prepared for the APP connection.
+                   Exactly what is sent, except the IRN, which is created when the invoice is sent.
                 </p>
                 <Button size="sm" variant="outline" onClick={copy} className="gap-1.5">
                   <Copy className="h-3.5 w-3.5" />

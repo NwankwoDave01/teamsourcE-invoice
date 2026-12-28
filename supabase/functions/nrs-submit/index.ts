@@ -2,16 +2,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import forge from "npm:node-forge@1.3.1";
 import QRCode from "npm:qrcode@1.5.4";
 import { resolveNrsBaseUrl, resolveNrsEnvironment, sanitizeNrsResponse, taxpayerSecretScope } from "../_shared/nrsBaseUrl.ts";
-import { toNrsPaymentStatus } from "../_shared/nrsPaymentStatus.ts";
-import { deriveInvoiceKind, mapNrsLineClassification } from "../_shared/nrsMap.ts";
+import { mapNrsInvoicePayload } from "../_shared/nrsMap.ts";
+import type { NrsPlace } from "../_shared/nrsLocation.ts";
 import { nrsSubmissionGate } from "../_shared/nrsSubmissionGate.ts";
-import { OUT_OF_SCOPE_MESSAGE, TAX_CATEGORY_ID, normalizeTaxCategory } from "../_shared/taxCategory.ts";
-import {
-  createNrsMonetaryTotals,
-  validateNrsInvoiceAmounts,
-  type InvoiceAmountHeader,
-  type InvoiceAmountLine,
-} from "../_shared/invoiceMonetaryTotals.ts";
+import { validateForNrsStrict } from "../_shared/strictValidators.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "https://e-invoicing.teamsource.net",
@@ -27,89 +21,6 @@ const json = (data: unknown, status = 200) =>
     status,
     headers: cors,
   });
-
-const VALID_TAX = new Set(["S", "Z", "E", "O"]);
-
-const NRS_INVOICE_TYPE_CODES = new Set([
-  "380", "381", "384", "385", "386", "388", "389", "390", "392", "393",
-  "394", "395", "396", "397", "399", "400", "402", "404", "406", "408",
-]);
-
-const TYPE: Record<string, string> = {
-  commercial: "381",
-  commercial_invoice: "381",
-  credit_note: "380",
-  debit_note: "384",
-  self_billed_invoice: "385",
-  factored_invoice: "386",
-  statement_of_account: "388",
-  purchase_order: "389",
-  proforma: "390",
-  proforma_invoice: "390",
-  consignment_invoice: "392",
-  self_billed_credit_note: "393",
-  self_billed_invoice_debit_note: "394",
-  credit_note_request: "395",
-  invoice_request: "396",
-  final_settlement: "397",
-  bill_of_lading: "399",
-  waybill: "400",
-  shipping_instructions: "402",
-  certificate_of_origin: "404",
-  customs_declaration: "406",
-  packing_list: "408",
-};
-
-type InvoiceTypeCodeResult =
-  | { valid: true; code: string }
-  | { valid: false; reason: "missing" | "unsupported" };
-
-function normalizeInvoiceTypeCode(value: unknown): InvoiceTypeCodeResult {
-  const raw = value == null ? "" : String(value).trim();
-  if (!raw) return { valid: false, reason: "missing" };
-  if (/^\d+$/.test(raw)) {
-    return NRS_INVOICE_TYPE_CODES.has(raw)
-      ? { valid: true, code: raw }
-      : { valid: false, reason: "unsupported" };
-  }
-  const code = TYPE[raw.toLowerCase()];
-  return code
-    ? { valid: true, code }
-    : { valid: false, reason: "unsupported" };
-}
-
-type NrsRow = Record<string, unknown>;
-type NrsInvoiceRow = NrsRow & InvoiceAmountHeader;
-type NrsInvoiceLine = NrsRow & InvoiceAmountLine;
-
-const omit = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value
-      .map(omit)
-      .filter((item) => item !== undefined);
-  }
-
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .map(([key, item]) => [key, omit(item)])
-        .filter(([, item]) => item !== undefined),
-    );
-  }
-
-  if (
-    value === null ||
-    value === undefined ||
-    value === ""
-  ) {
-    return undefined;
-  }
-
-  return value;
-};
-
-const round = (value: number) =>
-  Math.round(value * 100) / 100;
 
 /**
  * NRS IRN:
@@ -166,444 +77,6 @@ function strictIrn(
     "-",
     "",
   )}`;
-}
-
-function party(
-  source: NrsRow | null,
-  fallback: string,
-) {
-  // Match the NRS party shape used in the known-working Postman request.
-  // Do not add database UUIDs as NRS party/address identifiers unless the
-  // NRS schema explicitly requires them for this endpoint.
-  return omit({
-    party_name:
-      source?.legal_name ??
-      source?.name ??
-      fallback,
-    tin: String(source?.tin ?? "").trim() || undefined,
-    email: source?.email ?? null,
-    telephone: source?.phone ?? null,
-    business_description:
-      source?.business_description ??
-      source?.industry ??
-      null,
-    postal_address: {
-      street_name: source?.address_line1 ?? null,
-      city_name: source?.city ?? null,
-      postal_zone: source?.postcode ?? null,
-      lga: source?.lga ?? null,
-      state: source?.state ?? null,
-      country: String(source?.country_code ?? "NG").toUpperCase(),
-    },
-  });
-}
-
-function isRealIsoDate(value: unknown): boolean {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
-
-function validateInput(
-  invoice: NrsInvoiceRow,
-  lines: NrsInvoiceLine[],
-  company: NrsRow | null,
-  customer: NrsRow | null,
-) {
-  const errors: string[] = [];
-
-  if (!company?.nrs_business_id) errors.push("NRS Business ID is required");
-  if (!company?.nrs_service_id) errors.push("NRS Service ID is required");
-
-  if (!invoice.number || !toNrsInvoiceReference(invoice.number)) {
-    errors.push("Invoice number must contain at least one letter or number");
-  }
-
-  if (!isRealIsoDate(invoice.issue_date)) {
-    errors.push("Issue date must be a real calendar date in YYYY-MM-DD format");
-  }
-  if (invoice.due_date != null && invoice.due_date !== "" && !isRealIsoDate(invoice.due_date)) {
-    errors.push("Due date must be a real calendar date in YYYY-MM-DD format");
-  }
-  if (invoice.supply_date != null && invoice.supply_date !== "" && !isRealIsoDate(invoice.supply_date)) {
-    errors.push("Supply date must be a real calendar date in YYYY-MM-DD format");
-  }
-
-  if (!company?.tin) errors.push("Supplier TIN is required");
-  if (!company?.email) errors.push("Supplier email is required");
-  if (!customer?.tin) errors.push("Customer TIN is required");
-  if (!customer?.email) errors.push("Customer email is required");
-  for (const [label, partyRecord] of [["Supplier", company], ["Customer", customer]] as const) {
-    if (!String(partyRecord?.address_line1 ?? "").trim()) errors.push(label + " street address is required");
-    if (!String(partyRecord?.city ?? "").trim()) errors.push(label + " city is required");
-    if (!String(partyRecord?.state ?? "").trim()) errors.push(label + " state is required");
-    const country = String(partyRecord?.country_code ?? "NG").trim().toUpperCase();
-    if (!/^[A-Z]{2}$/.test(country)) errors.push(label + " country must be an ISO 3166-1 alpha-2 code");
-  }
-  const supplierPhone = String(company?.phone ?? "").trim();
-  const customerPhone = String(customer?.phone ?? "").trim();
-  if (supplierPhone && !/^\+[1-9]\d{6,14}$/.test(supplierPhone)) {
-    errors.push("Supplier telephone must use international E.164 format starting with +");
-  }
-  if (customerPhone && !/^\+[1-9]\d{6,14}$/.test(customerPhone)) {
-    errors.push("Customer telephone must use international E.164 format starting with +");
-  }
-  if (!lines.length) errors.push("At least one invoice line is required");
-
-  if (!deriveInvoiceKind(invoice, lines)) {
-    errors.push("NRS invoice_kind must be B2C, B2B, B2G or G2B. It must describe the buyer/supplier transaction, not whether lines are goods or services.");
-  }
-
-  for (const [index, line] of lines.entries()) {
-    const category = String(line.tax_category ?? "S").toUpperCase();
-    const quantity = Number(line.qty);
-    const unitPrice = Number(line.unit_price);
-    const discount = Number(line.discount_amount ?? 0);
-    const taxRate = Number(line.tax_rate ?? 0);
-
-    if (!VALID_TAX.has(category)) {
-      errors.push(`Line ${index + 1}: tax_category must be S|Z|E|O (got ${category})`);
-    }
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      errors.push(`Line ${index + 1}: quantity must be a finite number greater than zero`);
-    }
-    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
-      errors.push(`Line ${index + 1}: unit price must be a finite, non-negative number`);
-    }
-    if (!Number.isFinite(discount) || discount < 0) {
-      errors.push(`Line ${index + 1}: discount must be a finite, non-negative number`);
-    } else if (Number.isFinite(quantity) && quantity > 0 && Number.isFinite(unitPrice) && unitPrice >= 0 &&
-      discount > round(quantity * unitPrice) + 0.001) {
-      errors.push(`Line ${index + 1}: discount cannot exceed the gross line amount`);
-    }
-    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
-      errors.push(`Line ${index + 1}: tax rate must be a finite number between 0 and 100`);
-    }
-    if (!String(line.description ?? "").trim()) {
-      errors.push(`Line ${index + 1}: description is required`);
-    }
-
-    const itemType = String(line.item_type ?? "goods").trim().toLowerCase();
-    if (itemType === "service") {
-      const isicCode = String(line.isic_code ?? "").trim();
-      const serviceCategory = String(line.service_category ?? "").trim();
-      if (!/^\d{4}$/.test(isicCode)) errors.push(`Line ${index + 1}: service requires a four-digit NRS ISIC code`);
-      if (!serviceCategory || serviceCategory.length > 255) errors.push(`Line ${index + 1}: service_category is required and must not exceed 255 characters`);
-    } else if (itemType === "goods") {
-      const hsnCode = String(line.hsn_code ?? line.item_classification_code ?? "").trim();
-      const productCategory = String(line.product_category ?? "").trim();
-      if (!hsnCode || hsnCode.length > 7) errors.push(`Line ${index + 1}: goods requires an NRS HSN code of 1 to 7 characters`);
-      if (!productCategory || productCategory.length > 255) errors.push(`Line ${index + 1}: product_category is required and must not exceed 255 characters`);
-    } else {
-      errors.push(`Line ${index + 1}: item_type must be goods or service`);
-    }
-  }
-
-  errors.push(...validateNrsInvoiceAmounts(invoice, lines));
-
-  return errors;
-}
-
-function buildPayload(
-  invoice: NrsInvoiceRow,
-  lines: NrsInvoiceLine[],
-  company: NrsRow | null,
-  customer: NrsRow | null,
-  irn: string,
-  invoiceTypeCode: string,
-) {
-  const builtLines = lines.map(
-    (line, index) => {
-      const quantity = Number(
-        line.qty || 0,
-      );
-
-      const unitPrice = Number(
-        line.unit_price || 0,
-      );
-
-      const discount = Number(
-        line.discount_amount || 0,
-      );
-
-      const net = round(
-        quantity * unitPrice -
-          discount,
-      );
-
-      return {
-        position:
-          line.position ?? index,
-
-        // Exactly one classification pair is emitted for each line type.
-        ...mapNrsLineClassification(line),
-
-
-        discount_rate:
-          quantity * unitPrice
-            ? round(
-                (discount /
-                  (quantity *
-                    unitPrice)) *
-                  100,
-              )
-            : 0,
-
-        discount_amount:
-          discount,
-
-        fee_rate: 0,
-
-        fee_amount: 0,
-
-        invoiced_quantity:
-          quantity,
-
-        line_extension_amount:
-          net,
-
-        item: {
-          name: line.description,
-
-          description:
-            line.description,
-
-          sellers_item_identification:
-            line.line_uuid ??
-            line.id,
-        },
-
-        price: {
-          price_amount:
-            unitPrice,
-
-          base_quantity: 1,
-
-          price_unit: String(
-            line.unit_code || "EA",
-          ).trim().toUpperCase().slice(0, 3),
-        },
-      };
-    },
-  );
-
-  const subtotal = round(
-    builtLines.reduce(
-      (sum, line) =>
-        sum +
-        line.line_extension_amount,
-      0,
-    ),
-  );
-
-  const taxTotal = round(
-    lines.reduce((sum, line) => {
-      const category =
-        String(
-          line.tax_category ||
-            "S",
-        ).toUpperCase();
-
-      const net = round(
-        Number(line.qty || 0) *
-          Number(
-            line.unit_price || 0,
-          ) -
-          Number(
-            line.discount_amount ||
-              0,
-          ),
-      );
-
-      return (
-        sum +
-        (category === "S"
-          ? round(
-              (net *
-                Number(
-                  line.tax_rate || 0,
-                )) /
-                100,
-            )
-          : 0)
-      );
-    }, 0),
-  );
-
-  const taxGroups: Record<string, {
-    taxable_amount: number;
-    tax_amount: number;
-    tax_category: { id: string | null; percent: number };
-  }> = {};
-
-  for (const line of lines) {
-    const category =
-      String(
-        line.tax_category || "S",
-      ).toUpperCase();
-
-    const configuredRate = Number(
-      line.tax_rate || 0,
-    );
-    // Non-standard tax categories must not inherit a standard VAT rate.
-    const rate = category === "S" ? configuredRate : 0;
-
-    const net = round(
-      Number(line.qty || 0) *
-        Number(
-          line.unit_price || 0,
-        ) -
-        Number(
-          line.discount_amount ||
-            0,
-        ),
-    );
-
-    const tax =
-      category === "S"
-        ? round(
-            (net * rate) / 100,
-          )
-        : 0;
-
-    const key =
-      `${category}:${rate}`;
-
-    taxGroups[key] ??= {
-      taxable_amount: 0,
-      tax_amount: 0,
-      tax_category: {
-        id: TAX_CATEGORY_ID[
-          category as keyof typeof TAX_CATEGORY_ID
-        ],
-        percent: rate,
-      },
-    };
-
-    // Keep the taxable base for zero-rated, exempt and out-of-scope
-    // lines visible in their own category subtotal; their tax remains zero.
-    taxGroups[key]
-      .taxable_amount = round(
-      taxGroups[key]
-        .taxable_amount +
-        net,
-    );
-
-    taxGroups[key].tax_amount =
-      round(
-        taxGroups[key]
-          .tax_amount + tax,
-      );
-  }
-
-  return omit({
-    business_id:
-      company.nrs_business_id,
-
-    irn,
-
-    issue_date:
-      invoice.issue_date,
-
-    due_date:
-      invoice.due_date,
-
-    issue_time:
-      invoice.issue_time
-        ? String(
-            invoice.issue_time,
-          ).slice(0, 8)
-        : undefined,
-
-    invoice_type_code: invoiceTypeCode,
-
-    invoice_kind: deriveInvoiceKind(invoice, lines),
-
-    payment_status:
-      toNrsPaymentStatus(invoice.nrs_payment_status),
-
-    note:
-      invoice.notes,
-
-    tax_point_date:
-      invoice.supply_date ??
-      invoice.issue_date,
-
-    document_currency_code:
-      String(
-        invoice.currency || "NGN",
-      ).toUpperCase(),
-
-    tax_currency_code:
-      String(
-        invoice.tax_currency_code ??
-          invoice.currency ??
-          "NGN",
-      ).toUpperCase(),
-
-    accounting_cost:
-      String(
-        invoice.accounting_cost ??
-          subtotal,
-      ),
-
-    buyer_reference:
-      invoice.customer_name,
-
-    accounting_supplier_party:
-      party(
-        company,
-        company.name,
-      ),
-
-    accounting_customer_party:
-      party(
-        customer,
-        invoice.customer_name,
-      ),
-
-    actual_delivery_date:
-      invoice.supply_date ??
-      invoice.issue_date,
-
-    payment_means:
-      invoice.payment_means_code
-        ? [
-            {
-              payment_means_code:
-                invoice.payment_means_code,
-
-              payment_due_date:
-                invoice.due_date,
-            },
-          ]
-        : undefined,
-
-    payment_terms_note:
-      invoice.payment_terms,
-
-    tax_total: [
-      {
-        tax_amount:
-          taxTotal,
-
-        tax_subtotal:
-          Object.values(
-            taxGroups,
-          ),
-      },
-    ],
-
-    legal_monetary_total:
-      createNrsMonetaryTotals(
-        subtotal,
-        taxTotal,
-      ),
-
-    invoice_line:
-      builtLines,
-  });
 }
 
 async function readBody(
@@ -977,6 +450,14 @@ Deno.serve(async (request) => {
         data: customer,
         error: customerError,
       },
+      {
+        data: original,
+        error: originalError,
+      },
+      {
+        data: placeRows,
+        error: placesError,
+      },
     ] =
       await Promise.all([
         db
@@ -1016,12 +497,26 @@ Deno.serve(async (request) => {
               data: null,
               error: null,
             }),
+
+        // The signed invoice a credit or debit note corrects.
+        invoice.original_invoice_id
+          ? db.from("invoices").select("*")
+              .eq("id", invoice.original_invoice_id)
+              .eq("company_id", invoice.company_id)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+
+        db.from("nrs_master_data")
+          .select("resource_type,code,label,metadata")
+          .in("resource_type", ["states", "lgas"]),
       ]);
 
-    // A failed read is not the same as missing details: never reject because of it.
-    if (linesError || companyError || customerError) {
+    // A failed read is not the same as missing details: never refuse because of it.
+    if (linesError || companyError || customerError || originalError || placesError) {
       return json({ ok: false, stage, error: "Invoice details could not be loaded. Nothing was sent.", retry_safe: true }, 500);
     }
+
+    const places = (placeRows ?? []) as Array<NrsPlace & { resource_type: string }>;
 
     // Compared again after the attempt is claimed, when the details are locked.
     const checkedContent = JSON.stringify([invoice, lines]);
@@ -1046,21 +541,18 @@ Deno.serve(async (request) => {
       }, 422);
     }
 
-    const normalizedInvoiceType = normalizeInvoiceTypeCode(invoice.invoice_type);
-    if (!normalizedInvoiceType.valid) {
-      const missing = normalizedInvoiceType.reason === "missing";
-      return json({
-        ok: false,
-        stage: "invoice_type_validation",
-        error: missing ? "Invoice type is required." : "Invoice type is not supported by the NRS invoice-type resource.",
-        code: missing ? "INVOICE_TYPE_REQUIRED" : "INVOICE_TYPE_UNSUPPORTED",
-        retry_safe: true,
-      }, 422);
-    }
+    /* -----------------------------------------------
+       5b. The same check the screens show. Nothing has been sent, so the invoice stays
+       as it is and can be corrected and sent again.
+    ------------------------------------------------ */
 
-    if ((lines ?? []).some((line) => normalizeTaxCategory(line.tax_category) === "O")) {
-      return json({ ok: false, stage: "tax_category_validation", code: "TAX_CATEGORY_NOT_IN_NRS_LIST",
-        error: OUT_OF_SCOPE_MESSAGE, retry_safe: true }, 422);
+    stage = "local_validation";
+    const problems = validateForNrsStrict({ invoice, lines: lines ?? [], company, customer, original })
+      .filter((issue) => issue.severity === "error");
+    if (problems.length) {
+      return json({ ok: false, stage, code: problems[0].code, retry_safe: true,
+        error: "Nothing was sent. Correct these details first.",
+        errors: problems.map((issue) => issue.message) }, 422);
     }
 
     /* -----------------------------------------------
@@ -1112,72 +604,6 @@ Deno.serve(async (request) => {
     );
 
     /* -----------------------------------------------
-       7. Local validation
-    ------------------------------------------------ */
-
-    stage =
-      "local_validation";
-
-    const localErrors =
-      validateInput(
-        invoice,
-        lines ?? [],
-        company,
-        customer,
-      );
-
-    if (
-      localErrors.length
-    ) {
-      await db
-        .from("invoices")
-        .update({
-          status:
-            "Rejected",
-
-          submission_status:
-            "rejected",
-
-          submission_response: {
-            stage,
-
-            errors:
-              localErrors,
-
-            irn,
-          },
-        })
-        .eq(
-          "id",
-          invoiceId,
-        );
-
-      console.error(
-        "NRS_STAGE",
-        {
-          stage,
-          invoice_id:
-            invoiceId,
-          errors:
-            localErrors,
-        },
-      );
-
-      return json(
-        {
-          ok: false,
-          stage,
-          error:
-            "Invoice failed local NRS validation",
-          errors:
-            localErrors,
-          irn,
-        },
-        422,
-      );
-    }
-
-    /* -----------------------------------------------
        8. Build payload
     ------------------------------------------------ */
 
@@ -1214,15 +640,13 @@ Deno.serve(async (request) => {
     }
     invoice.nrs_payment_status = ledgerNrsPaymentStatus;
 
-    const payload =
-      buildPayload(
-        invoice,
-        lines ?? [],
-        company,
-        customer,
-        irn,
-        normalizedInvoiceType.code,
-      );
+    const payload = mapNrsInvoicePayload({
+      invoice, lines: lines ?? [], company, customer, original, irn,
+      places: {
+        states: places.filter((place) => place.resource_type === "states"),
+        lgas: places.filter((place) => place.resource_type === "lgas"),
+      },
+    });
 
     /* -----------------------------------------------
        8b. Load taxpayer crypto (before an attempt is opened)

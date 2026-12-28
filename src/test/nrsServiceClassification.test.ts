@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { mapNrsLineClassification, deriveInvoiceKind, mapLine } from "../../supabase/functions/_shared/nrsMap";
+import { mapNrsLineClassification, deriveInvoiceKind, mapNrsInvoicePayload } from "../../supabase/functions/_shared/nrsMap";
 import { validateForNrsStrict } from "../../supabase/functions/_shared/strictValidators";
 
 const nrsSubmitSource = readFileSync(
@@ -46,7 +46,8 @@ describe("NRS goods and service classification mapping", () => {
   });
 
   it("does not leak goods classification fields into a service payload", () => {
-    const mapped = mapLine({ item_type: "service", isic_code: "7310", service_category: "Advertising", qty: 1, unit_price: 100, tax_rate: 7.5, tax_category: "S", unit_code: "EA" }, 0, "NGN").nrs;
+    const payload = mapNrsInvoicePayload({ ...validContext, irn: "X", lines: [{ item_type: "service", isic_code: "7310", service_category: "Advertising", qty: 1, unit_price: 100, tax_rate: 7.5, tax_category: "S", unit_code: "EA" }] });
+    const [mapped] = payload.invoice_line as Record<string, unknown>[];
     expect(mapped).toHaveProperty("isic_code", "7310");
     expect(mapped).toHaveProperty("service_category", "Advertising");
     expect(mapped).not.toHaveProperty("hsn_code");
@@ -98,11 +99,8 @@ describe("NRS goods and service classification mapping", () => {
     expect(issues.map((issue) => issue.code)).toContain("PRODUCT_CATEGORY_INVALID");
   });
 
-  it("keeps the server submit function wired to the shared mapper and conditional checks", () => {
-    expect(nrsSubmitSource).toContain("mapNrsLineClassification(line)");
-    expect(nrsSubmitSource).toContain("deriveInvoiceKind(invoice, lines)");
-    expect(nrsSubmitSource).toContain("service requires a four-digit NRS ISIC code");
-    expect(nrsSubmitSource).toContain("goods requires an NRS HSN code");
-    expect(nrsSubmitSource).toContain("NRS invoice_kind must be B2C, B2B, B2G or G2B");
+  it("sends with the same check and the same mapper the screens use", () => {
+    expect(nrsSubmitSource).toContain("validateForNrsStrict({ invoice, lines");
+    expect(nrsSubmitSource).toContain("mapNrsInvoicePayload({");
   });
 });

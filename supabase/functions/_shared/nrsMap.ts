@@ -4,23 +4,14 @@
  * This produces the REAL request body posted to
  *   POST /api/v1/invoice/validate
  *   POST /api/v1/invoice/sign
- * with the field names required by the NRS invoice schema. It is no longer an
- * internal-only preview structure.
+ * with the field names required by the NRS invoice schema. The sending function
+ * and the on-screen preview both use it, so the preview shows what is sent.
  */
-import { TAX_CATEGORY_ID, normalizeTaxCategory, type TaxCategoryShort } from "./taxCategory.ts";
+import { createNrsMonetaryTotals } from "./invoiceMonetaryTotals.ts";
+import { normalizeInvoiceTypeCode, needsOriginalInvoice } from "./nrsInvoiceType.ts";
+import { NO_PLACES, placeCodes, type NrsPlaces } from "./nrsLocation.ts";
+import { TAX_CATEGORY_ID, normalizeTaxCategory } from "./taxCategory.ts";
 import { toNrsPaymentStatus } from "./nrsPaymentStatus.ts";
-
-export const INVOICE_TYPE_CODE: Record<string, string> = {
-  commercial: "396",
-  credit_note: "381",
-  debit_note: "383",
-  corrected: "384",
-  proforma: "325",
-};
-
-export function round2(n: number): number {
-  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-}
 
 type AnyRow = Record<string, unknown>;
 
@@ -66,172 +57,144 @@ export function deriveInvoiceKind(invoice: AnyRow, _lines: AnyRow[]): string {
   return ["B2C", "B2B", "B2G", "G2B"].includes(value) ? value : "";
 }
 
-function buildAddress(source: AnyRow | null) {
-  return omitEmpty({
-    street_name: source?.address_line1 ?? null,
-    additional_street_name: source?.address_line2 ?? null,
-    city_name: source?.city ?? null,
-    postal_zone: source?.postcode ?? null,
-    country_subentity: source?.state ?? null,
-    country_subentity_code: source?.lga ?? null,
-    country: String(source?.country_code ?? "NG").toUpperCase(),
-  });
+/** TIN, or the incorporation number NRS accepts in its place as RN-<number>. */
+export function partyTin(source: AnyRow | null): string {
+  const tin = String(source?.tin ?? "").trim();
+  const incorporation = String(source?.rc_number ?? "").trim().toUpperCase();
+  return tin || (/^RN-\w+$/.test(incorporation) ? incorporation : "");
 }
 
-export function buildSupplierParty(company: AnyRow | null) {
-  return omitEmpty({
-    party_name: company?.legal_name ?? company?.name ?? null,
-    tin: company?.tin ?? null,
-    email: company?.email ?? null,
-    telephone: company?.phone ?? null,
-    business_description: company?.industry ?? company?.industry_code ?? null,
-    postal_address: buildAddress(company),
-  });
+/** NRS wants +2348012345678; spaces, dashes and brackets are only formatting. */
+export function partyPhone(source: AnyRow | null): string {
+  return String(source?.phone ?? "").replace(/[\s().-]/g, "");
 }
 
-export function buildCustomerParty(customer: AnyRow | null, invoice: AnyRow) {
-  return omitEmpty({
-    party_name: customer?.name ?? invoice?.customer_name ?? null,
-    tin: customer?.tin ?? null,
-    email: customer?.email ?? null,
-    telephone: customer?.phone ?? null,
-    postal_address: buildAddress(customer),
-  });
+const filled = (value: unknown) => String(value ?? "").trim() !== "";
+
+/**
+ * NRS makes the buyer block optional for consumer (B2C) sales, but every main field
+ * inside it is mandatory. So a consumer's details go in full or not at all.
+ */
+export function sendsBuyerParty(kind: string, customer: AnyRow | null): boolean {
+  if (kind !== "B2C") return true;
+  return filled(partyTin(customer)) &&
+    [customer?.email, customer?.address_line1, customer?.city, customer?.state].every(filled);
 }
 
-export interface MappedLine {
-  short: TaxCategoryShort | null;
-  taxRate: number;
-  netAmount: number;
-  taxableAmount: number;
-  taxAmount: number;
-  nrs: AnyRow;
-}
-
-export function mapLine(line: AnyRow, index: number, currency: string): MappedLine {
-  const qty = Number(line?.qty ?? 0);
-  const unitPrice = Number(line?.unit_price ?? 0);
-  const taxRate = Number(line?.tax_rate ?? 0);
-  const discount = Number(line?.discount_amount ?? 0);
-  const short = normalizeTaxCategory(line?.tax_category);
-  const net = round2(qty * unitPrice - discount);
-  const taxable = short === "S" ? net : 0;
-  const taxAmount = short === "S" ? round2(net * (taxRate / 100)) : 0;
-  const unitCode = String(line?.unit_code ?? "EA").toUpperCase();
-  const gross = round2(qty * unitPrice);
-
+function party(source: AnyRow | null, fallbackName: unknown, places: NrsPlaces) {
+  const { state, lga } = placeCodes(source, places);
   return {
-    short,
-    taxRate,
-    netAmount: net,
-    taxableAmount: taxable,
-    taxAmount,
-    nrs: omitEmpty({
-      ...mapNrsLineClassification(line),
-      discount_rate: gross > 0 ? round2((discount / gross) * 100) : 0,
-      discount_amount: discount,
-      fee_rate: 0,
-      fee_amount: 0,
-      invoiced_quantity: qty,
-      invoiced_quantity_unit_code: unitCode,
-      line_extension_amount: net,
-      item: omitEmpty({
-        name: line?.description ?? null,
-        description: line?.description ?? null,
-        sellers_item_identification: line?.sku ?? line?.id ?? String(index),
-        classified_tax_category: short
-          ? { id: TAX_CATEGORY_ID[short], percent: short === "S" ? taxRate : 0 }
-          : undefined,
-      }),
-      price: omitEmpty({
-        price_amount: unitPrice,
-        base_quantity: Number(line?.base_quantity ?? 1),
-        price_unit: `${currency} per ${unitCode}`,
-      }),
-    }),
+    party_name: source?.legal_name ?? source?.name ?? fallbackName,
+    tin: partyTin(source),
+    email: source?.email ?? null,
+    telephone: partyPhone(source),
+    business_description: source?.business_description ?? source?.industry ?? null,
+    postal_address: {
+      street_name: source?.address_line1 ?? null,
+      city_name: source?.city ?? null,
+      postal_zone: source?.postcode ?? null,
+      lga,
+      state,
+      country: String(source?.country_code || "NG").trim().toUpperCase(),
+    },
   };
 }
+
+const money = (value: number) => Math.round(value * 100) / 100;
 
 export interface MapPayloadInput {
   invoice: AnyRow;
   lines: AnyRow[];
   company: AnyRow | null;
   customer: AnyRow | null;
+  /** The signed invoice a credit or debit note corrects. */
+  original?: AnyRow | null;
+  places?: NrsPlaces;
   irn: string;
 }
 
-export function mapNrsInvoicePayload({ invoice, lines, company, customer, irn }: MapPayloadInput): AnyRow {
-  const currency = String(invoice?.currency ?? "NGN").toUpperCase();
-  const mapped = (lines ?? []).map((l, i) => mapLine(l, i, currency));
+export function mapNrsInvoicePayload(
+  { invoice, lines, company, customer, original = null, places = NO_PLACES, irn }: MapPayloadInput,
+): AnyRow {
+  const taxGroups: Record<string, {
+    taxable_amount: number; tax_amount: number; tax_category: { id: string | null; percent: number };
+  }> = {};
+  let subtotal = 0;
+  let taxTotal = 0;
 
-  const subtotal = round2(mapped.reduce((s, l) => s + l.netAmount, 0));
-  const taxTotal = round2(mapped.reduce((s, l) => s + l.taxAmount, 0));
-  const discountTotal = Number(invoice?.discount_total ?? 0);
-  const payable = round2(subtotal + taxTotal - discountTotal);
+  const invoiceLines = lines.map((line, index) => {
+    const quantity = Number(line.qty || 0);
+    const unitPrice = Number(line.unit_price || 0);
+    const discount = Number(line.discount_amount || 0);
+    const gross = quantity * unitPrice;
+    const net = money(gross - discount);
+    const category = normalizeTaxCategory(line.tax_category ?? "S") ?? "O";
+    // Only standard-rated lines carry VAT, whatever rate is left on the line.
+    const rate = category === "S" ? Number(line.tax_rate || 0) : 0;
+    const tax = money(net * rate / 100);
 
-  const groups = new Map<string, { taxable_amount: number; tax_amount: number; tax_category: { id: string | null; percent: number } }>();
-  for (const line of mapped) {
-    if (!line.short) continue; // invalid categories are rejected by validation before this point
-    const percent = line.short === "S" ? line.taxRate : 0;
-    const key = `${line.short}:${percent}`;
-    const existing = groups.get(key) ?? {
-      taxable_amount: 0,
-      tax_amount: 0,
-      tax_category: { id: TAX_CATEGORY_ID[line.short], percent },
+    subtotal = money(subtotal + net);
+    taxTotal = money(taxTotal + tax);
+    const group = taxGroups[`${category}:${rate}`] ??= {
+      taxable_amount: 0, tax_amount: 0, tax_category: { id: TAX_CATEGORY_ID[category], percent: rate },
     };
-    existing.taxable_amount = round2(existing.taxable_amount + line.taxableAmount);
-    existing.tax_amount = round2(existing.tax_amount + line.taxAmount);
-    groups.set(key, existing);
-  }
+    group.taxable_amount = money(group.taxable_amount + net);
+    group.tax_amount = money(group.tax_amount + tax);
 
-  const invoiceType = String(invoice?.invoice_type ?? "commercial");
-  const issueTime = typeof invoice?.issue_time === "string" && /^\d{2}:\d{2}(:\d{2})?$/.test(invoice.issue_time)
-    ? (invoice.issue_time.length === 5 ? `${invoice.issue_time}:00` : invoice.issue_time)
-    : null;
+    return {
+      position: line.position ?? index,
+      ...mapNrsLineClassification(line),
+      discount_rate: gross ? money(discount / gross * 100) : 0,
+      discount_amount: discount,
+      fee_rate: 0,
+      fee_amount: 0,
+      invoiced_quantity: quantity,
+      line_extension_amount: net,
+      item: {
+        name: line.description,
+        description: line.description,
+        sellers_item_identification: line.line_uuid ?? line.id,
+      },
+      price: {
+        price_amount: unitPrice,
+        base_quantity: 1,
+        price_unit: String(line.unit_code || "EA").trim().toUpperCase(),
+      },
+    };
+  });
+
+  const type = normalizeInvoiceTypeCode(invoice.invoice_type);
+  const kind = deriveInvoiceKind(invoice, lines);
 
   return omitEmpty({
-    business_id: company?.nrs_business_id ?? null,
+    business_id: company?.nrs_business_id,
     irn,
-    issue_date: invoice?.issue_date ?? null,
-    due_date: invoice?.due_date ?? null,
-    issue_time: issueTime,
-    invoice_type_code: INVOICE_TYPE_CODE[invoiceType] ?? "396",
-    invoice_kind: deriveInvoiceKind(invoice, lines ?? []),
-    payment_status: toNrsPaymentStatus(invoice?.nrs_payment_status),
-    note: invoice?.notes ?? null,
-    tax_point_date: invoice?.supply_date ?? invoice?.issue_date ?? null,
-    document_currency_code: currency,
-    tax_currency_code: String(invoice?.tax_currency_code ?? currency).toUpperCase(),
-    accounting_cost: invoice?.accounting_cost != null ? String(invoice.accounting_cost) : String(subtotal),
-    buyer_reference: invoice?.po_reference ?? invoice?.customer_name ?? null,
-    invoice_delivery_period: invoice?.delivery_period_start && invoice?.delivery_period_end
-      ? { start_date: invoice.delivery_period_start, end_date: invoice.delivery_period_end }
+    issue_date: invoice.issue_date,
+    due_date: invoice.due_date,
+    issue_time: invoice.issue_time ? String(invoice.issue_time).slice(0, 8) : undefined,
+    invoice_type_code: type.valid ? type.code : undefined,
+    invoice_kind: kind,
+    payment_status: toNrsPaymentStatus(invoice.nrs_payment_status),
+    note: invoice.notes,
+    tax_point_date: invoice.supply_date ?? invoice.issue_date,
+    document_currency_code: String(invoice.currency || "NGN").toUpperCase(),
+    tax_currency_code: String(invoice.tax_currency_code ?? invoice.currency ?? "NGN").toUpperCase(),
+    accounting_cost: String(invoice.accounting_cost ?? subtotal),
+    buyer_reference: invoice.customer_name,
+    billing_reference: needsOriginalInvoice(invoice.invoice_type) && original
+      ? [{ irn: original.irn, issue_date: original.issue_date }]
       : undefined,
-    order_reference: invoice?.po_reference ?? null,
-    billing_reference: invoice?.original_invoice_number
-      ? [{ irn: invoice.original_invoice_number, issue_date: invoice?.original_invoice_date ?? null }]
+    accounting_supplier_party: party(company, company?.name, places),
+    accounting_customer_party: sendsBuyerParty(kind, customer)
+      ? party(customer, invoice.customer_name, places)
       : undefined,
-    actual_delivery_date: invoice?.supply_date ?? null,
-    accounting_supplier_party: buildSupplierParty(company),
-    accounting_customer_party: buildCustomerParty(customer, invoice),
-    payment_means: invoice?.payment_means_code
-      ? [{ payment_means_code: String(invoice.payment_means_code), payment_due_date: invoice?.due_date ?? null }]
+    actual_delivery_date: invoice.supply_date ?? invoice.issue_date,
+    payment_means: invoice.payment_means_code
+      ? [{ payment_means_code: invoice.payment_means_code, payment_due_date: invoice.due_date }]
       : undefined,
-    payment_terms_note: invoice?.payment_terms ?? null,
-    allowance_charge: discountTotal > 0
-      ? [{ charge_indicator: false, amount: discountTotal }]
-      : undefined,
-    tax_total: [{
-      tax_amount: taxTotal,
-      tax_subtotal: Array.from(groups.values()),
-    }],
-    legal_monetary_total: {
-      line_extension_amount: subtotal,
-      tax_exclusive_amount: subtotal,
-      tax_inclusive_amount: round2(subtotal + taxTotal),
-      payable_amount: payable,
-      allowance_total_amount: discountTotal > 0 ? discountTotal : undefined,
-    },
-    invoice_line: mapped.map((l) => l.nrs),
+    payment_terms_note: invoice.payment_terms,
+    tax_total: [{ tax_amount: taxTotal, tax_subtotal: Object.values(taxGroups) }],
+    legal_monetary_total: createNrsMonetaryTotals(subtotal, taxTotal),
+    invoice_line: invoiceLines,
   });
 }

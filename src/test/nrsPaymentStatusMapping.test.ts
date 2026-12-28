@@ -8,10 +8,7 @@ const nrsSubmitSource = readFileSync(
   resolve(process.cwd(), "supabase/functions/nrs-submit/index.ts"),
   "utf8",
 );
-const payloadBuilder = nrsSubmitSource.slice(
-  nrsSubmitSource.indexOf("function buildPayload("),
-  nrsSubmitSource.indexOf("/* -----------------------------------------------", nrsSubmitSource.indexOf("function buildPayload(")),
-);
+const payloadBuilder = readFileSync(resolve(process.cwd(), "supabase/functions/_shared/nrsMap.ts"), "utf8");
 
 describe("NRS payment status mapping", () => {
   it.each([
@@ -74,7 +71,7 @@ describe("NRS payment status mapping", () => {
 
   it("preserves the live signing payload keys, payment means mapping, and validate/sign isolation", () => {
     const requiredKeys = [
-      "business_id:", "irn:", "issue_date:", "due_date:", "invoice_type_code:",
+      "business_id:", "irn,", "issue_date:", "due_date:", "invoice_type_code:",
       "invoice_kind:", "payment_status:", "document_currency_code:", "tax_currency_code:",
       "accounting_cost:", "buyer_reference:", "accounting_supplier_party:",
       "accounting_customer_party:", "payment_means:", "tax_total:",

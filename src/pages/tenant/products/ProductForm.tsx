@@ -1,8 +1,6 @@
 import {
   ArrowLeft,
   Box,
-  Check,
-  ChevronsUpDown,
   Hash,
   Info,
   Package,
@@ -39,33 +37,12 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useNrsMasterData } from "@/hooks/useNrsMasterData";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { NrsCodePicker } from "@/components/nrs/NrsCodePicker";
+import { UNIT_CODE_OPTIONS, unitText } from "@/lib/nrs/codes";
 
 const VALID_TAX_CATEGORY_CODES = new Set(["S", "Z", "E", "O"] as const);
 
 type ValidTaxCategory = "S" | "Z" | "E" | "O";
-
-const DEFAULT_UNITS = [
-  { code: "EA", label: "Each" },
-  { code: "Bag", label: "Bag" },
-  { code: "Carton", label: "Carton" },
-  { code: "Jerry can", label: "Jerry can" },
-  { code: "Trip", label: "Trip" },
-  { code: "Hour", label: "Hour" },
-  { code: "Piece", label: "Piece" },
-];
 
 const DEFAULT_TAX_CATEGORIES: {
   code: ValidTaxCategory;
@@ -143,7 +120,6 @@ export default function ProductForm({ mode }: ProductFormProps) {
     useState<ValidTaxCategory>("S");
   const [itemType, setItemType] = useState<"goods" | "service">("goods");
   const [classificationCode, setClassificationCode] = useState<string>("");
-  const [openClassification, setOpenClassification] = useState(false);
   const [hsnCode, setHsnCode] = useState<string>("");
   const [productCategory, setProductCategory] = useState<string>("");
   const [isicCode, setIsicCode] = useState<string>("");
@@ -161,7 +137,7 @@ export default function ProductForm({ mode }: ProductFormProps) {
   const unitCodes =
     unitCodesRaw && unitCodesRaw.length > 0
       ? unitCodesRaw
-      : DEFAULT_UNITS;
+      : UNIT_CODE_OPTIONS;
 
   /*
    * Only expose tax categories that the application/database
@@ -279,8 +255,8 @@ export default function ProductForm({ mode }: ProductFormProps) {
 
     const normalizedUnitCode = unitCode.trim().toUpperCase();
 
-    if (!normalizedUnitCode) {
-      toast.error("Unit code is required");
+    if (!/^[A-Z0-9]{2,3}$/.test(normalizedUnitCode)) {
+      toast.error("Choose an NRS unit from the list");
       return;
     }
 
@@ -488,6 +464,7 @@ export default function ProductForm({ mode }: ProductFormProps) {
                     </SelectItem>
                   </SelectContent>
                 </Select>
+                <FieldHint>For your own lists. NRS receives the NRS unit below.</FieldHint>
               </Field>
 
               <Field label="NRS item type" required>
@@ -510,49 +487,30 @@ export default function ProductForm({ mode }: ProductFormProps) {
               </Field>
 
               <Field label={itemType === "service" ? "NRS ISIC code" : "NRS HSN code"} required>
-                <Popover open={openClassification} onOpenChange={setOpenClassification}>
-                  <PopoverTrigger asChild>
-                    <Button variant="outline" role="combobox" aria-expanded={openClassification}
-                      className="h-10 w-full justify-between animate-none font-mono text-left font-normal">
-                      <span className="truncate">{classificationCode || (itemType === "service" ? "Select four-digit ISIC code..." : "Select HSN code...")}</span>
-                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-[350px] p-0" align="start">
-                    <Command>
-                      <CommandInput placeholder="Search NRS code or description..." />
-                      <CommandList className="max-h-[250px]">
-                        <CommandEmpty>No NRS code found. Check that master data has synchronized.</CommandEmpty>
-                        <CommandGroup>
-                          {classificationOptions.map((option) => (
-                            <CommandItem key={option.code} value={`${option.code} ${option.label}`} onSelect={() => {
-                              setClassificationCode(option.code);
-                              if (itemType === "service") {
-                                setIsicCode(option.code);
-                                setServiceCategory(option.label);
-                              } else {
-                                setHsnCode(option.code);
-                                setProductCategory(option.label);
-                              }
-                              setOpenClassification(false);
-                              if (option.metadata) {
-                                const metadata = option.metadata as Record<string, unknown>;
-                                const normalizedMetadataCategory = normalizeTaxCategory(metadata.tax_category ?? metadata.tax_code ?? metadata.default_tax_code ?? metadata.default_tax_category);
-                                if (normalizedMetadataCategory) setTaxCategory(normalizedMetadataCategory);
-                                const normalizedMetadataRate = normalizeTaxRate(metadata.tax_rate ?? metadata.default_tax_rate);
-                                if (normalizedMetadataRate !== null) setTaxRate(normalizedMetadataRate);
-                              }
-                            }} className="text-xs">
-                              <Check className={cn("mr-2 h-4 w-4", classificationCode === option.code ? "opacity-100" : "opacity-0")} />
-                              <span className="mr-1.5 font-mono font-medium">{option.code}</span>
-                              <span className="truncate text-muted-foreground">{option.label}</span>
-                            </CommandItem>
-                          ))}
-                        </CommandGroup>
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
+                <NrsCodePicker
+                  label={itemType === "service" ? "NRS ISIC code" : "NRS HSN code"}
+                  value={classificationCode}
+                  options={classificationOptions}
+                  placeholder={itemType === "service" ? "Choose a service code" : "Choose a product code"}
+                  className="font-mono"
+                  onSelect={(option) => {
+                    setClassificationCode(option.code);
+                    if (itemType === "service") {
+                      setIsicCode(option.code);
+                      setServiceCategory(option.label);
+                    } else {
+                      setHsnCode(option.code);
+                      setProductCategory(option.label);
+                    }
+                    if (option.metadata) {
+                      const metadata = option.metadata as Record<string, unknown>;
+                      const normalizedMetadataCategory = normalizeTaxCategory(metadata.tax_category ?? metadata.tax_code ?? metadata.default_tax_code ?? metadata.default_tax_category);
+                      if (normalizedMetadataCategory) setTaxCategory(normalizedMetadataCategory);
+                      const normalizedMetadataRate = normalizeTaxRate(metadata.tax_rate ?? metadata.default_tax_rate);
+                      if (normalizedMetadataRate !== null) setTaxRate(normalizedMetadataRate);
+                    }
+                  }}
+                />
                 <FieldHint>{itemType === "service" ? "Choose from the NRS services-codes resource. ISIC must contain exactly four digits." : "Choose from the NRS hs-codes resource."}</FieldHint>
               </Field>
 
@@ -621,31 +579,16 @@ export default function ProductForm({ mode }: ProductFormProps) {
                 </FieldHint>
               </Field>
 
-              <Field label="Unit code (NRS)">
-                <Select
+              <Field label="NRS unit" required>
+                <NrsCodePicker
+                  label="NRS unit"
                   value={unitCode}
-                  onValueChange={setUnitCode}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-
-                  <SelectContent className="max-h-72">
-                    {unitCodes.map((option) => (
-                      <SelectItem
-                        key={option.code}
-                        value={option.code}
-                      >
-                        {option.label} ({option.code})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <FieldHint>
-                  UN/ECE Rec 20 unit code for NRS
-                  reporting.
-                </FieldHint>
+                  text={unitText(unitCodes, unitCode)}
+                  options={unitCodes}
+                  placeholder="Choose a unit"
+                  onSelect={(option) => setUnitCode(option.code)}
+                />
+                <FieldHint>Sent to NRS on every invoice.</FieldHint>
               </Field>
 
               <Field label="Tax category">

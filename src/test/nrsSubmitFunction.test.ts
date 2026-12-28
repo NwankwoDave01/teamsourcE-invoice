@@ -7,14 +7,14 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 type Row = Record<string, unknown>;
 interface World {
   invoice: Row; lines: Row[]; company: Row; customer: Row; crypto: Row | null;
-  secrets: Row[]; attempts: Row[]; failTable?: string; onClaim?: () => void; failPending?: boolean;
+  secrets: Row[]; attempts: Row[]; others?: Row[]; master?: Row[]; failTable?: string; onClaim?: () => void; failPending?: boolean;
 }
 let world: World;
 let handler: (request: Request) => Promise<Response>;
 const nrs = vi.fn<(url: string) => Promise<Response>>();
 
 const rowsFor = (table: string): Row[] => ({
-  invoices: [world.invoice], invoice_lines: world.lines, companies: [world.company],
+  invoices: [world.invoice, ...(world.others ?? [])], nrs_master_data: world.master ?? [], invoice_lines: world.lines, companies: [world.company],
   customers: [world.customer], nrs_taxpayer_crypto: world.crypto ? [world.crypto] : [],
   nrs_submission_attempts: world.attempts,
 }[table] ?? []);
@@ -36,6 +36,7 @@ function query(table: string) {
   const builder = {
     select: () => builder, order: () => builder,
     eq: (key: string, value: unknown) => { filters.push([key, value]); return builder; },
+    in: () => builder,
     maybeSingle: () => { single = true; return builder; },
     update: (value: Row) => { patch = value; return builder; },
     then: (done: (value: unknown) => unknown, fail?: (reason: unknown) => unknown) => Promise.resolve().then(run).then(done, fail),
@@ -236,5 +237,83 @@ describe("nrs-submit", () => {
     expect(nrs).not.toHaveBeenCalled();
     expect(world.attempts).toEqual([]);
     expect(world.invoice.status).toBe("Ready");
+  });
+
+  it("keeps the invoice Ready and lists every problem when the check fails", async () => {
+    world.customer.tin = null;
+    world.lines[0].unit_code = "CARTON";
+    const before = structuredClone(world.invoice);
+    const { status, body } = await submit();
+    expect(status).toBe(422);
+    expect(body).toMatchObject({ ok: false, stage: "local_validation", retry_safe: true,
+      errors: ["Customer's TIN is missing.", 'Line 1: "CARTON" is not an NRS unit code. Choose a unit from the list.'] });
+    expect(world.invoice).toEqual(before);
+    expect(nrs).not.toHaveBeenCalled();
+  });
+
+  describe("credit and debit notes", () => {
+    const signed = { id: "inv-0", company_id: "co-1", status: "Signed", irn: "INV000-ABCDEFGH-20261101", issue_date: "2026-11-01" };
+
+    it.each(["380", "384", "393", "394"])("names the original invoice for type %s", async (type) => {
+      Object.assign(world.invoice, { invoice_type: type, original_invoice_id: "inv-0" });
+      world.others = [signed];
+      expect((await submit()).body).toMatchObject({ ok: true });
+      expect(world.attempts[0].request_payload).toMatchObject({
+        invoice_type_code: type, billing_reference: [{ irn: signed.irn, issue_date: "2026-11-01" }],
+      });
+    });
+
+    it.each([
+      ["none is chosen", null, [signed], "ORIGINAL_INVOICE_REQUIRED"],
+      ["it is not signed", "inv-0", [{ ...signed, status: "Ready", irn: null }], "ORIGINAL_INVOICE_INVALID"],
+      ["it belongs to another company", "inv-0", [{ ...signed, company_id: "co-2" }], "ORIGINAL_INVOICE_REQUIRED"],
+    ])("refuses when %s", async (_label, original, others, code) => {
+      Object.assign(world.invoice, { invoice_type: "380", original_invoice_id: original });
+      world.others = others;
+      expect((await submit()).body).toMatchObject({ ok: false, code, retry_safe: true });
+      expect(nrs).not.toHaveBeenCalled();
+    });
+
+    it("sends no reference on an ordinary invoice", async () => {
+      await submit();
+      expect(world.attempts[0].request_payload).not.toHaveProperty("billing_reference");
+    });
+  });
+
+  describe("consumer sales", () => {
+    beforeEach(() => { Object.assign(world.invoice, { transaction_type: "B2C", invoice_kind: null }); });
+
+    it("sends a consumer's name only when their details are incomplete", async () => {
+      Object.assign(world.customer, { tin: null, email: null, address_line1: null });
+      expect((await submit()).body).toMatchObject({ ok: true });
+      expect(world.attempts[0].request_payload).toMatchObject({ invoice_kind: "B2C", buyer_reference: "Buyer" });
+      expect(world.attempts[0].request_payload).not.toHaveProperty("accounting_customer_party");
+    });
+
+    it("sends a consumer's details when they are complete", async () => {
+      await submit();
+      expect(world.attempts[0].request_payload).toMatchObject({ accounting_customer_party: { tin: "12345678-0001" } });
+    });
+  });
+
+  it("sends the incorporation number when a business has no TIN, and tidies the phone number", async () => {
+    Object.assign(world.customer, { tin: "", rc_number: "RN-847789", phone: "+234 801 234 5678" });
+    expect((await submit()).body).toMatchObject({ ok: true });
+    expect(world.attempts[0].request_payload).toMatchObject({ accounting_customer_party: { tin: "RN-847789", telephone: "+2348012345678" } });
+  });
+
+  it("turns typed state and local government names into NRS codes", async () => {
+    world.master = [
+      { resource_type: "states", code: "NG-LA", label: "Lagos" },
+      { resource_type: "states", code: "NG-OG", label: "Ogun" },
+      { resource_type: "lgas", code: "NG-LA-IKJ", label: "Ikeja", metadata: { state_code: "NG-LA" } },
+    ];
+    Object.assign(world.company, { state: "Lagos ", lga: "ikeja" });
+    Object.assign(world.customer, { state: "Ogun State", lga: "Somewhere" });
+    await submit();
+    expect(world.attempts[0].request_payload).toMatchObject({
+      accounting_supplier_party: { postal_address: { state: "NG-LA", lga: "NG-LA-IKJ" } },
+      accounting_customer_party: { postal_address: { state: "NG-OG", lga: "Somewhere" } },
+    });
   });
 });
