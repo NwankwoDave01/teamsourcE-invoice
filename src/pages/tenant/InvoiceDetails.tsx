@@ -1,10 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Download, FileText, Loader2, MoreHorizontal, Pencil, Plus, Printer, SearchCheck, Send, XCircle } from "lucide-react";
+import { ArrowLeft, Download, Eye, FileText, Loader2, MoreHorizontal, Pencil, Plus, Printer, SearchCheck, Send, XCircle } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { InvoiceInAccounting } from "@/components/accounting/InvoiceInAccounting";
 import { InvoicePanel, PANEL_BUTTON, PANEL_LINK } from "@/components/invoices/InvoicePanel";
 import { InvoicePaper } from "@/components/invoices/InvoicePaper";
+import { InvoicePreview } from "@/components/invoices/InvoicePreview";
 import { InvoicePayments, type InvoicePaymentsHandle } from "@/components/invoices/InvoicePayments";
 import { InvoiceRejectionNotice } from "@/components/nrs/InvoiceRejectionNotice";
 import { NrsBeforeSending } from "@/components/nrs/NrsBeforeSending";
@@ -13,7 +14,7 @@ import { NrsProof, NrsRecordCard } from "@/components/nrs/NrsRecordCard";
 import { NrsLogo } from "@/components/nrs/Readiness";
 import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { PrintableInvoice, type PrintableInvoiceData } from "@/components/shared/PrintableInvoice";
+import { PrintableInvoice } from "@/components/shared/PrintableInvoice";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -35,6 +36,8 @@ import { formatDate } from "@/lib/format";
 import { stillToPay } from "@/lib/homeFigures";
 import { invoiceSteps, moneyLine } from "@/lib/invoiceProgress";
 import { invoicePayment, invoiceStage } from "@/lib/invoiceState";
+import { invoiceDocument } from "@/lib/invoiceDocument";
+import { UNIT_CODE_OPTIONS, unitsForPicking } from "@/lib/nrs/codes";
 import { documentText } from "@/lib/nrs/displayLabels";
 import { invoiceMode, NRS_MODE_TEXT } from "@/lib/nrs/invoiceMode";
 import { canReopenRejected, rejectionReasons } from "@/lib/nrs/invoiceProtection";
@@ -70,6 +73,8 @@ function InvoiceView({ id }: { id: string | undefined }) {
   const nrsCheck = useNrsCheck(invoice);
   const nrsIssues = nrsCheck.data;
   const { data: invoiceTypes } = useNrsMasterData("invoice-types");
+  const { data: paymentMeans } = useNrsMasterData("payment-means");
+  const { data: unitCodes } = useNrsMasterData("unit-codes");
   const ask = useNrsAsk(id ?? "");
   const payments = useRef<InvoicePaymentsHandle>(null);
   const { data: original } = useInvoice(invoice?.original_invoice_id ?? undefined);
@@ -102,13 +107,7 @@ function InvoiceView({ id }: { id: string | undefined }) {
   const nrsChecks = nrsRecord.data?.checks ?? [];
   const nrsUpdates = nrsRecord.data?.updates ?? [];
   const [confirmReject, setConfirmReject] = useState(false);
-  const printableInvoice: PrintableInvoiceData | null = invoice
-    ? {
-        ...invoice,
-        customer_tin: customer?.tin ?? null,
-        customer_address: customer?.address_line1 ?? null,
-      }
-    : null;
+  const [showPreview, setShowPreview] = useState(false);
 
   if (isLoading) {
     return (
@@ -210,9 +209,14 @@ function InvoiceView({ id }: { id: string | undefined }) {
   const showResult = lastResult && lastResult.kind !== "success" && !unknown && !signed && !(invoice.status === "Rejected" && refused);
   const checkingHistory = history.isPending || history.isFetching;
 
-  const downloadPdf = () => {
-    downloadInvoicePdf(invoice, company);
-    toast.success(`Downloaded PDF for ${invoice.number}`);
+  const paper = invoiceDocument({ invoice, company, customer, mode, original, invoiceTypes, paymentMeans, units: unitsForPicking(unitCodes?.length ? unitCodes : UNIT_CODE_OPTIONS) });
+  const downloadPdf = async () => {
+    try {
+      await downloadInvoicePdf(paper);
+      toast.success(`Downloaded PDF for ${invoice.number}`);
+    } catch {
+      toast.error("The PDF couldn't be made", { description: "Refresh the page and try again." });
+    }
   };
 
   const editLink = (main: boolean) => canEdit && (
@@ -287,7 +291,8 @@ function InvoiceView({ id }: { id: string | undefined }) {
             : paid ? "There is nothing left to do." : late ? "Record it here when your customer pays."
             : "Download it and send it yourself. NRS doesn't deliver it for you.",
           actions: <>
-            <Button className={PANEL_BUTTON} onClick={downloadPdf}><Download className="h-4 w-4" />Download PDF</Button>
+            <Button className={PANEL_BUTTON} onClick={() => void downloadPdf()}><Download className="h-4 w-4" />Download PDF</Button>
+            <Button variant="ghost" className={PANEL_LINK} onClick={() => setShowPreview(true)}><Eye className="h-4 w-4" />Preview</Button>
             {canPay && !isNote && stillToPay(invoice) > 0 && <Button variant="ghost" className={PANEL_LINK} onClick={() => payments.current?.record()}><Plus className="h-4 w-4" />Record payment</Button>}
           </>,
         };
@@ -301,7 +306,7 @@ function InvoiceView({ id }: { id: string | undefined }) {
   return (
     <div>
       <div className="print-only">
-        {printableInvoice && <PrintableInvoice invoices={[printableInvoice]} company={company} />}
+        <PrintableInvoice documents={[paper]} />
       </div>
       <div className="screen-only">
         <PageHeader
@@ -309,8 +314,9 @@ function InvoiceView({ id }: { id: string | undefined }) {
           breadcrumbs={[{ label: "Invoices", href: "/app/invoices" }, { label: invoice.number }]}
           actions={
             <>
+              {!issuedGroup && <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setShowPreview(true)}><Eye className="h-4 w-4" />Preview</Button>}
               <Button variant="outline" size="sm" className="gap-1.5" onClick={() => window.print()}><Printer className="h-4 w-4" />Print</Button>
-              {!issuedGroup && <Button variant="outline" size="sm" className="gap-1.5" onClick={downloadPdf}><Download className="h-4 w-4" />PDF</Button>}
+              {!issuedGroup && <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void downloadPdf()}><Download className="h-4 w-4" />PDF</Button>}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button variant="outline" size="icon" className="h-9 w-9" aria-label="More actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
@@ -373,6 +379,7 @@ function InvoiceView({ id }: { id: string | undefined }) {
           </div>
         </div>
 
+        <InvoicePreview document={paper} open={showPreview} onOpenChange={setShowPreview} onDownload={() => void downloadPdf()} />
         <NrsPayloadPreviewDialog invoiceId={invoice.id} open={previewOpen} onOpenChange={setPreviewOpen} />
 
         <AlertDialog open={confirmReject} onOpenChange={setConfirmReject}>
