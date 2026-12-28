@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Loader2, Plus, RotateCcw } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -22,8 +22,8 @@ const today = () => {
 const cents = (value: string | number) => Math.round(Number(value) * 100);
 type PaymentForm = { requestId: string; amount: string; date: string; method: InvoicePaymentRow["method"]; reference: string; notes: string };
 
-/** Payments received for this invoice. They belong to the invoice and need no accounting. */
-export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoiceTotal, currency, markedPaid }: {
+export interface InvoicePaymentsHandle { record: () => void }
+interface InvoicePaymentsProps {
   invoiceId: string;
   invoiceStatus: string;
   invoiceType: string | null;
@@ -31,7 +31,11 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoice
   currency: string;
   /** The invoice was sent to NRS as already paid. */
   markedPaid: boolean;
-}) {
+}
+
+/** Payments received for this invoice. They belong to the invoice and need no accounting. */
+export const InvoicePayments = forwardRef<InvoicePaymentsHandle, InvoicePaymentsProps>(function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoiceTotal, currency, markedPaid }, ref) {
+  const card = useRef<HTMLDivElement>(null);
   const { companyId, roles } = useAuth();
   const queryClient = useQueryClient();
   const canPay = Boolean(companyId && (roles.includes("company_admin") || roles.includes("finance_officer")));
@@ -89,12 +93,16 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoice
     onError: (e) => setError((e as Error).message),
   });
 
-  if (!canPay || invoiceType === "380" || (!signed && rows.length === 0)) return null;
-
   const openForm = () => {
     setError(null); setDone(null);
     setForm({ requestId: crypto.randomUUID(), amount: owed.toFixed(2), date: today(), method: "bank_transfer", reference: "", notes: "" });
   };
+  const canRecord = signed && payments.isSuccess && owed > 0;
+  // The button in the panel at the top of the page. Until the payments have loaded, it shows this card instead.
+  useImperativeHandle(ref, () => ({ record: () => canRecord ? openForm() : card.current?.scrollIntoView({ block: "center" }) }));
+
+  if (!canPay || invoiceType === "380" || (!signed && rows.length === 0)) return null;
+
   const openReversal = (row: InvoicePaymentRow) => {
     setError(null); setDone(null); setReason(""); setReversalDate(today()); setReversing(row);
   };
@@ -102,13 +110,10 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoice
   const problem = error && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{error}</p>;
 
   return (
-    <Card className="p-4 shadow-elegant-sm sm:p-6" role="region" aria-label="Payments">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold">Payments</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Money received for this invoice.</p>
-        </div>
-        {signed && payments.isSuccess && owed > 0 && <Button type="button" size="sm" className="gap-1.5" onClick={openForm}><Plus className="h-4 w-4" />Record payment</Button>}
+    <Card ref={card} className="p-5 shadow-elegant-sm sm:p-6" role="region" aria-label="Payments">
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="font-semibold">Payments</h2>
+        {canRecord && <Button type="button" size="sm" variant="outline" className="shrink-0 gap-1.5" aria-label="Record payment" onClick={openForm}><Plus className="h-4 w-4" />Record</Button>}
       </div>
 
       {payments.isLoading ? (
@@ -121,10 +126,10 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoice
       ) : (
         <>
           <dl className="mt-4 flex flex-wrap items-end justify-between gap-3">
-            <div><dt className="text-xs text-muted-foreground">Received</dt><dd className="text-xl font-semibold tabular-nums">{money(paid)}</dd></div>
-            <div className="text-right"><dt className="text-xs text-muted-foreground">Still owed</dt><dd className="text-xl font-semibold tabular-nums">{money(owed)}</dd></div>
+            <div><dt className="text-sm text-muted-foreground">Received</dt><dd className="text-lg font-semibold tabular-nums">{money(paid)}</dd></div>
+            <div className="text-right"><dt className="text-sm text-muted-foreground">Still owed</dt><dd className="text-lg font-semibold tabular-nums">{money(owed)}</dd></div>
           </dl>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
             <div className={cn("h-full rounded-full transition-[width] duration-700 motion-reduce:transition-none", owed > 0 ? "bg-primary" : "bg-success")} style={{ width: `${share}%` }} />
           </div>
 
@@ -136,7 +141,7 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoice
               {rows.map((row) => {
                 const gone = row.status === "reversed";
                 return (
-                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 text-sm">
+                  <li key={row.id} className="flex items-start justify-between gap-3 py-3 text-sm">
                     <div className="min-w-0">
                       <p className={cn("font-medium tabular-nums", gone && "text-muted-foreground line-through")}>{money(row.amount)}</p>
                       <p className="break-words text-xs text-muted-foreground">
@@ -145,7 +150,7 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoice
                       {row.notes && <p className="mt-0.5 break-words text-xs text-muted-foreground">{row.notes}</p>}
                       {gone && <p className="mt-0.5 break-words text-xs text-muted-foreground">Reversed {formatDate(row.reversal_date as string)}: {row.reversal_reason}</p>}
                     </div>
-                    {!gone && <Button type="button" size="sm" variant="ghost" className="gap-1.5" aria-label={`Reverse ${row.payment_number}`} onClick={() => openReversal(row)}><RotateCcw className="h-3.5 w-3.5" />Reverse</Button>}
+                    {!gone && <Button type="button" size="sm" variant="ghost" className="-mr-3 shrink-0 gap-1.5" aria-label={`Reverse ${row.payment_number}`} onClick={() => openReversal(row)}><RotateCcw className="h-3.5 w-3.5" />Reverse</Button>}
                   </li>
                 );
               })}
@@ -201,4 +206,4 @@ export function InvoicePayments({ invoiceId, invoiceStatus, invoiceType, invoice
       </Dialog>
     </Card>
   );
-}
+});

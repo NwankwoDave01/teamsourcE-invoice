@@ -34,7 +34,7 @@ export function InvoiceInAccounting({ invoiceId, signed }: { invoiceId: string; 
   const Icon = done ? BookCheck : Clock3;
 
   return (
-    <Card className="flex flex-col items-start justify-between gap-3 p-4 shadow-elegant-sm sm:flex-row sm:items-center" role="region" aria-label="Accounting">
+    <Card className="flex flex-col items-start gap-3 p-5 shadow-elegant-sm" role="region" aria-label="Accounting">
       <div className="flex min-w-0 items-start gap-3">
         <Icon aria-hidden="true" className={done ? "mt-0.5 h-4 w-4 shrink-0 text-success" : "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"} />
         <div><h2 className="text-sm font-semibold">Accounting</h2><p className="text-sm text-muted-foreground">{text}</p></div>

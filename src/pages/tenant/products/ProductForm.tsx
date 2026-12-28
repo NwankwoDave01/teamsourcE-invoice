@@ -144,8 +144,8 @@ export default function ProductForm({ mode }: { mode: "create" | "edit" }) {
             </div>
           </FormSection>
 
-          <FormSection title="What does NRS call it?" note="Type an everyday word. We search the official NRS list for you.">
-            <NrsCodeSearch key={draft.item_type} label="Search the NRS list" value={draft.code} category={draft.codeName} options={list.data ?? []} loading={list.isLoading} onSelect={chooseCode} />
+          <FormSection title="NRS code" note={`Every ${service ? "service" : "product"} needs a code from the official NRS list. Choose the closest one.`}>
+            <NrsCodeSearch key={draft.item_type} label="Search the NRS list" value={draft.code} category={draft.codeName} itemName={draft.name} kind={draft.item_type === "service" ? "service" : "goods"} options={list.data ?? []} loading={list.isLoading} onSelect={chooseCode} />
           </FormSection>
 
           <FormSection title="Price and VAT">

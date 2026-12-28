@@ -155,7 +155,7 @@ export async function parseSubmitResult(data: unknown, invokeError: unknown): Pr
   }
 
   if (body.ok === true && !invokeError) {
-    return { kind: "success", stage, retrySafe: false, message: "Invoice validated and signed in the NRS sandbox. APP transmission and clearance are not performed by this flow.", details: null };
+    return { kind: "success", stage, retrySafe: false, message: "NRS signed this invoice. Now send it to your customer.", details: null };
   }
 
   return unconfirmed(

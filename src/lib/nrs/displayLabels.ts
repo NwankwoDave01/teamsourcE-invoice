@@ -1,4 +1,5 @@
 import type { NRSResource } from "@/hooks/useNrsMasterData";
+import { normalizeInvoiceTypeCode } from "@/lib/nrs/invoiceTypeCode";
 
 /**
  * Frontend-only display labels for NRS master-data dropdowns.
@@ -55,6 +56,27 @@ export function invoiceTypeDisplayLabel(resource: NRSResource): string {
   }
 
   return labelOrCode(resource);
+}
+
+const PAYMENT_WORDS: Record<string, string> = { "10": "Cash", "20": "Cheque", "30": "Bank transfer", "48": "Bank card" };
+
+/** How an invoice says it will be paid, in everyday words. Null when nothing was chosen. */
+export function paymentMeansText(code: string | null | undefined, options: readonly NRSResource[] = []): string | null {
+  if (!code) return null;
+  const option = options.find((item) => item.code === code);
+  return PAYMENT_WORDS[code] ?? (option ? paymentMeansDisplayLabel(option) : null);
+}
+
+const DOCUMENT_WORDS: Record<string, string> = {
+  "380": "Credit note", "381": "Sales invoice", "384": "Debit note", "393": "Self-billed credit note", "394": "Self-billed debit note",
+};
+
+/** What kind of document this is, in everyday words. */
+export function documentText(invoiceType: string | null | undefined, options: readonly NRSResource[] = []): string {
+  const type = normalizeInvoiceTypeCode(invoiceType);
+  if ("reason" in type) return "Invoice";
+  const option = options.find((item) => item.code === type.code);
+  return DOCUMENT_WORDS[type.code] ?? (option ? invoiceTypeDisplayLabel(option) : "Invoice");
 }
 
 /** Display label for a payment-means option. Value stays `resource.code`. */

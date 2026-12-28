@@ -1,5 +1,6 @@
 import { ReactNode, useContext } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 import { PageTitleSlotContext } from "@/components/shell/pageTitleSlot";
 import { cn } from "@/lib/utils";
 
@@ -36,7 +37,8 @@ export function PageHeader({ title, description, actions, breadcrumbs, actionsIn
             {breadcrumbs.map((b, i) => (
               <span key={i} className="flex items-center gap-1.5">
                 {i > 0 && <span>/</span>}
-                <span className={i === breadcrumbs.length - 1 ? "text-foreground" : ""}>{b.label}</span>
+                {b.href ? <Link to={b.href} className="rounded underline-offset-4 hover:text-foreground hover:underline">{b.label}</Link>
+                  : <span className={i === breadcrumbs.length - 1 ? "text-foreground" : ""}>{b.label}</span>}
               </span>
             ))}
           </nav>

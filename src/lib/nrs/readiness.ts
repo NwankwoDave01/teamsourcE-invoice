@@ -70,18 +70,30 @@ export const productGap = (product: AnyRow) => summary(productIssues(product), L
 
 export type InvoiceArea = "customer" | "items" | "details" | "company";
 
+/** Which part of the invoice a problem belongs to. */
+export function issueArea(field: string): InvoiceArea {
+  if (field.startsWith("supplier") || field.startsWith("company")) return "company";
+  if (field.startsWith("line") || field === "invoice.lines") return "items";
+  if (field.startsWith("buyer") || field === "invoice.transaction_type" || field === "invoice.invoice_kind") return "customer";
+  return "details";
+}
+
+/** Where someone goes to correct a problem on a saved invoice. Null when they may not edit it. */
+export function whereToFix(field: string, invoice: { id: string; customer_id: string | null }, canEdit: boolean): { to: string; label: string } | null {
+  if (issueArea(field) === "company") return { to: "/app/settings", label: "Correct it in Settings" };
+  if (field.startsWith("buyer") && invoice.customer_id) return { to: `/app/customers/${invoice.customer_id}/edit`, label: "Correct the customer" };
+  return canEdit ? { to: `/app/invoices/${invoice.id}/edit`, label: "Edit the invoice" } : null;
+}
+
 /** The full NRS check on an invoice being written, sorted by where each problem is corrected. */
 export function invoiceProblems(input: StrictInput, companyLoaded: boolean): Record<InvoiceArea, string[]> {
   const found: Record<InvoiceArea, string[]> = { customer: [], items: [], details: [], company: [] };
   for (const issue of validateForNrsStrict(input)) {
     // Totals are worked out when the invoice is saved, so there is nothing to compare yet.
     if (issue.code === "TOTAL_MISMATCH") continue;
-    const { field, message } = issue;
-    if (field.startsWith("supplier") || field.startsWith("company")) { if (companyLoaded) found.company.push(message); }
-    else if (field.startsWith("line") || field === "invoice.lines") found.items.push(message);
-    else if (field.startsWith("buyer")) { if (input.customer) found.customer.push(message); }
-    else if (field === "invoice.transaction_type" || field === "invoice.invoice_kind") { if (input.customer) found.customer.push(message); }
-    else found.details.push(message);
+    const area = issueArea(issue.field);
+    if (area === "company" && !companyLoaded || area === "customer" && !input.customer) continue;
+    found[area].push(issue.message);
   }
   if (!input.customer) found.customer.push("Choose a customer.");
   return found;

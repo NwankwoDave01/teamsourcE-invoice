@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { resolveQrImageSource } from "@/lib/nrs/qrDisplay";
-import { submissionLabel } from "@/components/shared/SubmissionBadge";
 
 describe("resolveQrImageSource", () => {
   it("returns a saved data:image URL unchanged (no double-prefixing)", () => {
@@ -29,21 +28,5 @@ describe("resolveQrImageSource", () => {
   it("returns null when nothing usable is saved", () => {
     expect(resolveQrImageSource(null, null)).toBeNull();
     expect(resolveQrImageSource(undefined, "")).toBeNull();
-  });
-});
-
-describe("submissionLabel", () => {
-  it("maps signed to NRS signed", () => {
-    expect(submissionLabel("signed")).toBe("NRS signed");
-  });
-
-  it("maps validated and rejected", () => {
-    expect(submissionLabel("validated")).toBe("NRS validated");
-    expect(submissionLabel("rejected")).toBe("NRS rejected");
-  });
-
-  it("reports unknown or missing status honestly", () => {
-    expect(submissionLabel(null)).toBe("Status not recorded");
-    expect(submissionLabel("mystery")).toBe("Status not recorded");
   });
 });

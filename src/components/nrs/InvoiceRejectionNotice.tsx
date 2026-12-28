@@ -11,6 +11,7 @@ export function InvoiceRejectionNotice({ invoice, customerId, className }: {
   if (!showsLastRejection(invoice)) return null;
   const reasons = rejectionReasons(invoice);
   const rejected = invoice.status === "Rejected";
+  const refused = invoice.submission_status === "rejected";
   const links: Record<NonNullable<NrsErrorHelp["where"]>, [to: string, label: string] | null> = {
     customer: customerId ? [`/app/customers/${customerId}/edit`, "Open customer"] : null,
     company: ["/app/settings", "Open Settings"],
@@ -21,8 +22,8 @@ export function InvoiceRejectionNotice({ invoice, customerId, className }: {
 
   return (
     <section aria-label="Rejection details" className={className}>
-      <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm">
-        <h3 className="font-semibold">{rejected ? "This invoice was rejected" : "Why it was rejected last time"}</h3>
+      <div className="rounded-xl bg-destructive/10 p-4 text-sm">
+        <h3 className="font-semibold">{!rejected ? "Why it was refused last time" : refused ? "Why NRS refused it" : "This invoice was rejected"}</h3>
         {reasons.length > 0 ? (
           <ul className="mt-2 list-disc space-y-1 pl-5">
             {reasons.map((reason, index) => {
