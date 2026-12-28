@@ -44,8 +44,8 @@ export function InvoiceLineRow({ line, product, currency, goods, services, units
 
   return (
     <li className="panel-in border-t border-border py-3 first:border-t-0">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-3 md:grid-cols-[minmax(0,1fr)_6rem_9rem_6rem_8.5rem_2.5rem]">
-        <div className="col-span-2 min-w-0 md:col-span-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-3 wide:grid-cols-[minmax(0,1fr)_6rem_9rem_6rem_8.5rem_2.5rem]">
+        <div className="col-span-2 min-w-0 wide:col-span-1">
           <p className="break-words text-sm font-semibold">{title.trim() || "One-off item"}</p>
           {words && <p className="break-words text-sm">{words}</p>}
           <p className="text-sm text-muted-foreground">{service ? "Service" : "Goods"}{unit && ` · ${perUnit(unit)}`}</p>
@@ -55,11 +55,11 @@ export function InvoiceLineRow({ line, product, currency, goods, services, units
             <ChevronDown aria-hidden className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
           </button>
         </div>
-        <Button type="button" variant="ghost" size="icon" onClick={onRemove} aria-label={`Remove ${name}`} className="h-9 w-9 self-start text-muted-foreground hover:text-destructive md:order-last md:self-center"><Trash2 className="h-4 w-4" /></Button>
-        <div><span aria-hidden className="mb-1 block text-sm text-muted-foreground md:hidden">Quantity</span><NumberBox value={line.qty} onChange={(qty) => onChange({ qty })} label={`Quantity of ${name}`} invalid={showProblems && !(line.qty > 0)} /></div>
-        <div className="col-span-2 md:col-span-1"><span aria-hidden className="mb-1 block text-sm text-muted-foreground md:hidden">Price before VAT</span><NumberBox value={line.unit_price} onChange={(unit_price) => onChange({ unit_price })} label={`Price of ${name}`} /></div>
-        <p className="text-sm text-muted-foreground"><span className="md:sr-only">VAT </span>{vatText(line.tax_category, line.tax_rate).replace(" VAT", "")}</p>
-        <div className="col-span-2 text-right text-sm md:col-span-1">
+        <Button type="button" variant="ghost" size="icon" onClick={onRemove} aria-label={`Remove ${name}`} className="h-9 w-9 self-start text-muted-foreground hover:text-destructive wide:order-last wide:self-center"><Trash2 className="h-4 w-4" /></Button>
+        <div><span aria-hidden className="mb-1 block text-sm text-muted-foreground wide:hidden">Quantity</span><NumberBox value={line.qty} onChange={(qty) => onChange({ qty })} label={`Quantity of ${name}`} invalid={showProblems && !(line.qty > 0)} /></div>
+        <div className="col-span-2 wide:col-span-1"><span aria-hidden className="mb-1 block text-sm text-muted-foreground wide:hidden">Price before VAT</span><NumberBox value={line.unit_price} onChange={(unit_price) => onChange({ unit_price })} label={`Price of ${name}`} /></div>
+        <p className="text-sm text-muted-foreground"><span className="wide:sr-only">VAT </span>{vatText(line.tax_category, line.tax_rate).replace(" VAT", "")}</p>
+        <div className="col-span-2 text-right text-sm wide:col-span-1">
           <p className="font-semibold tabular-nums">{formatCurrency(invoiceLineAmounts(line).net.toFixed(2), currency, 2)}</p>
           {line.discount_amount > 0 && <p className="text-muted-foreground">after {formatCurrency(line.discount_amount, currency, 2)} discount</p>}
         </div>

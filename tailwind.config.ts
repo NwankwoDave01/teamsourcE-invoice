@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import plugin from "tailwindcss/plugin";
 import tailwindcssAnimate from "tailwindcss-animate";
 
 export default {
@@ -110,5 +111,9 @@ export default {
       },
     },
   },
-  plugins: [tailwindcssAnimate],
+  plugins: [
+    tailwindcssAnimate,
+    // "wide:" follows the room inside the nearest [container-type:inline-size] box, not the screen.
+    plugin(({ addVariant }) => addVariant("wide", "@container (min-width: 44rem)")),
+  ],
 } satisfies Config;

@@ -398,8 +398,8 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
 
           <FormSection title="What did you sell?" action={<Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => itemSearch.current?.focus()}><Plus className="h-4 w-4" />Add item</Button>}>
             {lines.length > 0 && (
-              <>
-                <div aria-hidden className="hidden grid-cols-[minmax(0,1fr)_6rem_9rem_6rem_8.5rem_2.5rem] gap-3 pb-2 text-sm font-medium text-muted-foreground md:grid">
+              <div className="[container-type:inline-size]">
+                <div aria-hidden className="hidden grid-cols-[minmax(0,1fr)_6rem_9rem_6rem_8.5rem_2.5rem] gap-3 pb-2 text-sm font-medium text-muted-foreground wide:grid">
                   <span>Item</span><span>Quantity</span><span>Price before VAT</span><span>VAT</span><span className="text-right">Amount</span><span />
                 </div>
                 <ul aria-label="Items on this invoice" className="mb-3">
@@ -410,7 +410,7 @@ export default function CreateInvoice({ mode = "create" }: { mode?: "create" | "
                       onChange={(patch) => updateLine(line.id, patch)} onRemove={() => setLines((current) => current.filter((row) => row.id !== line.id))} />
                   ))}
                 </ul>
-              </>
+              </div>
             )}
             <SearchAdd inputRef={itemSearch} label="Add a product or service" placeholder="Type a product or service to add it" rows={productRows}
               onPick={(productId) => { const product = products.find((row) => row.id === productId); if (product) addLine(lineFromProduct(product)); }}
