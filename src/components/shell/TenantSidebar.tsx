@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   BarChart3, BookOpen, BookOpenCheck, Building2, CalendarCheck2, ChevronDown, ChevronsLeft, ContactRound, FileText,
   GitBranch, Handshake, Home, Landmark, LayoutDashboard, LineChart, Package, PieChart, ScrollText, Search, UserCog,
@@ -20,9 +20,10 @@ import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
 import { modulePath } from "@/lib/crm/customModules";
 import { moduleIcon } from "@/lib/crm/moduleIcons";
+import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
-type Item = { title: string; url: string; icon: LucideIcon; tone: string; end?: boolean };
+type Item = { title: string; url: string; icon: LucideIcon; end?: boolean };
 type Folder = { title: string; items: Item[] };
 
 const FOLDERS_KEY = "tsflow-sidebar-folders";
@@ -34,6 +35,22 @@ function readFolders(): Record<string, boolean> {
   } catch {
     return {};
   }
+}
+
+/** The blue highlight. It glides from the last open page to this one. */
+function ActivePill({ lastTop }: { lastTop: MutableRefObject<number | null> }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const pill = ref.current;
+    if (!pill) return;
+    const top = pill.getBoundingClientRect().top;
+    const from = lastTop.current;
+    if (from !== null && from !== top && !prefersReducedMotion()) {
+      pill.animate?.([{ transform: `translateY(${from - top}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    }
+    return () => { lastTop.current = pill.getBoundingClientRect().top || top; };
+  }, [lastTop]);
+  return <span ref={ref} aria-hidden="true" className="absolute inset-0 rounded-md bg-sidebar-primary shadow-elegant-md" />;
 }
 
 export function TenantSidebar() {
@@ -58,51 +75,52 @@ export function TenantSidebar() {
   const canManagePipelines = Boolean(crmAccess?.canManagePipelines);
 
   const globalItems: Item[] = [
-    { title: "Dashboard", url: "/app/dashboard", icon: Home, tone: "text-sky-300" },
-    ...(canAccessCrm ? [{ title: "Activities", url: "/app/crm/activities", icon: CalendarCheck2, tone: "text-emerald-300" }] : []),
-    { title: "Reports", url: "/app/reports", icon: LineChart, tone: "text-amber-300" },
-    ...(canManageTeam ? [{ title: "Team", url: "/app/team", icon: UserCog, tone: "text-violet-300" }] : []),
-    { title: "Audit Logs", url: "/app/audit-logs", icon: ScrollText, tone: "text-rose-300" },
+    { title: "Home", url: "/app/dashboard", icon: Home },
+    ...(canAccessCrm ? [{ title: "Activities", url: "/app/crm/activities", icon: CalendarCheck2 }] : []),
+    { title: "Reports", url: "/app/reports", icon: LineChart },
+    ...(canManageTeam ? [{ title: "Team", url: "/app/team", icon: UserCog }] : []),
+    { title: "Audit Logs", url: "/app/audit-logs", icon: ScrollText },
   ];
 
   const folders: Folder[] = [
     ...(canAccessCrm ? [{
       title: "Sales",
       items: [
-        { title: "Overview", url: "/app/crm", icon: LayoutDashboard, tone: "text-sky-300", end: true },
-        { title: "Leads", url: "/app/crm/leads", icon: UserPlus, tone: "text-amber-300" },
-        { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound, tone: "text-emerald-300" },
-        { title: "Accounts", url: "/app/crm/accounts", icon: Building2, tone: "text-violet-300" },
-        { title: "Deals", url: "/app/crm/deals", icon: Handshake, tone: "text-rose-300" },
-        ...visibleModules.map((module) => ({ title: module.label, url: modulePath(module.module_key), icon: moduleIcon(module.icon), tone: "text-lime-300" })),
-        { title: "Sales Reports", url: "/app/crm/reports", icon: BarChart3, tone: "text-cyan-300" },
-        ...(crmAccess?.canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package, tone: "text-orange-300" }] : []),
+        { title: "Overview", url: "/app/crm", icon: LayoutDashboard, end: true },
+        { title: "Leads", url: "/app/crm/leads", icon: UserPlus },
+        { title: "Contacts", url: "/app/crm/contacts", icon: ContactRound },
+        { title: "Accounts", url: "/app/crm/accounts", icon: Building2 },
+        { title: "Deals", url: "/app/crm/deals", icon: Handshake },
+        ...visibleModules.map((module) => ({ title: module.label, url: modulePath(module.module_key), icon: moduleIcon(module.icon) })),
+        { title: "Sales Reports", url: "/app/crm/reports", icon: BarChart3 },
+        ...(crmAccess?.canReadCustomRecords ? [{ title: "Custom Modules", url: "/app/crm/custom-modules", icon: Package }] : []),
         // Administrators reach these from Setup; everyone else still needs a way in.
-        ...(canManagePipelines && !canOpenSetup ? [{ title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch, tone: "text-lime-300" }] : []),
-        ...(!canOpenSetup ? [{ title: "Automation", url: "/app/crm/automation", icon: Workflow, tone: "text-fuchsia-300" }] : []),
+        ...(canManagePipelines && !canOpenSetup ? [{ title: "Pipelines", url: "/app/crm/pipelines", icon: GitBranch }] : []),
+        ...(!canOpenSetup ? [{ title: "Automation", url: "/app/crm/automation", icon: Workflow }] : []),
       ],
     }] : []),
     {
       title: "Invoicing",
       items: [
-        { title: "Invoices", url: "/app/invoices", icon: FileText, tone: "text-sky-300" },
-        { title: "Customers", url: "/app/customers", icon: Users, tone: "text-emerald-300" },
-        { title: "Products", url: "/app/products", icon: Package, tone: "text-orange-300" },
+        { title: "Invoices", url: "/app/invoices", icon: FileText },
+        { title: "Customers", url: "/app/customers", icon: Users },
+        { title: "Products", url: "/app/products", icon: Package },
       ],
     },
     ...(canAccessAccounting ? [{
       title: "Accounting",
       items: [
-        { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen, tone: "text-violet-300" },
-        { title: "Journal entries", url: "/app/accounting/journals", icon: BookOpenCheck, tone: "text-amber-300" },
-        { title: "Financial reports", url: "/app/accounting/reports", icon: PieChart, tone: "text-cyan-300" },
-        { title: "Accounting setup", url: "/app/accounting/setup", icon: Landmark, tone: "text-rose-300" },
+        { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen },
+        { title: "Journal entries", url: "/app/accounting/journals", icon: BookOpenCheck },
+        { title: "Financial reports", url: "/app/accounting/reports", icon: PieChart },
+        { title: "Accounting setup", url: "/app/accounting/setup", icon: Landmark },
       ],
     }] : []),
   ];
 
   // Custom modules can sit below the fold, so bring the open page's item into sight.
   const menuRef = useRef<HTMLDivElement>(null);
+  const pillTop = useRef<number | null>(null);
   useEffect(() => { menuRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: "nearest" }); }, [pathname, visibleModules.length]);
 
   const isActive = (item: Item) => pathname === item.url || (!item.end && pathname.startsWith(`${item.url}/`));
@@ -131,15 +149,16 @@ export function TenantSidebar() {
     const active = isActive(item);
     return (
       <SidebarMenuItem key={item.url}>
+        {active && <ActivePill lastTop={pillTop} />}
         <SidebarMenuButton asChild tooltip={item.title} isActive={active}>
           <NavLink
             to={item.url}
             end={item.end}
             onClick={closeMobileMenu}
-            className="flex items-center gap-3 rounded-md text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-primary data-[active=true]:text-sidebar-primary-foreground"
+            className="relative flex items-center gap-3 rounded-md text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-transparent data-[active=true]:text-sidebar-primary-foreground data-[active=true]:hover:bg-transparent"
             activeClassName="font-medium"
           >
-            <item.icon aria-hidden="true" className={cn("h-4 w-4 shrink-0", active ? "text-sidebar-primary-foreground" : item.tone)} />
+            <item.icon aria-hidden="true" className={cn("h-4 w-4 shrink-0", active ? "text-sidebar-primary-foreground" : "text-sidebar-foreground/80")} />
             <span>{item.title}</span>
           </NavLink>
         </SidebarMenuButton>
@@ -148,8 +167,8 @@ export function TenantSidebar() {
   };
 
   return (
-    <Sidebar collapsible="icon" className="border-r border-sidebar-border">
-      <SidebarHeader className="h-16 flex-row items-center justify-between bg-sidebar px-4 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
+    <Sidebar variant="floating" collapsible="icon" className="p-3 pr-0">
+      <SidebarHeader className="h-16 flex-row items-center justify-between rounded-t-2xl bg-sidebar px-4 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
         <Link to="/app/dashboard" onClick={closeMobileMenu} className="flex items-center">
           <BrandMark variant="tenant" size="sm" showText={!collapsed} />
         </Link>
@@ -160,7 +179,7 @@ export function TenantSidebar() {
         )}
       </SidebarHeader>
 
-      <SidebarContent ref={menuRef} className="gap-0 bg-sidebar px-2 pb-4 group-data-[collapsible=icon]:px-0">
+      <SidebarContent ref={menuRef} className="gap-0 rounded-b-2xl bg-sidebar px-2 pb-4 group-data-[collapsible=icon]:px-0">
         <SidebarGroup className="py-1"><SidebarMenu className="gap-0.5">{globalItems.map(renderItem)}</SidebarMenu></SidebarGroup>
         <SidebarSeparator className="my-2" />
 
@@ -171,7 +190,7 @@ export function TenantSidebar() {
               <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sidebar-foreground/70" />
               <Input
                 type="search" aria-label="Search menu" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)}
-                className="h-8 border-sidebar-border bg-sidebar-accent/40 pl-8 text-sm text-sidebar-accent-foreground placeholder:text-sidebar-foreground/70"
+                className="h-8 border-sidebar-border bg-sidebar-accent/60 pl-8 text-sm text-sidebar-accent-foreground placeholder:text-sidebar-foreground/70"
               />
             </div>
           )}
@@ -196,7 +215,7 @@ export function TenantSidebar() {
       </SidebarContent>
 
       {collapsed && (
-        <SidebarFooter className="items-center border-t border-sidebar-border bg-sidebar p-2">
+        <SidebarFooter className="items-center rounded-b-2xl border-t border-sidebar-border bg-sidebar p-2">
           <Button type="button" variant="ghost" size="icon" aria-label="Expand sidebar" title="Expand sidebar" onClick={toggleSidebar} className="h-8 w-8 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
             <ChevronsLeft className="h-4 w-4 rotate-180" />
           </Button>

@@ -68,7 +68,7 @@ export function AccountingSnapshot() {
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-base font-semibold"><BookOpen className="h-4 w-4" />Accounting snapshot</h2>
-          <p className="mt-1 text-xs text-muted-foreground">Cumulative posted-ledger figures only</p>
+          <p className="mt-1 text-xs text-muted-foreground">From the entries posted in your accounts</p>
         </div>
         <Button variant="ghost" size="sm" asChild>
           <Link to="/app/accounting/reports" className="gap-1 text-xs">Financial reports <ArrowUpRight className="h-3.5 w-3.5" /></Link>

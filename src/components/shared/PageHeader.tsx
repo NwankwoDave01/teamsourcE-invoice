@@ -26,8 +26,8 @@ export function PageHeader({ title, description, actions, breadcrumbs, actionsIn
 
   return (
     <div className={cn(
-      "flex flex-col border-b border-border bg-background px-4 sm:flex-row sm:justify-between md:px-8",
-      slot ? "min-h-[3.25rem] gap-3 py-2 sm:items-center" : "gap-4 py-6 sm:items-end md:py-7",
+      "flex flex-col px-4 sm:flex-row sm:justify-between md:px-8",
+      slot ? "min-h-[3.25rem] gap-3 pb-1 pt-2 sm:items-center" : "gap-4 py-6 sm:items-end md:py-7",
     )}>
       {inTopBar}
       <div className="min-w-0 space-y-1.5">

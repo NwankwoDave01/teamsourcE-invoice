@@ -3,13 +3,14 @@ import type { FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { Activity, ArrowDownUp, BarChart3, ChevronDown, Loader2, Plus, Target } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { CrmDeleteRecordsDialog } from "@/components/crm/CrmDeleteRecordsDialog";
 import { CrmListMain } from "@/components/crm/CrmListMain";
 import { CrmNavigation } from "@/components/crm/CrmNavigation";
 import { CrmAsyncRecordSelect } from "@/components/crm/CrmAsyncRecordSelect";
-import { CrmKanbanStageColumn } from "@/components/crm/CrmKanbanStageColumn";
+import { CrmDealsBoard } from "@/components/crm/CrmDealsBoard";
 import { CrmPipelineExperienceControls } from "@/components/crm/CrmPipelineExperienceControls";
 import { customFieldsSaveError, useCrmCustomFieldsForm } from "@/hooks/useCrmCustomFieldsForm";
 import { CrmStageTransitionDialog } from "@/components/crm/CrmStageTransitionDialog";
@@ -41,6 +42,7 @@ import { useCrmAssignmentTargets } from "@/hooks/useCrmAssignmentTargets";
 import { useTeam } from "@/hooks/useCompanyData";
 import { useCrmCustomColumns } from "@/hooks/useCrmCustomFields";
 import { customColumnKey } from "@/lib/crm/customFields";
+import { useDealPlacements } from "@/hooks/useDealPlacements";
 import { useCrmGrouping, useCrmListView } from "@/hooks/useCrmListView";
 import { useCrmDealsPage, useCrmGroupCounts } from "@/hooks/useCrmPagedLists";
 import { useCrmDealDetail } from "@/hooks/useCrmRecordDetails";
@@ -53,6 +55,8 @@ import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, t
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 import { ownerGroups, withGroupFilter, type CrmGrouping } from "@/lib/crm/listViews";
 import { isRowClick } from "@/lib/crm/rowClick";
+import { celebrate } from "@/lib/crm/boardMotion";
+import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { DEFAULT_CRM_BOARD_CARD_FIELDS, formatStageAge, getMissingStageRequiredFields, type CrmBoardCardField, type CrmPipelineStageRequirement } from "@/lib/crm/pipelineExperience";
@@ -73,14 +77,20 @@ type DealDraft = {
 function blankDraft(userId = ""): DealDraft {
   return { title: "", pipeline_id: "", stage_id: "", account_id: "", contact_id: "", description: "", amount: "0", currency: "NGN", owner_id: userId, expected_close_date: "" };
 }
-function money(amount: number, currency: string) {
-  try { return new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 0 }).format(Number(amount) || 0); }
-  catch { return `${currency} ${(Number(amount) || 0).toLocaleString()}`; }
-}
+const money = (amount: number, currency: string) => formatCurrency(Number(amount) || 0, currency, 0);
 function currencyTotals(items: MoneyItem[]) {
   const totals = new Map<string, number>();
   for (const item of items) totals.set(item.currency, (totals.get(item.currency) ?? 0) + Number(item.amount || 0));
   return totals.size ? [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => money(amount, currency)).join(" · ") : money(0, "NGN");
+}
+function initialsOf(name: string) {
+  return name.split(/\s+/).filter((part) => /^[\p{L}\p{N}]/u.test(part)).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
+}
+/** Leaves the year out when it is this year or the date is close, so it fits on a card. */
+function shortDate(value: string) {
+  const parsed = new Date(value.length === 10 ? `${value}T00:00:00` : value);
+  const near = Math.abs(parsed.getTime() - Date.now()) < 180 * 86_400_000 || parsed.getFullYear() === new Date().getFullYear();
+  return format(parsed, near ? "d MMM" : "d MMM yyyy");
 }
 function dateLabel(value: string | null) {
   if (!value) return "No close date";
@@ -125,6 +135,8 @@ export default function CrmDeals() {
   const teamQuery = useTeam();
   const createDeal = useCreateCrmDeal();
   const updateDeal = useUpdateCrmDeal();
+  const queryClient = useQueryClient();
+  const { placed, flights, place, settle, putBack } = useDealPlacements();
   const moveDeal = useMoveCrmDealStage();
   const bulkAssignDeals = useBulkAssignCrmDeals();
   const bulkMoveDeals = useBulkMoveCrmDealsStage();
@@ -227,7 +239,7 @@ export default function CrmDeals() {
     return values;
   }, [metricRows]);
   const stageColumnStats = useMemo(() => {
-    const values = new Map<string, { dealCount: number; averageAgeDays: number | null; oldestAgeDays: number | null; valueByCurrency: Array<{ currency: string; amount: number }> }>();
+    const values = new Map<string, { dealCount: number; averageAgeDays: number | null; valueByCurrency: Array<{ currency: string; amount: number }> }>();
     for (const stage of activeStages) {
       const rows = metricRows.filter((row) => row.stage_id === stage.id);
       const totals = new Map<string, number>();
@@ -236,7 +248,6 @@ export default function CrmDeals() {
       values.set(stage.id, {
         dealCount: rows.reduce((sum, row) => sum + Number(row.deal_count || 0), 0),
         averageAgeDays: age ? Number(age.average_age_days) : null,
-        oldestAgeDays: age ? Number(age.oldest_age_days) : null,
         valueByCurrency: [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => ({ currency, amount })),
       });
     }
@@ -330,13 +341,31 @@ export default function CrmDeals() {
     }
   };
 
-  const moveToStage = async (dealId: string, stageId: string) => {
-    const target = stageById.get(stageId);
-    if (!target || !companyId) return;
-    if (stageRequirementsQuery.isLoading || stageRequirementsQuery.isError) {
-      toast.error("Stage requirements are not available yet", { description: "Reload the pipeline and try again." });
-      return;
+  const stageMoveReady = () => {
+    if (!stageRequirementsQuery.isLoading && !stageRequirementsQuery.isError) return true;
+    toast.error("Stage requirements are not available yet", { description: "Reload the pipeline and try again." });
+    return false;
+  };
+
+  /** Saves the move. The board keeps showing the deal in its new stage until the fresh figures are in. */
+  const saveStageMove = async (dealId: string, target: CrmPipelineStage, deal?: CrmDealSearchRow, confirmed?: { reason?: string; completedChecklistKeys?: string[] }) => {
+    await moveDeal.mutateAsync({ dealId, stageId: target.id, ...confirmed });
+    if (target.is_won) {
+      celebrate(document.querySelector(`[data-stage-id="${target.id}"]`));
+      toast.success(deal ? `Deal won: ${deal.title}` : "Deal won", deal && { description: `${money(Number(deal.amount), deal.currency)} from ${deal.account_name ?? "this customer"}` });
+    } else {
+      toast.success(deal ? `${deal.title} moved to ${target.name}` : "Deal stage updated");
     }
+    // The move has already asked for these again, so this waits for them without a second request.
+    void Promise.all(["crm-deals", "crm-deal-pipeline-metrics", "crm-deal-stage-ageing-metrics"].map((key) =>
+      queryClient.invalidateQueries({ queryKey: [key, companyId] }, { cancelRefetch: false }))).finally(() => settle(dealId));
+  };
+
+  /** `deal` is given when the board shows the card, so it can move at once and return if the move fails. */
+  const moveToStage = async (dealId: string, stageId: string, deal?: CrmDealSearchRow) => {
+    const target = stageById.get(stageId);
+    if (!target || !companyId || !stageMoveReady()) return;
+    if (deal) place(deal, stageId);
     const requirements = requirementsByStage.get(stageId) ?? null;
     const requiresConfirmation = target.is_lost
       || (requirements?.required_fields.length ?? 0) > 0
@@ -349,16 +378,28 @@ export default function CrmDeals() {
         if (!data) throw new Error("Deal not found or no longer available.");
         setPendingTransition({ deal: data as CrmDealSearchRow, stage: target, requirements });
       } catch (error) {
+        if (deal) putBack(deal);
         toast.error("Stage transition could not be prepared", { description: error instanceof Error ? error.message : "Try again." });
       }
       return;
     }
     try {
-      await moveDeal.mutateAsync({ dealId, stageId });
-      toast.success("Deal stage updated");
+      await saveStageMove(dealId, target, deal);
     } catch (error) {
+      if (deal) putBack(deal);
       toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Check your permissions." });
     }
+  };
+
+  const moveOnBoard = (deal: CrmDealSearchRow, stageId: string) => {
+    if (!stageMoveReady()) return false;
+    void moveToStage(deal.id, stageId, deal);
+    return true;
+  };
+
+  const cancelStageTransition = () => {
+    if (pendingTransition && placed[pendingTransition.deal.id]) putBack(placed[pendingTransition.deal.id].deal);
+    setPendingTransition(null);
   };
 
   const confirmStageTransition = async (reason: string, completedChecklistKeys: string[]) => {
@@ -369,13 +410,7 @@ export default function CrmDeals() {
       return;
     }
     try {
-      await moveDeal.mutateAsync({
-        dealId: pendingTransition.deal.id,
-        stageId: pendingTransition.stage.id,
-        reason: reason || undefined,
-        completedChecklistKeys,
-      });
-      toast.success("Deal stage updated");
+      await saveStageMove(pendingTransition.deal.id, pendingTransition.stage, pendingTransition.deal, { reason: reason || undefined, completedChecklistKeys });
       setPendingTransition(null);
     } catch (error) {
       toast.error("Deal stage could not be updated", { description: error instanceof Error ? error.message : "Complete the stage requirements and try again." });
@@ -413,7 +448,6 @@ export default function CrmDeals() {
     </div>
   );
 
-
   const canEditDeal = (deal: CrmDealSearchRow) => isAdmin || crmAdmin || salesManager || ((isStaff || salesRep) && deal.owner_id === user?.id);
   const isClosed = (deal: CrmDealSearchRow) => { const stage = stageById.get(deal.stage_id); return Boolean(stage?.is_won || stage?.is_lost); };
   const ownerName = (id: string) => memberNames.get(id) ?? (id === user?.id ? "Me" : "Owner");
@@ -446,7 +480,7 @@ export default function CrmDeals() {
           <DropdownMenuSubTrigger>Move to stage</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
             {stages.filter((item) => item.pipeline_id === deal.pipeline_id).map((item) => (
-              <DropdownMenuItem key={item.id} disabled={item.id === deal.stage_id} onClick={() => void moveToStage(deal.id, item.id)}>{item.name}</DropdownMenuItem>
+              <DropdownMenuItem key={item.id} disabled={item.id === deal.stage_id} onClick={() => void moveToStage(deal.id, item.id, view === "kanban" ? deal : undefined)}>{item.name}</DropdownMenuItem>
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
@@ -460,36 +494,41 @@ export default function CrmDeals() {
   );
 
   const renderDealCard = (deal: CrmDealSearchRow) => {
-    const canEdit = canEditDeal(deal);
     const show = (field: CrmBoardCardField) => boardFields.includes(field);
-    const details = [
-      show("owner_id") ? ownerName(deal.owner_id) : null,
-      show("expected_close_date") ? deal.expected_close_date ? `Closes ${dateLabel(deal.expected_close_date)}` : "No close date" : null,
-      show("created_at") ? `Created ${format(new Date(deal.created_at), "MMM d, yyyy")}` : null,
+    const dates = [
+      show("expected_close_date") ? deal.expected_close_date ? `Closes ${shortDate(deal.expected_close_date)}` : "No close date" : null,
+      show("created_at") ? `Created ${shortDate(deal.created_at)}` : null,
     ].filter(Boolean).join(" · ");
+    const owner = ownerName(deal.owner_id);
     return (
-      <Card
-        draggable={canEdit}
-        onDragStart={(event) => event.dataTransfer.setData("text/plain", deal.id)}
+      <div
         onClick={(event) => { if (isRowClick(event)) setPreviewSnapshot(deal); }}
         data-state={previewSnapshot?.id === deal.id ? "selected" : undefined}
-        className="min-w-0 cursor-pointer p-3 shadow-sm transition-colors hover:border-primary/40 data-[state=selected]:border-primary"
+        className="min-w-0 rounded-[inherit] p-3 data-[state=selected]:ring-2 data-[state=selected]:ring-primary"
       >
-        <div className="flex items-start gap-1">
-          <Link className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link>
+        <div className="flex items-start gap-2.5">
+          {show("account_name") && <span aria-hidden="true" className="board-card-tag flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold">{initialsOf(deal.account_name ?? "Customer account")}</span>}
+          <div className="min-w-0 flex-1">
+            <Link draggable={false} className="block break-words text-sm font-semibold leading-snug hover:text-primary hover:underline" to={`/app/crm/deals/${deal.id}`}>{deal.title}</Link>
+            {show("account_name") && <p className="truncate text-xs text-muted-foreground">{deal.account_name ?? "Customer account"}</p>}
+            {show("contact_name") && <p className="truncate text-xs text-muted-foreground">{deal.contact_name ?? "No primary contact"}</p>}
+          </div>
           <div className="-mr-1.5 -mt-1.5">{renderDealMenu(deal)}</div>
         </div>
-        {show("account_name") && <p className="truncate text-xs text-muted-foreground">{deal.account_name ?? "Customer account"}</p>}
-        {show("contact_name") && <p className="truncate text-xs text-muted-foreground">{deal.contact_name ?? "No primary contact"}</p>}
-        {show("description") && deal.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{deal.description}</p>}
-        {show("amount") && <p className="mt-1.5 text-sm font-semibold tabular-nums">{money(Number(deal.amount), deal.currency)}</p>}
-        {details && <p className="mt-1 text-xs text-muted-foreground">{details}</p>}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        {show("description") && deal.description && <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">{deal.description}</p>}
+        {show("amount") && <p className="mt-2 text-base font-semibold tabular-nums">{money(Number(deal.amount), deal.currency)}</p>}
+        {(show("owner_id") || dates) && (
+          <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+            {show("owner_id") && <span className="board-card-tag flex h-6 shrink-0 items-center rounded-full px-2 font-medium" title={`Owner: ${owner}`}><span className="sr-only">Owner: </span><span className="max-w-24 truncate">{owner}</span></span>}
+            {dates && <span className="min-w-0">{dates}</span>}
+          </div>
+        )}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t pt-2 empty:hidden">
           {!isClosed(deal) && <CrmActivityMarker summary={deal} />}
           {show("stage_age_days") && <span className="text-xs text-muted-foreground">{formatStageAge(deal.stage_age_days)}</span>}
         </div>
         {expandedHistory === deal.id && renderHistory()}
-      </Card>
+      </div>
     );
   };
 
@@ -624,7 +663,22 @@ export default function CrmDeals() {
         : !activePipeline ? (failed
           ? <Card><LoadError subject="your pipelines" onRetry={retryAll} /></Card>
           : <Card className="py-12 text-center"><Target className="mx-auto h-8 w-8 text-muted-foreground" /><h2 className="mt-3 font-medium">No sales pipeline yet</h2><p className="mt-1 text-sm text-muted-foreground">{canManagePipelines ? <>Set up your stages in <Link className="text-primary hover:underline" to="/app/crm/pipelines">Pipelines</Link> to start tracking deals.</> : "Ask your administrator to set one up."}</p></Card>)
-        : view === "kanban" ? <div className="relative flex gap-3 overflow-x-auto pb-3">{activeStages.map((stage) => <CrmKanbanStageColumn key={stage.id} pipelineId={activePipelineId} stage={stage} search={search} filters={filters} sort={sort} stats={stageColumnStats.get(stage.id)} renderDeal={renderDealCard} onDropDeal={(dealId) => { if (canCreate) void moveToStage(dealId, stage.id); }} />)}</div>
+        : view === "kanban" ? (
+          <CrmDealsBoard
+            key={activePipelineId}
+            pipelineId={activePipelineId}
+            stages={activeStages}
+            search={search}
+            filters={filters}
+            sort={sort}
+            stats={stageColumnStats}
+            placed={placed}
+            flights={flights}
+            canMove={(deal) => canCreate && canEditDeal(deal)}
+            renderDeal={renderDealCard}
+            onMove={moveOnBoard}
+          />
+        )
         : view === "chart" ? (
           <CrmChartView
             noun={noun}
@@ -702,8 +756,8 @@ export default function CrmDeals() {
     <CrmStageTransitionDialog
       pending={pendingTransition}
       isPending={moveDeal.isPending}
-      onOpenChange={(open) => { if (!open && !moveDeal.isPending) setPendingTransition(null); }}
-      onEditDeal={(deal) => { setPendingTransition(null); openEdit(deal); }}
+      onOpenChange={(open) => { if (!open && !moveDeal.isPending) cancelStageTransition(); }}
+      onEditDeal={(deal) => { cancelStageTransition(); openEdit(deal); }}
       onConfirm={(reason, keys) => void confirmStageTransition(reason, keys)}
     />
 

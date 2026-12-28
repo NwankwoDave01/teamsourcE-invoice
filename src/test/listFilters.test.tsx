@@ -24,8 +24,8 @@ const mocks = vi.hoisted(() => {
   return {
     failed: false,
     invoices: [
-      invoice(1, "A", "2020-01-05", "2020-02-05", 1000, "Approved"),
-      invoice(2, "B", "2020-02-05", "2020-03-05", 2000, "Confirmed"),
+      invoice(1, "A", "2020-01-05", "2020-02-05", 1000, "Signed"),
+      invoice(2, "B", "2020-02-05", "2020-03-05", 2000, "Rejected"),
       invoice(3, "A", "2020-03-05", "2999-04-05", 3000, "Draft"),
     ],
     products: [product("Paper", "Goods", true), product("Support", "Services", true), product("Fax", "Goods", false)],
@@ -71,7 +71,7 @@ describe("Invoices filters", () => {
   it("filters by issue date", () => {
     renderPage(<Invoices />);
     expect(shownInvoices()).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: /Date range/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Date and amount/ }));
     fireEvent.change(screen.getByLabelText("Issued from"), { target: { value: "2020-02-01" } });
     fireEvent.change(screen.getByLabelText("Issued to"), { target: { value: "2020-02-28" } });
     expect(shownInvoices()).toEqual(["INV-2"]);
@@ -79,7 +79,7 @@ describe("Invoices filters", () => {
 
   it("filters by amount", () => {
     renderPage(<Invoices />);
-    fireEvent.click(screen.getByRole("button", { name: /Amount/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Date and amount/ }));
     fireEvent.change(screen.getByLabelText("Minimum total"), { target: { value: "2500" } });
     expect(shownInvoices()).toEqual(["INV-3"]);
   });
@@ -97,6 +97,20 @@ describe("Invoices filters", () => {
     renderPage(<Invoices />, "/?due=overdue");
     expect(shownInvoices()).toEqual(["INV-1"]);
     expect(screen.getByRole("button", { name: /Overdue/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("narrows the list from the payment totals and the month chart", () => {
+    renderPage(<Invoices />);
+    const overdue = screen.getByRole("button", { name: /Overdue/ });
+    fireEvent.click(overdue);
+    expect(shownInvoices()).toEqual(["INV-1"]);
+    fireEvent.click(overdue);
+    expect(shownInvoices()).toHaveLength(3);
+    const now = new Date();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${now.toLocaleDateString("en-GB", { month: "short" })}: `) }));
+    expect(shownInvoices()).toEqual([]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]);
+    expect(shownInvoices()).toHaveLength(3);
   });
 
   it("shows an error rather than an empty list when loading fails", () => {

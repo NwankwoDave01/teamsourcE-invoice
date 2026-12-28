@@ -1,5 +1,4 @@
 import {
-  CalendarRange,
   CheckCircle2,
   ChevronDown,
   Copy,
@@ -12,17 +11,16 @@ import {
   Receipt,
   Search,
   Send,
+  SlidersHorizontal,
   Trash2,
-  Wallet,
   X,
   XCircle,
-  type LucideIcon,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { StatusBadge } from "@/components/shared/StatusBadge";
-import { PaymentStatusBadge } from "@/components/shared/PaymentStatusBadge";
+import { InvoicePaymentPill, InvoiceStagePill } from "@/components/shared/StatePill";
+import { InvoiceSummary } from "@/components/invoices/InvoiceSummary";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -55,13 +53,13 @@ import {
   useUpdateInvoiceStatus,
   useDeleteInvoice,
   useCurrentCompany,
-  INVOICE_STATUSES,
   type DBInvoiceStatus,
   type DBInvoiceLine,
 } from "@/hooks/useCompanyData";
 import { toast } from "sonner";
-import { formatDate, formatNGN } from "@/lib/format";
-import { invoiceCustomerOptions, isOverdueInvoice, matchesInvoiceFilters } from "@/lib/invoiceFilters";
+import { formatCurrency, formatDate, formatNGN } from "@/lib/format";
+import { invoiceCustomerOptions, matchesInvoiceFilters } from "@/lib/invoiceFilters";
+import { INVOICE_GROUPS, PAYMENT_GROUPS, invoiceStage, paymentGroup, type InvoiceGroup, type PaymentGroup } from "@/lib/invoiceState";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { useNrsSubmit } from "@/hooks/useNrsSubmit";
@@ -69,14 +67,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useNrsSubmissionHistory } from "@/hooks/useNrsSubmissionHistory";
 import { canReopenRejected, isSentToNrs, type ProtectedInvoice } from "@/lib/nrs/invoiceProtection";
 import { hasDeviceAttempt, submissionBlockReason } from "@/lib/nrs/submissionSafety";
-import { SubmissionBadge } from "@/components/shared/SubmissionBadge";
-import { submissionRepeatsStatus } from "@/lib/invoiceBadges";
 import { generateInvoicesCsv, downloadCsv } from "@/lib/csvExport";
 import { downloadInvoicePdf } from "@/lib/pdfExport";
 import { PrintableInvoice, type PrintableInvoiceData } from "@/components/shared/PrintableInvoice";
 import { supabase } from "@/integrations/supabase/client";
 
-const PAGE_SIZE = 15;
+/** Short enough to take in at a glance. */
+const PAGE_SIZE = 8;
 const ALL_CUSTOMERS = "all";
 
 const DRAFT_REVERTIBLE_STATUSES: readonly DBInvoiceStatus[] = [
@@ -89,17 +86,10 @@ function canRevertToDraft(status: string): boolean {
   return DRAFT_REVERTIBLE_STATUSES.includes(status as DBInvoiceStatus);
 }
 
-const statusDot: Record<DBInvoiceStatus, string> = {
-  Draft: "bg-muted-foreground/60",
-  "In Review": "bg-warning",
-  Approved: "bg-info",
-  Ready: "bg-info",
-  Submitted: "bg-info",
-  Validated: "bg-success",
-  Signed: "bg-success",
-  Confirmed: "bg-success",
-  Rejected: "bg-destructive",
-};
+const amountText = (total: number, currency?: string | null) =>
+  (currency || "NGN").toUpperCase() === "NGN" ? formatNGN(total) : formatCurrency(total, currency as string);
+
+const initials = (name: string) => name.split(/\s+/).filter((word) => /^[\p{L}\p{N}]/u.test(word)).slice(0, 2).map((word) => word[0].toUpperCase()).join("") || "?";
 
 export default function Invoices() {
   const { data: loadedInvoices, isLoading, isError, isFetching, refetch } = useInvoices();
@@ -138,16 +128,12 @@ export default function Invoices() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawStatus = searchParams.get("status");
 
-  // Validate status URL parameter against known statuses
-  const filter: "All" | DBInvoiceStatus = useMemo(() => {
-    if (rawStatus && (INVOICE_STATUSES as readonly string[]).includes(rawStatus)) {
-      return rawStatus as DBInvoiceStatus;
-    }
-    return "All";
-  }, [rawStatus]);
+  // Links elsewhere in the app carry an invoice status; each one opens the tab that holds it.
+  const filter: "All" | InvoiceGroup =
+    INVOICE_GROUPS.find((group) => (group.statuses as readonly string[]).includes(rawStatus ?? ""))?.key ?? "All";
 
   const customer = searchParams.get("customer");
-  const overdueOnly = searchParams.get("due") === "overdue";
+  const payment: PaymentGroup | null = PAYMENT_GROUPS.find((group) => group.key === searchParams.get("due"))?.key ?? null;
 
   const [search, setSearch] = useState("");
   const [issuedFrom, setIssuedFrom] = useState("");
@@ -166,28 +152,39 @@ export default function Invoices() {
   // Reset to page 1 whenever filter or search query changes
   useEffect(() => {
     setPage(1);
-  }, [filter, search, customer, overdueOnly, issuedFrom, issuedTo, minAmount, maxAmount]);
+  }, [filter, search, customer, payment, issuedFrom, issuedTo, minAmount, maxAmount]);
 
-  const setFilter = (nextStatus: "All" | DBInvoiceStatus) => {
+  const setFilter = (nextGroup: "All" | InvoiceGroup) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      if (nextStatus === "All") {
-        next.delete("status");
-      } else {
-        next.set("status", nextStatus);
-      }
+      const status = INVOICE_GROUPS.find((group) => group.key === nextGroup)?.status;
+      if (status) next.set("status", status);
+      else next.delete("status");
       next.delete("due");
       return next;
     });
   };
 
-  const showOverdue = () => {
+  const setPayment = (nextPayment: PaymentGroup | null) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete("status");
-      next.set("due", "overdue");
+      if (nextPayment) next.set("due", nextPayment);
+      else next.delete("due");
       return next;
     });
+  };
+
+  // A whole month is just a pair of issue dates, so it and the date boxes always agree.
+  const wholeMonth = (key: string) => {
+    const [year, month] = key.split("-").map(Number);
+    return { from: `${key}-01`, to: `${key}-${String(new Date(year, month, 0).getDate()).padStart(2, "0")}` };
+  };
+  const chosenMonth = issuedFrom && wholeMonth(issuedFrom.slice(0, 7)).from === issuedFrom && wholeMonth(issuedFrom.slice(0, 7)).to === issuedTo
+    ? issuedFrom.slice(0, 7) : null;
+  const setMonth = (key: string | null) => {
+    setIssuedFrom(key ? wholeMonth(key).from : "");
+    setIssuedTo(key ? wholeMonth(key).to : "");
   };
 
   const setCustomer = (value: string) => {
@@ -199,24 +196,20 @@ export default function Invoices() {
     });
   };
 
-  const counts = useMemo(
-    () => INVOICE_STATUSES.map((s) => ({ s, n: invoices.filter((i) => i.status === s).length })),
+  const tabs = useMemo(
+    () => INVOICE_GROUPS.map(({ key, label }) => ({ key, label, count: invoices.filter((i) => invoiceStage(i).group === key).length })),
     [invoices],
   );
-
-  const overdueCount = useMemo(() => {
-    const today = new Date();
-    return invoices.filter((i) => isOverdueInvoice(i, today)).length;
-  }, [invoices]);
 
   const customerOptions = useMemo(() => invoiceCustomerOptions(invoices), [invoices]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const today = new Date();
-    const listFilters = { issuedFrom, issuedTo, minAmount, maxAmount, customer, overdueOnly };
+    const listFilters = { issuedFrom, issuedTo, minAmount, maxAmount, customer, overdueOnly: false };
     return invoices.filter((i) => {
-      if (filter !== "All" && i.status !== filter) return false;
+      if (filter !== "All" && invoiceStage(i).group !== filter) return false;
+      if (payment && paymentGroup(i, today) !== payment) return false;
       if (!matchesInvoiceFilters(i, listFilters, today)) return false;
       if (!q) return true;
       return (
@@ -225,7 +218,7 @@ export default function Invoices() {
         (i.irn?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [filter, search, invoices, customer, overdueOnly, issuedFrom, issuedTo, minAmount, maxAmount]);
+  }, [filter, search, invoices, customer, payment, issuedFrom, issuedTo, minAmount, maxAmount]);
 
   // Client-side pagination calculations
   const totalFiltered = filtered.length;
@@ -289,13 +282,16 @@ export default function Invoices() {
   };
   const hasDateFilter = Boolean(issuedFrom || issuedTo);
   const hasAmountFilter = Boolean(minAmount || maxAmount);
+  const moreFilterCount = Number(hasDateFilter) + Number(hasAmountFilter);
+  const moreFilterError = issuedFrom && issuedTo && issuedFrom > issuedTo ? "The start date is after the end date."
+    : minAmount && maxAmount && Number(minAmount) > Number(maxAmount) ? "The minimum is higher than the maximum." : null;
   const hasActiveFilters =
-    filter !== "All" || search.trim().length > 0 || overdueOnly || Boolean(customer) || hasDateFilter || hasAmountFilter;
+    filter !== "All" || search.trim().length > 0 || Boolean(payment) || Boolean(customer) || hasDateFilter || hasAmountFilter;
 
   // CSV Export handlers
   const handleExportFiltered = () => {
     const dateStr = new Date().toISOString().slice(0, 10);
-    const filterSuffix = filter !== "All" ? `-${filter.toLowerCase().replace(/\s+/g, "-")}` : "";
+    const filterSuffix = filter !== "All" ? `-${filter}` : "";
     const filename = `invoices${filterSuffix}-${dateStr}.csv`;
     const csv = generateInvoicesCsv(filtered);
     downloadCsv(csv, filename);
@@ -538,20 +534,11 @@ export default function Invoices() {
     }
   };
 
-  const renderStatus = (inv: (typeof invoices)[number]) => {
+  const renderStage = (inv: (typeof invoices)[number]) => {
     const blocked = inv.status === "Ready" ? blockReason(inv) : null;
     return (
       <>
-        <div className="flex flex-wrap gap-1.5 md:min-w-56">
-          <StatusBadge status={inv.status} />
-          <PaymentStatusBadge status={(inv as { payment_status?: string | null }).payment_status} />
-          {!submissionRepeatsStatus(inv.status, (inv as { submission_status?: string | null }).submission_status) && (
-            <SubmissionBadge
-              status={(inv as { submission_status?: string | null }).submission_status}
-              showUnknown
-            />
-          )}
-        </div>
+        <InvoiceStagePill invoice={inv} />
         {blocked && <p className="mt-1 max-w-56 text-xs text-muted-foreground">{blocked}</p>}
       </>
     );
@@ -582,7 +569,7 @@ export default function Invoices() {
       <div className="screen-only">
         <PageHeader
         title="Invoices"
-        description="All invoices across the compliance pipeline."
+        description="See what is signed, what is paid and what still needs you."
         actions={
           <>
             <Button
@@ -609,49 +596,31 @@ export default function Invoices() {
         {isError && loadedInvoices && (
           <RefreshFailedNotice subject="invoices" onRetry={() => void refetch()} retrying={isFetching} />
         )}
-        {/* ============================== FILTERS ============================== */}
+        {loadedInvoices && (
+          <InvoiceSummary invoices={invoices} today={new Date()} payment={payment} month={chosenMonth} onPayment={setPayment} onMonth={setMonth} />
+        )}
+
         <Card className="overflow-hidden shadow-elegant-sm">
-          {/* Status pill row */}
-          <div className="flex items-center gap-2 overflow-x-auto border-b border-border bg-muted/20 px-3 py-2.5">
-            <StatusPill
-              label="All"
-              count={loadedInvoices ? invoices.length : null}
-              active={filter === "All" && !overdueOnly}
-              onClick={() => setFilter("All")}
-            />
-            <StatusPill
-              label="Overdue"
-              count={loadedInvoices ? overdueCount : null}
-              dotClass="bg-destructive"
-              active={overdueOnly}
-              onClick={showOverdue}
-            />
-            <span className="h-5 w-px shrink-0 bg-border" />
-            {counts.map(({ s, n }) => (
-              <StatusPill
-                key={s}
-                label={s}
-                count={loadedInvoices ? n : null}
-                dotClass={statusDot[s]}
-                active={filter === s}
-                onClick={() => setFilter(s)}
-              />
+          <div className="flex items-center gap-1 overflow-x-auto px-3 pt-3">
+            <TabButton label="All" count={loadedInvoices ? invoices.length : null} active={filter === "All" && !payment} onClick={() => setFilter("All")} />
+            {tabs.filter((tab) => tab.count > 0 || tab.key === filter).map((tab) => (
+              <TabButton key={tab.key} label={tab.label} count={tab.count} active={filter === tab.key} onClick={() => setFilter(tab.key)} />
             ))}
           </div>
 
-          {/* Search + filter buttons */}
-          <div className="flex flex-wrap items-center gap-2 p-3">
+          <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
             <div className="relative min-w-0 basis-full md:min-w-[260px] md:flex-1 md:basis-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search invoice number, customer, IRN…"
+                placeholder="Search invoice number, customer or NRS reference"
                 aria-label="Search invoices"
                 className="h-10 pl-9 pr-9 md:h-9"
               />
               {search && (
                 <button
+                  type="button"
                   onClick={() => setSearch("")}
                   className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                   aria-label="Clear search"
@@ -660,26 +629,6 @@ export default function Invoices() {
                 </button>
               )}
             </div>
-
-            <FilterPopover
-              icon={CalendarRange}
-              label="Date range"
-              value={hasDateFilter ? `${issuedFrom ? formatDate(issuedFrom) : "Any"} – ${issuedTo ? formatDate(issuedTo) : "Any"}` : null}
-              onClear={() => {
-                setIssuedFrom("");
-                setIssuedTo("");
-              }}
-              error={issuedFrom && issuedTo && issuedFrom > issuedTo ? "The start date is after the end date." : null}
-            >
-              <div className="space-y-1.5">
-                <Label htmlFor="invoice-issued-from">Issued from</Label>
-                <Input id="invoice-issued-from" type="date" value={issuedFrom} onChange={(e) => setIssuedFrom(e.target.value)} />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="invoice-issued-to">Issued to</Label>
-                <Input id="invoice-issued-to" type="date" value={issuedTo} onChange={(e) => setIssuedTo(e.target.value)} />
-              </div>
-            </FilterPopover>
 
             <Select value={customer ?? ALL_CUSTOMERS} onValueChange={setCustomer}>
               <SelectTrigger className="h-9 w-auto min-w-[150px] max-w-[220px] gap-2 bg-card" aria-label="Filter by customer">
@@ -696,37 +645,44 @@ export default function Invoices() {
               </SelectContent>
             </Select>
 
-            <FilterPopover
-              icon={Wallet}
-              label="Amount"
-              value={hasAmountFilter ? `${minAmount || "0"} – ${maxAmount || "Any"}` : null}
-              onClear={() => {
-                setMinAmount("");
-                setMaxAmount("");
-              }}
-              error={minAmount && maxAmount && Number(minAmount) > Number(maxAmount) ? "The minimum is higher than the maximum." : null}
-            >
-              <div className="space-y-1.5">
-                <Label htmlFor="invoice-min-amount">Minimum total</Label>
-                <Input id="invoice-min-amount" type="number" inputMode="decimal" min="0" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="invoice-max-amount">Maximum total</Label>
-                <Input id="invoice-max-amount" type="number" inputMode="decimal" min="0" value={maxAmount} onChange={(e) => setMaxAmount(e.target.value)} />
-              </div>
-            </FilterPopover>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className={cn("gap-1.5", moreFilterCount > 0 && "border-primary text-primary")}>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {moreFilterCount > 0 ? `Date and amount (${moreFilterCount})` : "Date and amount"}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invoice-issued-from">Issued from</Label>
+                    <Input id="invoice-issued-from" type="date" value={issuedFrom} onChange={(e) => setIssuedFrom(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invoice-issued-to">Issued to</Label>
+                    <Input id="invoice-issued-to" type="date" value={issuedTo} onChange={(e) => setIssuedTo(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invoice-min-amount">Minimum total</Label>
+                    <Input id="invoice-min-amount" type="number" inputMode="decimal" min="0" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invoice-max-amount">Maximum total</Label>
+                    <Input id="invoice-max-amount" type="number" inputMode="decimal" min="0" value={maxAmount} onChange={(e) => setMaxAmount(e.target.value)} />
+                  </div>
+                </div>
+                {moreFilterError && <p role="alert" className="text-sm text-destructive">{moreFilterError}</p>}
+              </PopoverContent>
+            </Popover>
 
             {hasActiveFilters && (
-              <Button variant="ghost" size="sm" onClick={clearFilters} className="ml-auto gap-1.5 text-muted-foreground">
+              <Button variant="ghost" size="sm" onClick={clearFilters} className="gap-1.5 text-muted-foreground">
                 <X className="h-3.5 w-3.5" />
-                Clear
+                Clear filters
               </Button>
             )}
           </div>
-        </Card>
 
-        {/* ============================== TABLE ============================== */}
-        <Card className="overflow-hidden shadow-elegant-sm">
           {/* Bulk actions bar */}
           {selected.size > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-primary/5 px-4 py-2.5 md:px-5">
@@ -861,10 +817,10 @@ export default function Invoices() {
                         {renderActions(inv)}
                       </div>
                       <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
-                        <span className="text-base font-semibold tabular-nums text-foreground">{formatNGN(inv.total)}</span>
-                        <span className="text-sm tabular-nums text-muted-foreground">Due {formatDate(inv.due_date)}</span>
+                        <span className="text-base font-semibold tabular-nums text-foreground">{amountText(inv.total, inv.currency)}</span>
+                        <span className="text-sm tabular-nums text-muted-foreground">{formatDate(inv.issue_date)}</span>
                       </div>
-                      <div className="mt-2">{renderStatus(inv)}</div>
+                      <div className="mt-2 flex flex-wrap items-start gap-x-3 gap-y-1.5"><div className="leading-none">{renderStage(inv)}</div><InvoicePaymentPill invoice={inv} /></div>
                     </div>
                   </li>
                 ))}
@@ -873,7 +829,7 @@ export default function Invoices() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
+                <thead className="border-b border-border text-xs text-muted-foreground">
                   <tr>
                     <th className="w-10 px-5 py-3 text-left">
                       <Checkbox
@@ -883,24 +839,24 @@ export default function Invoices() {
                       />
                     </th>
                     <th className="px-3 py-3 text-left font-medium">Invoice</th>
-                    <th className="px-3 py-3 text-left font-medium">Customer</th>
-                    <th className="px-3 py-3 text-left font-medium">Issued</th>
-                    <th className="px-3 py-3 text-left font-medium">Due</th>
+                    <th className="hidden px-3 py-3 text-left font-medium xl:table-cell">Issued</th>
+                    <th className="px-3 py-3 text-left font-medium">NRS</th>
+                    <th className="px-3 py-3 text-left font-medium">Payment</th>
                     <th className="px-3 py-3 text-right font-medium">Amount</th>
-                    <th className="px-3 py-3 text-left font-medium">Status</th>
                     <th className="w-12 px-5 py-3" />
                   </tr>
                 </thead>
-                <tbody>
-                  {paginatedInvoices.map((inv) => {
+                <tbody key={`${filter}-${payment}-${currentPage}-${issuedFrom}`}>
+                  {paginatedInvoices.map((inv, index) => {
                     const isSelected = selected.has(inv.id);
                     return (
                       <tr
                         key={inv.id}
                         className={cn(
-                          "group border-b border-border transition-colors last:border-0",
-                          isSelected ? "bg-primary/5 hover:bg-primary/10" : "hover:bg-muted/30",
+                          "row-in group border-b border-border transition-colors last:border-0",
+                          isSelected ? "bg-primary/5 hover:bg-primary/10" : "hover:bg-muted/50",
                         )}
+                        style={{ animationDelay: `${index * 30}ms` }}
                       >
                         <td className="px-5 py-3">
                           <Checkbox
@@ -910,29 +866,20 @@ export default function Invoices() {
                           />
                         </td>
                         <td className="px-3 py-3">
-                          <Link
-                            to={`/app/invoices/${inv.id}`}
-                            className="whitespace-nowrap font-medium text-foreground transition-colors hover:text-primary"
-                          >
-                            {inv.number}
+                          <Link to={`/app/invoices/${inv.id}`} className="flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground transition-colors group-hover:bg-primary group-hover:text-primary-foreground">{initials(inv.customer_name)}</span>
+                            <span className="min-w-0">
+                              <span className="line-clamp-1 font-medium text-foreground" title={inv.customer_name}>{inv.customer_name}</span>
+                              <span className="block whitespace-nowrap text-xs text-muted-foreground">{inv.number}</span>
+                            </span>
                           </Link>
-                          {inv.irn && (
-                            <p className="mt-0.5 max-w-40 truncate font-mono text-xs text-muted-foreground" title={inv.irn}>
-                              {inv.irn}
-                            </p>
-                          )}
                         </td>
+                        <td className="hidden whitespace-nowrap px-3 py-3 tabular-nums text-muted-foreground xl:table-cell">{formatDate(inv.issue_date)}</td>
+                        <td className="px-3 py-3">{renderStage(inv)}</td>
                         <td className="px-3 py-3">
-                          <div className="line-clamp-2 font-medium text-foreground" title={inv.customer_name}>{inv.customer_name}</div>
+                          <InvoicePaymentPill invoice={inv} whenNone={<span className="text-muted-foreground"><span aria-hidden>–</span><span className="sr-only">Nothing to pay yet</span></span>} />
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 tabular-nums text-muted-foreground">{inv.issue_date}</td>
-                        <td className="whitespace-nowrap px-3 py-3 tabular-nums text-muted-foreground">{inv.due_date}</td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums font-semibold text-foreground">
-                          {formatNGN(inv.total)}
-                        </td>
-                        <td className="px-3 py-3">
-                          {renderStatus(inv)}
-                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-foreground">{amountText(inv.total, inv.currency)}</td>
                         <td className="px-5 py-3 text-right">
                           {renderActions(inv)}
                         </td>
@@ -1062,18 +1009,11 @@ export default function Invoices() {
 
 /* ----------------------------- Helper components ----------------------------- */
 
-function StatusPill({
-  label,
-  count,
-  active,
-  dotClass,
-  onClick,
-}: {
+function TabButton({ label, count, active, onClick }: {
   label: string;
   /** null while the invoices are not available. */
   count: number | null;
   active: boolean;
-  dotClass?: string;
   onClick: () => void;
 }) {
   return (
@@ -1082,61 +1022,13 @@ function StatusPill({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition-all",
-        active
-          ? "border-primary bg-primary text-primary-foreground shadow-sm"
-          : "border-transparent bg-background text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground",
+        "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
-      {dotClass && <span className={cn("h-1.5 w-1.5 rounded-full", dotClass)} />}
-      <span>{label}</span>
-      <span
-        className={cn(
-          "rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
-          active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground",
-        )}
-      >
-        {count ?? "–"}
-      </span>
+      {label}
+      <span className={cn("text-xs tabular-nums", active ? "text-primary-foreground/90" : "text-muted-foreground")}>{count ?? "–"}</span>
     </button>
-  );
-}
-
-function FilterPopover({
-  icon: Icon,
-  label,
-  value,
-  error,
-  onClear,
-  children,
-}: {
-  icon: LucideIcon;
-  label: string;
-  /** The applied filter in words, or null when it is off. */
-  value: string | null;
-  error: string | null;
-  onClear: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className={cn("gap-1.5", value && "border-primary text-primary")}>
-          <Icon className="h-3.5 w-3.5" />
-          {value ? `${label}: ${value}` : label}
-          <ChevronDown className="h-3 w-3 text-muted-foreground" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 space-y-3">
-        {children}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {value && (
-          <Button type="button" variant="ghost" size="sm" className="w-full" onClick={onClear}>
-            Reset
-          </Button>
-        )}
-      </PopoverContent>
-    </Popover>
   );
 }
 

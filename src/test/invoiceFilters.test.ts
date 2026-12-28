@@ -49,12 +49,17 @@ describe("invoice list filters", () => {
     ]);
   });
 
-  it("treats only open invoices past their due date as overdue", () => {
-    expect(isOverdueInvoice(invoice, today)).toBe(true);
-    expect(isOverdueInvoice({ status: "Approved", due_date: "2026-11-16" }, today)).toBe(false);
-    for (const status of ["Draft", "In Review", "Signed", "Confirmed", "Rejected"] as const) {
+  it("treats only signed, unpaid sales invoices past their due date as overdue", () => {
+    const signed = { ...invoice, status: "Signed" as const };
+    expect(isOverdueInvoice(signed, today)).toBe(true);
+    expect(isOverdueInvoice({ ...signed, due_date: "2026-11-16" }, today)).toBe(false);
+    for (const status of ["Draft", "In Review", "Approved", "Ready", "Submitted", "Validated", "Rejected"] as const) {
       expect(isOverdueInvoice({ ...invoice, status }, today)).toBe(false);
     }
+    expect(isOverdueInvoice({ ...signed, amount_paid: signed.total }, today)).toBe(false);
+    expect(isOverdueInvoice({ ...signed, amount_paid: 1 }, today)).toBe(true);
+    expect(isOverdueInvoice({ ...signed, nrs_payment_status: "PAID" }, today)).toBe(false);
+    expect(isOverdueInvoice({ ...signed, invoice_type: "380" }, today)).toBe(false);
     expect(matches({ overdueOnly: true }, { due_date: "2026-12-01" })).toBe(false);
   });
 });
