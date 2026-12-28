@@ -11,6 +11,7 @@ import { CrmPagination } from "@/components/crm/CrmPagination";
 import { CrmLeadFormDialog } from "@/components/crm/CrmLeadFormDialog";
 import { CrmSavedViewsToolbar } from "@/components/crm/CrmSavedViewsToolbar";
 import { CrmActivityMarker } from "@/components/crm/CrmActivityMarker";
+import { CrmEditableCell, type CrmCellEdit } from "@/components/crm/CrmEditableCell";
 import { CrmListEmpty, CrmRowMenu } from "@/components/crm/CrmListParts";
 import { CrmBoardNote } from "@/components/crm/views/CrmBoardNote";
 import { CrmBoardView } from "@/components/crm/views/CrmBoardView";
@@ -44,6 +45,8 @@ import type { CrmLead, CrmLeadSearchRow, CrmLeadStatus } from "@/integrations/su
 import type { CrmLeadInput } from "@/hooks/useCrm";
 import type { TeamMember } from "@/lib/tenantAdmin";
 import { countFilterConditions, createEmptyFilterConfig, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
+import { toLocalInput } from "@/lib/crm/activities";
+import { LEAD_SOURCES } from "@/lib/crm/leads";
 import { CRM_MODULE_REGISTRY, getDefaultVisibleColumns } from "@/lib/crm/filterRegistry";
 import { OWNER_UNASSIGNED, ownerGroups, withGroupFilter, type CrmGroup, type CrmGrouping } from "@/lib/crm/listViews";
 
@@ -70,6 +73,16 @@ function dayLabel(value: string) {
 
 function statusVariant(status: CrmLeadStatus) {
   return status === "Qualified" ? "default" : status === "Unqualified" ? "destructive" : "secondary";
+}
+
+type LeadCell = "full_name" | "business_name" | "email" | "phone" | "tin" | "status" | "source" | "follow_up_at" | "assigned_user_id";
+const EDITABLE_STATUSES: CrmLeadStatus[] = ["New", "Contacted", "Qualified", "Unqualified"];
+const toOptions = (values: string[]) => values.map((value) => ({ value, label: value }));
+
+function leadSaveError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String((error as { message?: string } | null)?.message ?? "");
+  if (message.includes("crm_leads_company_email_unique") || message.includes("duplicate key")) return new Error("A lead with this email already exists in this company.");
+  return error instanceof Error ? error : new Error(message || "Lead could not be saved.");
 }
 
 export default function CrmLeads() {
@@ -181,10 +194,38 @@ export default function CrmLeads() {
       toast.success(leadId ? "Lead updated" : "Lead added");
       return saved.id;
     } catch (error) {
-      const isDuplicate = error instanceof Error && (error.message.includes("crm_leads_company_email_unique") || error.message.includes("duplicate key"));
-      throw new Error(isDuplicate ? "A lead with this email already exists in this company." : error instanceof Error ? error.message : "Lead could not be saved.");
+      throw leadSaveError(error);
     }
   };
+
+  const savePatch = async (lead: CrmLead, patch: Partial<CrmLeadInput>) => {
+    try {
+      await updateLead.mutateAsync({ id: lead.id, ...patch });
+    } catch (error) {
+      throw leadSaveError(error);
+    }
+  };
+  const cellEdit = (field: LeadCell, lead: CrmLead): CrmCellEdit | null => {
+    if (lead.status === "Converted" || !canEditLead(lead)) return null;
+    const text = (label: string, maxLength: number, type: "text" | "email" | "tel" = "text"): CrmCellEdit => ({ type, label, maxLength, value: String(lead[field] ?? ""), save: (value) => savePatch(lead, { [field]: value || null }) });
+    switch (field) {
+      case "full_name": return { ...text("contact name", 160), required: true };
+      case "business_name": return text("company", 200);
+      case "email": return text("email", 320, "email");
+      case "phone": return text("phone", 40, "tel");
+      case "tin": return text("TIN", 80);
+      case "status": return { type: "select", label: "status", value: lead.status, options: toOptions(EDITABLE_STATUSES), save: (value) => savePatch(lead, { status: value as CrmLeadStatus }) };
+      case "source": return { type: "select", label: "source", value: lead.source, options: toOptions(LEAD_SOURCES), save: (value) => savePatch(lead, { source: value }) };
+      case "follow_up_at": return { type: "datetime-local", label: "follow-up date", value: toLocalInput(lead.follow_up_at), save: (value) => savePatch(lead, { follow_up_at: value ? new Date(value).toISOString() : null }) };
+      case "assigned_user_id": return canAssign ? {
+        type: "select", label: "owner", value: lead.assigned_user_id ?? "",
+        options: [{ value: "", label: "Unassigned" }, ...assignmentTargets.map((target) => ({ value: target.user_id, label: target.user_id === user?.id ? "Me" : target.display_name || "Team member" }))],
+        save: (value) => savePatch(lead, { assigned_user_id: value || null }),
+      } : null;
+    }
+  };
+  const nameEdit = (lead: CrmLead) => cellEdit(lead.business_name ? "business_name" : "full_name", lead);
+  const customEdit = (lead: CrmLead, field: Parameters<typeof customColumns.edit>[1]) => lead.status !== "Converted" && canEditLead(lead) ? customColumns.edit(lead.id, field) : null;
 
   const runBulkLeadStatus = async () => {
     if (bulkLeadStatus === "__none__" || selectedLeadIds.length === 0) return;
@@ -237,17 +278,17 @@ export default function CrmLeads() {
     <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDeleting({ ids: [lead.id], name: lead.business_name || lead.full_name })}>Delete</DropdownMenuItem>
   </>;
   const tableColumns: Array<CrmTableColumn<CrmLeadSearchRow>> = [
-    { key: "full_name", label: "Contact name", sortField: "full_name", cell: (lead) => lead.full_name },
-    { key: "email", label: "Email", sortField: "email", cell: (lead) => lead.email },
-    { key: "phone", label: "Phone", sortField: "phone", cell: (lead) => lead.phone },
-    { key: "status", label: "Status", sortField: "status", cell: (lead) => <Badge variant={statusVariant(lead.status)}>{lead.status}</Badge> },
-    { key: "assigned_user_id", label: "Owner", cell: (lead) => ownerName(lead.assigned_user_id) },
-    { key: "source", label: "Source", sortField: "source", cell: (lead) => lead.source },
+    { key: "full_name", label: "Contact name", sortField: "full_name", edit: (lead) => cellEdit("full_name", lead), cell: (lead) => lead.full_name },
+    { key: "email", label: "Email", sortField: "email", edit: (lead) => cellEdit("email", lead), cell: (lead) => lead.email },
+    { key: "phone", label: "Phone", sortField: "phone", edit: (lead) => cellEdit("phone", lead), cell: (lead) => lead.phone },
+    { key: "status", label: "Status", sortField: "status", edit: (lead) => cellEdit("status", lead), cell: (lead) => <Badge variant={statusVariant(lead.status)}>{lead.status}</Badge> },
+    { key: "assigned_user_id", label: "Owner", edit: (lead) => cellEdit("assigned_user_id", lead), cell: (lead) => ownerName(lead.assigned_user_id) },
+    { key: "source", label: "Source", sortField: "source", edit: (lead) => cellEdit("source", lead), cell: (lead) => lead.source },
     { key: "next", label: "Next activity", cell: (lead) => lead.status === "Converted" ? null : <CrmActivityMarker summary={lead} /> },
-    { key: "follow_up_at", label: "Follow-up", sortField: "follow_up_at", cell: (lead) => lead.follow_up_at && dateLabel(lead.follow_up_at) },
-    { key: "tin", label: "TIN", sortField: "tin", cell: (lead) => lead.tin },
+    { key: "follow_up_at", label: "Follow-up", sortField: "follow_up_at", edit: (lead) => cellEdit("follow_up_at", lead), cell: (lead) => lead.follow_up_at && dateLabel(lead.follow_up_at) },
+    { key: "tin", label: "TIN", sortField: "tin", edit: (lead) => cellEdit("tin", lead), cell: (lead) => lead.tin },
     { key: "created_at", label: "Created", sortField: "created_at", cell: (lead) => dayLabel(lead.created_at) },
-    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), cell: (lead: CrmLeadSearchRow) => customColumns.cell(lead.id, field) })),
+    ...customColumns.visible.map((field) => ({ key: field.id, label: field.label, sortField: customColumnKey(field.field_key), edit: (lead: CrmLeadSearchRow) => customEdit(lead, field), cell: (lead: CrmLeadSearchRow) => customColumns.cell(lead.id, field) })),
   ];
   const onSort = (next: CrmSortConfig) => { setSort(next); setPage(1); };
   const preview = previewLead && (
@@ -367,7 +408,7 @@ export default function CrmLeads() {
           ) : (
             <>
               {view === "table" ? (
-                <CrmTableView<CrmLeadSearchRow> label="Leads table" nameLabel="Lead" nameSortField="business_name" name={(lead) => lead.business_name || lead.full_name} href={(lead) => `/app/crm/leads/${lead.id}`} rows={pageLeads} columns={tableColumns} sort={sort} onSort={onSort} selectedId={previewId} onOpen={setPreviewRow} />
+                <CrmTableView<CrmLeadSearchRow> label="Leads table" nameEdit={nameEdit} nameLabel="Lead" nameSortField="business_name" name={(lead) => lead.business_name || lead.full_name} href={(lead) => `/app/crm/leads/${lead.id}`} rows={pageLeads} columns={tableColumns} sort={sort} onSort={onSort} selectedId={previewId} onOpen={setPreviewRow} />
               ) : view === "split" ? (
                 <CrmSplitView
                   label="Leads"
@@ -398,20 +439,22 @@ export default function CrmLeads() {
                       <tr key={lead.id} onClick={(event) => { if (isRowClick(event)) setPreviewRow(lead); }} data-state={previewId === lead.id ? "selected" : undefined} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 data-[state=selected]:bg-primary/5">
                         <td className="w-10 px-3 py-2 [&>button]:block"><Checkbox checked={selectedLeadIds.includes(lead.id)} disabled={lead.status === "Converted" || !canEditLead(lead) || (selectedLeadIds.length >= 50 && !selectedLeadIds.includes(lead.id))} onCheckedChange={(checked) => setSelectedLeadIds((current) => checked ? [...current, lead.id] : current.filter((id) => id !== lead.id))} aria-label={`Select ${lead.business_name || lead.full_name}`} /></td>
                         <td className="max-w-64 px-4 py-2">
-                          <Link to={`/app/crm/leads/${lead.id}`} className="block truncate font-medium text-primary hover:underline">
-                            {visibleColumns.includes("business_name") ? (lead.business_name || lead.full_name) : lead.full_name}
-                          </Link>
+                          <CrmEditableCell edit={visibleColumns.includes("business_name") ? nameEdit(lead) : cellEdit("full_name", lead)}>
+                            <Link to={`/app/crm/leads/${lead.id}`} className="block truncate font-medium text-primary hover:underline">
+                              {visibleColumns.includes("business_name") ? (lead.business_name || lead.full_name) : lead.full_name}
+                            </Link>
+                          </CrmEditableCell>
                           {visibleColumns.includes("contact") && (
                             <p className="mt-0.5 truncate text-xs text-muted-foreground">{[lead.full_name, lead.email, lead.phone].filter(Boolean).join(" · ")}</p>
                           )}
                         </td>
-                        {visibleColumns.includes("source") && <td className="px-4 py-2 text-muted-foreground">{lead.source}</td>}
+                        {visibleColumns.includes("source") && <td className="px-4 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit("source", lead)}>{lead.source}</CrmEditableCell></td>}
                         {visibleColumns.includes("created_at") && <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">{dayLabel(lead.created_at)}</td>}
-                        {visibleColumns.includes("assigned_user_id") && <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">{ownerName(lead.assigned_user_id)}</td>}
+                        {visibleColumns.includes("assigned_user_id") && <td className="whitespace-nowrap px-4 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit("assigned_user_id", lead)}>{ownerName(lead.assigned_user_id)}</CrmEditableCell></td>}
                         <td className="px-4 py-2">{lead.status === "Converted" ? "—" : <CrmActivityMarker summary={lead} />}</td>
-                        {visibleColumns.includes("follow_up_at") && <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">{lead.follow_up_at ? <span className="inline-flex items-center gap-1.5"><CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />{dateLabel(lead.follow_up_at)}</span> : "—"}</td>}
-                        {visibleColumns.includes("status") && <td className="px-4 py-2"><Badge variant={statusVariant(lead.status)}>{lead.status}</Badge></td>}
-                        {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-4 py-2 text-muted-foreground" title={customColumns.cell(lead.id, field)}>{customColumns.cell(lead.id, field)}</td>)}
+                        {visibleColumns.includes("follow_up_at") && <td className="whitespace-nowrap px-4 py-2 text-muted-foreground"><CrmEditableCell edit={cellEdit("follow_up_at", lead)}>{lead.follow_up_at ? <span className="inline-flex items-center gap-1.5"><CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />{dateLabel(lead.follow_up_at)}</span> : "—"}</CrmEditableCell></td>}
+                        {visibleColumns.includes("status") && <td className="px-4 py-2"><CrmEditableCell edit={cellEdit("status", lead)}><Badge variant={statusVariant(lead.status)}>{lead.status}</Badge></CrmEditableCell></td>}
+                        {customColumns.visible.map((field) => <td key={field.id} className="max-w-52 truncate px-4 py-2 text-muted-foreground" title={customColumns.cell(lead.id, field)}><CrmEditableCell edit={customEdit(lead, field)}>{customColumns.cell(lead.id, field)}</CrmEditableCell></td>)}
                         <td className="px-4 py-2">
                           <div className="flex justify-end">
                             <CrmRowMenu label={lead.business_name || lead.full_name}>

@@ -133,10 +133,10 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
         </Button>
 
         {!isAdmin && <CrmQuickCreateMenu />}
-        <CrmNotificationsPopover />
+        <CrmNotificationsPopover followUps={!isAdmin && canUseCrm} />
         {!isAdmin && canUseCrm && (
           <Button asChild variant="ghost" size="icon" className="hidden h-9 w-9 text-muted-foreground hover:text-foreground sm:inline-flex">
-            <Link to="/app/crm/activities" aria-label="Activities and follow-ups" title="Activities and follow-ups"><CalendarDays className="h-4 w-4" /></Link>
+            <Link to="/app/crm/activities?view=calendar" aria-label="Calendar" title="Calendar"><CalendarDays className="h-4 w-4" /></Link>
           </Button>
         )}
 

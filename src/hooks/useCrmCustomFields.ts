@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
+import type { CrmCellEdit } from "@/components/crm/CrmEditableCell";
 import type { CrmFact } from "@/components/crm/CrmRecordLayout";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
@@ -11,6 +12,7 @@ import {
   customColumnKey,
   formatFieldValue,
   parseOptions,
+  toFieldValue,
   type CrmCustomFieldType,
   type CrmCustomFieldValue,
   type CrmCustomFieldValues,
@@ -96,7 +98,11 @@ export function useSaveCrmRecordValues(moduleKey: CrmFieldModule) {
       const { error } = await supabase.rpc("crm_save_record_custom_values", { _company_id: companyId, _module_key: moduleKey, _record_id: recordId, _values: values as Json });
       if (error) throw new Error(error.message);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["crm-record-values", companyId] }),
+    onSettled: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["crm-record-values", companyId] }),
+      // A list filtered or sorted by this field may now look different.
+      queryClient.invalidateQueries({ queryKey: [`crm-${moduleKey}`, companyId] }),
+    ]),
   });
 }
 
@@ -107,12 +113,26 @@ export function useCrmCustomColumns(moduleKey: CrmFieldModule, recordIds: string
   const visible = useMemo(() => fields.filter((field) => showAll || visibleColumns.includes(customColumnKey(field.field_key))), [fields, visibleColumns, showAll]);
   const valuesQuery = useCrmRecordValues(moduleKey, recordIds, visible.length > 0);
   const values = valuesQuery.data ?? noValues;
+  const saveValues = useSaveCrmRecordValues(moduleKey);
   return {
     columns,
     visible,
     cell: (recordId: string, field: CrmRecordField) => valuesQuery.isError && !valuesQuery.data
       ? "Not loaded"
       : formatFieldValue(field, values.get(recordId)?.[field.field_key]) || "—",
+    /** Nothing until the values have loaded, so an unseen value is never overwritten. */
+    edit: (recordId: string, field: CrmRecordField): CrmCellEdit | null => {
+      if (!field.can_write || !valuesQuery.data) return null;
+      const base = {
+        label: field.label,
+        value: String(values.get(recordId)?.[field.field_key] ?? ""),
+        required: field.is_required,
+        save: (value: string) => saveValues.mutateAsync({ recordId, values: { [field.field_key]: toFieldValue(field.field_type, value) } }),
+      };
+      if (field.field_type === "text" || field.field_type === "number" || field.field_type === "date") return { ...base, type: field.field_type };
+      const options = field.field_type === "boolean" ? [{ value: "true", label: "Yes" }, { value: "false", label: "No" }] : field.options.map((option) => ({ value: option, label: option }));
+      return { ...base, type: "select", options: field.is_required ? options : [{ value: "", label: "None" }, ...options] };
+    },
   };
 }
 

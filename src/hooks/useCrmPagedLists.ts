@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -125,6 +125,28 @@ export function useCrmActivitiesPage(options: CrmPagedQueryOptions) {
       const { data, count, error } = await query.range(range.from, range.to);
       if (error) throw error;
       return toPageResult((data ?? []) as CrmActivitySearchRow[], count, page, pageSize);
+    },
+  });
+}
+
+const CALENDAR_LIMIT = 500;
+
+/** Every activity due in a stretch of days, with the same search and filters as the list. */
+export function useCrmActivityCalendar(options: CrmListQueryOptions & { from: string; to: string; assignedTo?: string }) {
+  const { companyId, user } = useAuth();
+  const { from, to, assignedTo } = options;
+  const debouncedSearch = useDebouncedCrmSearch(options.search);
+  return useQuery({
+    queryKey: ["crm-activities", companyId, user?.id, "calendar", from, to, assignedTo ?? null, debouncedSearch, options.filters ?? null],
+    enabled: Boolean(companyId && user),
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      let base = supabase.from("crm_activities_search").select("*", { count: "exact" }).eq("company_id", companyId!).gte("due_at", from).lte("due_at", to);
+      if (assignedTo) base = base.eq("assigned_user_id", assignedTo);
+      const { data, count, error } = await applyCrmFilterQuery(base, CRM_MODULE_REGISTRY.activities, { filters: options.filters, sort: { field: "due_at", direction: "asc" }, search: debouncedSearch }).limit(CALENDAR_LIMIT);
+      if (error) throw error;
+      const rows = (data ?? []) as CrmActivitySearchRow[];
+      return { rows, totalCount: count ?? rows.length };
     },
   });
 }

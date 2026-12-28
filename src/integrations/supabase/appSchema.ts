@@ -160,6 +160,8 @@ export type CrmActivity = {
   due_at: string | null;
   completed_at: string | null;
   priority?: "low" | "normal" | "high" | "urgent";
+  /** Added in phase 12. */
+  remind_before_minutes?: number | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

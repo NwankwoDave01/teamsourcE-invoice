@@ -1,6 +1,6 @@
 import { countFilterConditions, createEmptyFilterConfig, type CrmFieldDefinition, type CrmFilterConfig, type CrmSortConfig } from "@/lib/crm/filterEngine";
 
-export type CrmListView = "list" | "kanban" | "table" | "chart" | "split";
+export type CrmListView = "list" | "kanban" | "table" | "chart" | "split" | "calendar";
 
 /** One board column or chart bar. A null value stands for records where the field is empty. */
 export interface CrmGroup {

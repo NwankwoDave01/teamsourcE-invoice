@@ -9,7 +9,8 @@ function read(key: string): string | null {
   }
 }
 
-function useRemembered<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (next: T) => void] {
+/** A choice this person made on this device. */
+export function useRemembered<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (next: T) => void] {
   // Keyed, so moving between two lists that share a page never shows the other list's choice.
   const [choice, setChoice] = useState<{ key: string; value: string | null }>(() => ({ key, value: read(key) }));
   const stored = choice.key === key ? choice.value : read(key);
@@ -23,11 +24,11 @@ function useRemembered<T extends string>(key: string, allowed: readonly T[], fal
   }];
 }
 
-const ALL_VIEWS: readonly CrmListView[] = ["list", "kanban", "table", "chart", "split"];
+const RECORD_VIEWS: readonly CrmListView[] = ["list", "kanban", "table", "chart", "split"];
 
 /** How this person last looked at a list. */
-export const useCrmListView = (listKey: string, fallback: CrmListView = "list") =>
-  useRemembered<CrmListView>(`tsflow-crm-view:${listKey}`, ALL_VIEWS, fallback);
+export const useCrmListView = (listKey: string, fallback: CrmListView = "list", views = RECORD_VIEWS) =>
+  useRemembered<CrmListView>(`tsflow-crm-view:${listKey}`, views, fallback);
 
 /** What a board or chart is grouped by, remembered per list. */
 export function useCrmGrouping(listKey: string, groupings: CrmGrouping[]) {

@@ -19,7 +19,7 @@ export type CrmContactInput = Pick<CrmContact,
 >;
 export type CrmActivityInput = Pick<CrmActivity,
   "lead_id" | "customer_id" | "contact_id" | "assigned_user_id" | "activity_type" | "subject" | "details" | "due_at" | "completed_at"
-> & { deal_id?: string | null };
+> & { deal_id?: string | null; remind_before_minutes?: number | null };
 
 export function useCrmLeads(options?: CrmListQueryOptions) {
   const { companyId, user } = useAuth();

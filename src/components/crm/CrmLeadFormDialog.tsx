@@ -10,15 +10,10 @@ import { Textarea } from "@/components/ui/textarea";
 import type { CrmAssignmentTarget } from "@/hooks/useCrmAssignmentTargets";
 import type { CrmLead, CrmLeadStatus } from "@/integrations/supabase/appSchema";
 import type { CrmLeadInput } from "@/hooks/useCrm";
+import { toLocalInput } from "@/lib/crm/activities";
+import { LEAD_SOURCES } from "@/lib/crm/leads";
 
-const sources = ["Website", "Referral", "Direct outreach", "Partner", "Event", "Other"];
 const statuses: CrmLeadStatus[] = ["New", "Contacted", "Qualified", "Unqualified"];
-
-function localDateTime(value: string | null | undefined) {
-  if (!value) return "";
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
 
 export function CrmLeadFormDialog({
   open,
@@ -71,7 +66,7 @@ export function CrmLeadFormDialog({
       assigned_user_id: lead?.assigned_user_id ?? currentUserId,
       status: lead?.status === "Converted" ? "Qualified" : lead?.status ?? "New",
       notes: lead?.notes ?? "",
-      follow_up_at: localDateTime(lead?.follow_up_at),
+      follow_up_at: toLocalInput(lead?.follow_up_at),
     });
   }, [open, lead, currentUserId]);
 
@@ -153,7 +148,7 @@ export function CrmLeadFormDialog({
               <Label>Lead source</Label>
               <Select value={form.source} onValueChange={(value) => update("source", value)}>
                 <SelectTrigger aria-label="Lead source"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectGroup>{sources.map((source) => <SelectItem key={source} value={source}>{source}</SelectItem>)}</SelectGroup></SelectContent>
+                <SelectContent><SelectGroup>{LEAD_SOURCES.map((source) => <SelectItem key={source} value={source}>{source}</SelectItem>)}</SelectGroup></SelectContent>
               </Select>
             </div>
             <div className="flex flex-col gap-2">
