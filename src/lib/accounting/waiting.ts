@@ -22,8 +22,10 @@ const SETUP = { to: "/app/accounting/setup", label: "Open accounting setup" };
 export function waitingReason(error: string | null): WaitingReason {
   if (!error) return { reason: "Next in line.", fix: "It goes in within a minute or two." };
   const stock = /^Insufficient stock for (.+?) \(SKU/.exec(error);
-  if (stock || /inventory location/i.test(error)) {
-    return { reason: stock ? `Not enough stock is recorded for ${stock[1]}.` : "There is no stock location for the goods on this invoice.",
+  // Entries tried before the split name the product by its ID only.
+  const unnamed = !stock && /^Insufficient stock/.test(error);
+  if (stock || unnamed || /inventory location/i.test(error)) {
+    return { reason: stock ? `Not enough stock is recorded for ${stock[1]}.` : unnamed ? "Not enough stock is recorded for the goods on this invoice." : "There is no stock location for the goods on this invoice.",
       fix: "Stock can't be entered in TS360 yet, so this waits here. The invoice itself is not affected." };
   }
   const currency = /must match company base currency \((\w+)\)/.exec(error);

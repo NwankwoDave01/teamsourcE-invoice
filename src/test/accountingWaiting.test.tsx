@@ -18,6 +18,7 @@ const queued = { last_error: null, next_attempt_at: null };
 describe("waiting for accounting", () => {
   it.each([
     ["Insufficient stock for Rice 50kg (SKU R-1): location Main Warehouse, required quantity 2, available quantity 0. Record a", "Not enough stock is recorded for Rice 50kg."],
+    ["Insufficient stock for product b1ecb9e0-3092-48fa-96f4-217ba1276142 at location d46828e0-e81d-4cd2-abe5-0587c0", "Not enough stock is recorded for the goods on this invoice."],
     ["Invoice currency must match company base currency (NGN)", "This invoice is not in NGN, the currency of your accounts."],
     ["No open accounting period contains invoice issue date", "No open accounting period covers its date."],
     ["No open period contains the reversal date", "No open accounting period covers its date."],
