@@ -7,7 +7,7 @@ import { usePlan } from "@/hooks/usePlan";
 import { nextRenewal, planError, planName, planOf, trialDaysLeft } from "@/lib/plan";
 import AdminCompanies from "@/pages/admin/Companies";
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), plans: [] as unknown[] }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), plans: [] as unknown[], roles: ["company_admin"] }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {
   rpc: mocks.rpc,
   from: (table: string) => {
@@ -17,7 +17,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {
     return chain;
   },
 } }));
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ companyId: "co", roles: ["company_admin"], refreshMembership: vi.fn() }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ companyId: "co", roles: mocks.roles, refreshMembership: vi.fn() }) }));
 vi.mock("@/hooks/useCompanyData", () => ({ useAllCompanies: () => ({ data: [
   { id: "a", name: "Adeola Ventures", tin: "1", status: "Active", company_members: [{ count: 6 }], invoices: [{ count: 142 }] },
   { id: "b", name: "Bright Foods", tin: "2", status: "Active", company_members: [{ count: 1 }], invoices: [{ count: 3 }] },
@@ -25,9 +25,9 @@ vi.mock("@/hooks/useCompanyData", () => ({ useAllCompanies: () => ({ data: [
 
 const basic = { pro: false, plan: "basic", renews_on: null, trial_ends_at: null, trial_used: false };
 const wrap = (children: React.ReactNode, at = "/app/crm/deals") => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[at]}>{children}</MemoryRouter></QueryClientProvider>);
-const gate = (at?: string) => wrap(<Routes><Route element={<PlanGate part="Sales" />}><Route path="/app/crm/*" element={<p>The real page</p>} /></Route><Route path="/app/settings" element={<p>Settings page</p>} /></Routes>, at);
+const gate = (at?: string) => wrap(<main><Routes><Route element={<PlanGate part="Sales" />}><Route path="/app/crm/*" element={<p>The real page</p>} /></Route><Route path="/app/settings" element={<p>Settings page</p>} /></Routes></main>, at);
 
-beforeEach(() => { mocks.rpc.mockReset(); mocks.plans = []; });
+beforeEach(() => { mocks.rpc.mockReset(); mocks.plans = []; mocks.roles = ["company_admin"]; });
 afterEach(cleanup);
 
 describe("plan rules", () => {
@@ -71,7 +71,17 @@ describe("Pro pages", () => {
     expect(screen.getByRole("button", { name: "Try Pro free for 14 days" })).toBeInTheDocument();
     expect(screen.queryByText("The real page")).not.toBeInTheDocument();
   });
-  it("send the sales setup on Basic to Settings", async () => {
+  it("keep Setup's arrangement on Basic, open what invoicing needs and lock the rest", async () => {
+    mocks.rpc.mockResolvedValue({ data: basic, error: null });
+    gate("/app/crm/setup");
+    expect(await screen.findByRole("heading", { name: "Setup" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Sales and Accounting setup come with Pro", "General", "Security Control", "Channels", "Customization", "Automation", "Process Management", "Data Administration", "Developer Hub", "Invoicing and Accounting"]);
+    expect(within(screen.getByRole("main")).getAllByRole("link").map((link) => link.textContent)).toEqual(["See your plan", "Users", "Company settings", "Company audit log", "NRS Integration"]);
+    for (const locked of ["Pipelines and stages", "Workflow rules", "Import", "Accounting setup"]) expect(screen.getByText(locked)).toBeInTheDocument();
+    expect(mocks.rpc.mock.calls.every(([name]) => name === "company_plan_state")).toBe(true);
+  });
+  it("send people who are not administrators from Setup to Settings on Basic", async () => {
+    mocks.roles = ["staff_user"];
     mocks.rpc.mockResolvedValue({ data: basic, error: null });
     gate("/app/crm/setup");
     expect(await screen.findByText("Settings page")).toBeInTheDocument();

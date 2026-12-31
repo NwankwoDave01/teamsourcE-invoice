@@ -52,11 +52,13 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
   const { setSlot } = useContext(PageTitleSlotContext);
   const [searchOpen, setSearchOpen] = useState(false);
   const { pro, locked } = usePlan();
+  const canOpenSetup = roles.includes("company_admin") || Boolean(crmAccess?.canManageProfiles || crmAccess?.canCustomize);
   const canUseCrm = Boolean(crmAccess?.canAccess) || roles.some((role) => ["company_admin", "finance_officer", "staff_user"].includes(role));
   const inSetup = pathname === SETUP_PATH;
   const fromSetup = Boolean((state as { fromSetup?: boolean } | null)?.fromSetup) && !inSetup;
-  // One way in for everyone. Sales setup and Accounting setup are reached from Settings.
-  const settingsActive = pathname === "/app/settings" || inSetup;
+  // The gear opens Setup on both plans; on Basic the Pro items there are locked.
+  const settings = canOpenSetup ? { to: SETUP_PATH, label: "Setup" } : { to: "/app/settings", label: "Settings" };
+  const settingsActive = pathname === settings.to;
   const sectionTitle = SECTION_TITLES.find(([path]) => pathname === path || pathname.startsWith(`${path}/`))?.[1];
   useEffect(() => () => setSlot(null), [setSlot]);
 
@@ -164,7 +166,7 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
 
         {!isAdmin && (
           <Button asChild variant="ghost" size="icon" className={cn("h-9 w-9 text-muted-foreground hover:text-foreground [&_svg]:size-5", settingsActive && "bg-primary/10 text-primary hover:text-primary")}>
-            <Link to="/app/settings" aria-label="Settings" title="Settings" aria-current={settingsActive ? "page" : undefined}><Settings /></Link>
+            <Link to={settings.to} aria-label={settings.label} title={settings.label} aria-current={settingsActive ? "page" : undefined}><Settings /></Link>
           </Button>
         )}
 

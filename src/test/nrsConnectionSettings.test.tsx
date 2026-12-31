@@ -43,7 +43,7 @@ const menu = () => within(screen.getByRole("navigation", { name: "Settings" })).
 describe("settings page", () => {
   it("shows only the sections that work", () => {
     open();
-    expect(menu()).toEqual(["Company", "NRS", "Accounting", "Your sign-in", "Your plan", "Team and access", "Sales setup", "Accounting setup"]);
+    expect(menu()).toEqual(["Company", "NRS", "Accounting", "Your sign-in", "Your plan", "Team and access", "All setup", "Accounting setup"]);
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.queryByText(/APP|crypto(?!_keys)|metadata|Base URL/)).not.toBeInTheDocument();
   });
@@ -94,10 +94,9 @@ describe("settings page", () => {
   });
   it("keeps the sales and accounting settings in sight on Basic, but only describes them", () => {
     mocks.plan = { pro: false, locked: true, state: { pro: false, plan: "basic", renews_on: null, trial_ends_at: null, trial_used: false } };
-    open("?tab=sales-setup");
-    expect(menu()).toEqual(["Company", "NRS", "AccountingPro", "Your sign-in", "Your plan", "Team and access", "Sales setupPro", "Accounting setupPro"]);
-    expect(screen.getByText("Pipelines")).toBeInTheDocument();
-    expect(screen.getAllByRole("link").some((link) => link.getAttribute("href")?.startsWith("/app/crm"))).toBe(false);
+    open("?tab=accounting");
+    expect(menu()).toEqual(["Company", "NRS", "AccountingPro", "Your sign-in", "Your plan", "Team and access", "All setup", "Accounting setupPro"]);
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try Pro free for 14 days" }));
     expect(mocks.trial).toHaveBeenCalledTimes(1);
   });
