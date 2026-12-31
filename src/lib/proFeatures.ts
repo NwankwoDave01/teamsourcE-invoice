@@ -1,4 +1,4 @@
-import { BookOpenCheck, Building2, CalendarCheck2, ContactRound, Handshake, LayoutDashboard, LineChart, PieChart, Receipt, SlidersHorizontal, TrendingUp, UserPlus, Workflow, type LucideIcon } from "lucide-react";
+import { BookOpenCheck, Building2, CalendarCheck2, ContactRound, Handshake, LayoutDashboard, LineChart, PieChart, Receipt, TrendingUp, UserPlus, Workflow, type LucideIcon } from "lucide-react";
 import type { Hue } from "@/lib/accounting/words";
 
 export type ProPart = "Sales" | "Accounting";
@@ -24,15 +24,9 @@ export const PRO_FEATURES: Record<ProPart, ProFeature[]> = {
   ],
 };
 
-export const PRO_SETUP: Record<ProPart, { title: string; icon: LucideIcon; line: string; items: [string, string][] }> = {
-  Sales: {
-    title: "Sales setup", icon: SlidersHorizontal, line: "Make Sales work the way your business does.",
-    items: [["Pipelines", "The stages a deal goes through"], ["Your own fields", "Extra details on leads, contacts and deals"], ["Automation", "Steps that happen by themselves"], ["Web forms", "Enquiries from your website become leads"], ["Sales teams", "Who sees and manages what"], ["Your own modules", "Keep track of anything else you sell or run"]],
-  },
-  Accounting: {
-    title: "Accounting setup", icon: SlidersHorizontal, line: "Get your accounts ready.",
-    items: [["Years and months", "Open and close your books"], ["Bank accounts", "Where your money is kept"], ["Who approves", "Ask for a second person, or not"], ["Chart of accounts", "The headings your money is sorted under"]],
-  },
+export const ACCOUNTING_SETUP: { title: string; line: string; items: [string, string][] } = {
+  title: "Accounting setup", line: "Get your accounts ready.",
+  items: [["Years and months", "Open and close your books"], ["Bank accounts", "Where your money is kept"], ["Who approves", "Ask for a second person, or not"], ["Chart of accounts", "The headings your money is sorted under"]],
 };
 
 /** The feature a web address belongs to; the first one stands for the whole part. */

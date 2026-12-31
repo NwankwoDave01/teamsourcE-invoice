@@ -34,6 +34,8 @@ export interface SetupItem {
   /** Other words people might search for. */
   keywords?: string;
   allowed?: (access: SetupAccess) => boolean;
+  /** Works on Basic too. Everything else needs Pro, and is shown locked without it. */
+  basic?: boolean;
 }
 
 export interface SetupCategory {
@@ -50,10 +52,10 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     icon: Settings,
     tone: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
     items: [
-      { id: "team", label: "Users", description: "Invite people and set their company role.", to: "/app/team", keywords: "team invite member staff", allowed: (a) => a.isCompanyAdmin },
+      { id: "team", basic: true, label: "Users", description: "Invite people and set their company role.", to: "/app/team", keywords: "team invite member staff", allowed: (a) => a.isCompanyAdmin },
       { id: "crm-users", label: "CRM users", description: "Choose what each person can do in the CRM.", section: "users", panel: "members", keywords: "assign profile role" },
       { id: "teams", label: "Sales teams", description: "Group people so managers see their team’s records.", section: "users", panel: "teams", keywords: "team territory sharing" },
-      { id: "company", label: "Company settings", description: "Your business name, address and tax details.", to: "/app/settings", keywords: "address tin vat logo" },
+      { id: "company", basic: true, label: "Company settings", description: "Your business name, address and tax details.", to: "/app/settings", keywords: "address tin vat logo" },
     ],
   },
   {
@@ -63,7 +65,7 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     items: [
       { id: "profiles", label: "Profiles and permissions", description: "What each CRM profile is allowed to see and change.", section: "profiles", keywords: "roles sharing access rights" },
       { id: "audit", label: "Setup audit log", description: "Who changed CRM access, teams or fields, and when.", section: "audit", keywords: "history governance changes" },
-      { id: "company-audit", label: "Company audit log", description: "Activity across invoices, customers and settings.", to: "/app/audit-logs", keywords: "history login" },
+      { id: "company-audit", basic: true, label: "Company audit log", description: "Activity across invoices, customers and settings.", to: "/app/audit-logs", keywords: "history login" },
     ],
   },
   {
@@ -133,7 +135,7 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     icon: ReceiptText,
     tone: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
     items: [
-      { id: "nrs", label: "NRS Integration", description: "Your e-invoicing connection.", to: "/app/settings?tab=nrs", keywords: "tax e-invoice firs connection keys certificate lists" },
+      { id: "nrs", basic: true, label: "NRS Integration", description: "Your e-invoicing connection.", to: "/app/settings?tab=nrs", keywords: "tax e-invoice firs connection keys certificate lists" },
       { id: "accounting-setup", label: "Accounting setup", description: "Months, bank accounts and who approves.", to: "/app/accounting/setup", keywords: "ledger fiscal period year close", allowed: (a) => a.canUseAccounting },
       { id: "chart", label: "Chart of accounts", description: "The headings your money is sorted under.", to: "/app/accounting/chart-of-accounts", keywords: "ledger", allowed: (a) => a.canUseAccounting },
     ],

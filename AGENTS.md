@@ -37,4 +37,5 @@
 - Months, years and the reason a date can't be used come only from src/lib/accounting/calendar.ts, and accounting wording and refusals only from src/lib/accounting/words.ts. Show "Who you owe" and "Stock" only when they hold something, until there are screens to enter them.
 - A company's plan (Basic or Pro) is decided and enforced by the database (company_plans); screens read it only through usePlan. Only the software owner changes a plan, invoicing never depends on one, and sales or accounting records are never deleted because of one.
 - On Basic, keep Sales, Accounting and their setup in sight: mark them with ProTag and open ProShowcase, never the real page and never an empty gap. Add new Pro pages to src/lib/proFeatures.ts and behind PlanGate.
+- The gear opens Setup (src/lib/crm/setupCatalog.ts) in the same arrangement on both plans. On Basic only items marked `basic` open; the rest show locked.
 - Work out the invoice reports only in src/lib/invoiceReports.ts: signed Naira invoices, with credit notes taken off.

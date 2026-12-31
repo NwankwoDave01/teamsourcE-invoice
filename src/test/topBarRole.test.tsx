@@ -103,12 +103,12 @@ describe("TopBar dynamic role label", () => {
     expect(screen.getByText("Super Admin")).toBeInTheDocument();
   });
 
-  it("opens Settings from the gear for everyone, on either plan", () => {
-    for (const [role, locked] of [["company_admin", false], ["staff_user", false], ["company_admin", true]] as const) {
+  it("opens Setup from the gear for administrators on either plan, and Settings for everyone else", () => {
+    for (const [role, locked, name, to] of [["company_admin", false, "Setup", "/app/crm/setup"], ["company_admin", true, "Setup", "/app/crm/setup"], ["staff_user", false, "Settings", "/app/settings"], ["staff_user", true, "Settings", "/app/settings"]] as const) {
       mocks.roles = [role];
       mocks.plan = { pro: !locked, locked };
       const { unmount } = renderTopBar("tenant");
-      expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/app/settings");
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", to);
       unmount();
     }
   });

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { BLUE_PANEL, CARD, IconTile } from "@/components/accounting/AccountingLook";
 import { ProTag } from "@/components/plan/ProTag";
 import { TryPro } from "@/components/plan/TryPro";
-import { PRO_FEATURES, PRO_SETUP, type ProFeature, type ProPart } from "@/lib/proFeatures";
+import { ACCOUNTING_SETUP, PRO_FEATURES, type ProFeature, type ProPart } from "@/lib/proFeatures";
 import { cn } from "@/lib/utils";
 
 const GLASS = "rounded-xl bg-white/[0.13]";
@@ -36,7 +36,7 @@ function Example({ part }: { part: ProPart }) {
 
 /** What a Basic company sees in place of a Pro page: what it does, and the way to get it. Nothing here changes anything. */
 export function ProShowcase({ part, feature = PRO_FEATURES[part][0], setup }: { part: ProPart; feature?: ProFeature; setup?: boolean }) {
-  const shown = setup ? PRO_SETUP[part] : feature;
+  const shown = setup ? ACCOUNTING_SETUP : feature;
   return (
     <div className="space-y-4">
       <section aria-labelledby="pro-title" className={cn(BLUE_PANEL, "flex items-center gap-8")}>
@@ -53,7 +53,7 @@ export function ProShowcase({ part, feature = PRO_FEATURES[part][0], setup }: { 
       <section aria-labelledby="pro-more" className={cn(CARD, "p-5")}>
         <h2 id="pro-more" className="font-semibold">{setup ? "What you can set up" : `Everything in ${part}`}</h2>
         {setup ? (
-          <ul className="mt-3 grid gap-2 md:grid-cols-2">{PRO_SETUP[part].items.map(([title, line]) => (
+          <ul className="mt-3 grid gap-2 md:grid-cols-2">{ACCOUNTING_SETUP.items.map(([title, line]) => (
             <li key={title} className="flex items-center gap-3 rounded-xl bg-muted/50 px-4 py-3 text-sm">
               <span className="min-w-0 flex-1"><span className="block font-semibold">{title}</span><span className="block text-muted-foreground">{line}</span></span>
               <Lock aria-label="Part of Pro" className="h-4 w-4 shrink-0 text-muted-foreground" />

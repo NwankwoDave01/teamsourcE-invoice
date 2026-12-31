@@ -42,20 +42,15 @@ export default function Settings() {
     { id: "sign-in", label: "Your sign-in", note: "Two-step sign-in", icon: ShieldCheck, tone: "text-emerald-600" },
     { id: "plan", label: "Your plan", note: state ? planName(state) : "What your company has", icon: Gem, tone: "text-cyan-700" },
   ];
-  // On Basic these two open here and only say what Pro would let them set up.
   const elsewhere: Elsewhere[] = [
     ...(isCompanyAdmin ? [{ label: "Team and access", to: "/app/team", icon: UsersRound, tone: "text-violet-600" }] : []),
-    ...(salesSetup ? [{ label: "Sales setup", to: locked ? "/app/settings?tab=sales-setup" : SETUP_PATH, icon: SlidersHorizontal, tone: "text-rose-600", pro: locked }] : []),
-    ...(usesAccounting && (accountingOn || locked) ? [{ label: "Accounting setup", to: locked ? "/app/settings?tab=accounting-setup" : "/app/accounting/setup", icon: CalendarCheck2, tone: "text-cyan-700", pro: locked }] : []),
+    ...(salesSetup ? [{ label: "All setup", to: SETUP_PATH, icon: SlidersHorizontal, tone: "text-rose-600" }] : []),
+    ...(usesAccounting && (accountingOn || locked) ? [{ label: "Accounting setup", to: "/app/accounting/setup", icon: CalendarCheck2, tone: "text-cyan-700", pro: locked }] : []),
   ];
-  const asked = params.get("tab");
-  const setup = locked && ((asked === "sales-setup" && salesSetup) || (asked === "accounting-setup" && usesAccounting)) ? asked : null;
-  const active = setup ?? tabs.find((tab) => tab.id === asked)?.id ?? "company";
+  const active = tabs.find((tab) => tab.id === params.get("tab"))?.id ?? "company";
 
   let page: ReactNode;
-  if (active === "sales-setup") page = <ProShowcase part="Sales" setup />;
-  else if (active === "accounting-setup") page = <ProShowcase part="Accounting" setup />;
-  else if (active === "sign-in") page = <SignInSettings />;
+  if (active === "sign-in") page = <SignInSettings />;
   else if (active === "plan") page = <PlanSettings />;
   else if (active === "accounting") page = locked ? <ProShowcase part="Accounting" /> : <AccountingSwitchCard key={companyId} canChange={roles.includes("company_admin")} />;
   else if (!company || company.id !== companyId) page = <div className={CARD}>{isError ? <LoadError subject="your settings" onRetry={() => void refetch()} /> : isLoading ? <PageLoading /> : <p className="p-6 text-sm text-muted-foreground">Your company details are not here yet. Refresh the page.</p>}</div>;
@@ -78,15 +73,12 @@ export default function Settings() {
           })}</ul>
           {elsewhere.length > 0 && <div className="mt-2 border-t border-border pt-2">
             <p className="hidden px-3 py-1.5 text-xs font-medium text-muted-foreground lg:block">Set up elsewhere</p>
-            <ul className="flex gap-1 overflow-x-auto lg:block">{elsewhere.map((item) => {
-              const on = Boolean(setup) && item.to.endsWith(`tab=${setup}`);
-              return (
-                <li key={item.label} className="shrink-0"><Link to={item.to} aria-current={on ? "page" : undefined} className={cn("flex items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", on ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>
-                  <item.icon aria-hidden className={cn("h-[1.125rem] w-[1.125rem] shrink-0", !on && item.tone)} />{item.label}
-                  {item.pro ? <ProTag className="ml-auto" /> : <ArrowUpRight aria-hidden className="ml-auto h-4 w-4 text-muted-foreground" />}
-                </Link></li>
-              );
-            })}</ul>
+            <ul className="flex gap-1 overflow-x-auto lg:block">{elsewhere.map((item) => (
+              <li key={item.label} className="shrink-0"><Link to={item.to} className="flex items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                <item.icon aria-hidden className={cn("h-[1.125rem] w-[1.125rem] shrink-0", item.tone)} />{item.label}
+                {item.pro ? <ProTag className="ml-auto" /> : <ArrowUpRight aria-hidden className="ml-auto h-4 w-4 text-muted-foreground" />}
+              </Link></li>
+            ))}</ul>
           </div>}
         </nav>
         <div className="min-w-0 space-y-4">
