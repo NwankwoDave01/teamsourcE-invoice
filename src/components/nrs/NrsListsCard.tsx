@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, RefreshCw } from "lucide-react";
+import { ListChecks, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { SettingsCard } from "@/components/settings/SettingsCard";
 import { formatDate } from "@/lib/format";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -64,22 +64,14 @@ export function NrsListsCard({ companyId }: { companyId: string }) {
   };
 
   return (
-    <Card className="space-y-3 border-border bg-card/40 p-5 shadow-elegant-xs">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h4 className="text-sm font-semibold">NRS lists</h4>
-          <p className="mt-1 text-xs text-muted-foreground">
-            States, local governments, units and codes used in your forms. Updating reads them from NRS. No invoice is sent.
-            {lastUpdated && ` Last updated ${formatDate(lastUpdated)}.`}
-          </p>
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={update} disabled={busy}>
+    <SettingsCard icon={ListChecks} hue="cyan" title="NRS lists"
+      note={`States, local governments, units and product codes. Updating never sends an invoice.${lastUpdated ? ` Last updated ${formatDate(lastUpdated)}.` : ""}`}
+      action={<Button type="button" variant="outline" size="sm" onClick={update} disabled={busy}>
           {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-          {busy ? "Updating…" : "Update NRS lists"}
-        </Button>
-      </div>
+          {busy ? "Updating…" : "Update lists"}
+        </Button>}>
       {results.length > 0 && (
-        <ul className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2" aria-label="NRS list results">
+        <ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2" aria-label="NRS list results">
           {results.map((row) => (
             <li key={row.type} className="flex justify-between gap-3">
               <span>{LISTS[row.type] ?? row.type}</span>
@@ -91,6 +83,6 @@ export function NrsListsCard({ companyId }: { companyId: string }) {
           ))}
         </ul>
       )}
-    </Card>
+    </SettingsCard>
   );
 }

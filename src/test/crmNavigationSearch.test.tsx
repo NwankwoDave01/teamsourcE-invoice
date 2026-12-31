@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   roles: ["company_admin"] as string[],
   access: {} as Record<string, boolean>,
   accounting: true,
+  locked: false,
   useInvoices: vi.fn(),
   useProducts: vi.fn(),
 }));
@@ -23,7 +24,8 @@ vi.mock("@/hooks/useCrmEnterprise", () => ({
     data: enabled ? { results: [{ entity_type: "contact", entity_id: "c1", title: "Bola Ade", subtitle: "Buyer", badge: null, path: "/app/crm/contacts/c1" }] } : undefined,
   }),
 }));
-vi.mock("@/hooks/useCompanyData", () => ({ useCurrentCompany: () => ({ data: { name: "Acme Foods" } }), useInvoices: mocks.useInvoices, useProducts: mocks.useProducts }));
+vi.mock("@/hooks/useCompanyData", () => ({ useCurrentCompany: () => ({ data: { name: "Acme Foods" } }), useInvoices: mocks.useInvoices, useProducts: mocks.useProducts, useCustomers: () => ({ data: [{ id: "k1", name: "Lagos Stores", tin: "1", email: null, city: "Ikeja" }] }) }));
+vi.mock("@/hooks/usePlan", () => ({ usePlan: () => ({ pro: !mocks.locked, locked: mocks.locked }) }));
 
 function Path() { return <output data-testid="path">{useLocation().pathname}</output>; }
 const manageItems = async () => {
@@ -37,6 +39,7 @@ beforeEach(() => {
   mocks.roles = ["company_admin"];
   mocks.access = {};
   mocks.accounting = true;
+  mocks.locked = false;
   localStorage.clear();
   mocks.useInvoices.mockReturnValue({ data: [{ id: "i1", number: "INV-204", customer_name: "Lagos Foods" }] });
   mocks.useProducts.mockReturnValue({ data: [{ id: "p1", name: "Lagos Rice", sku: "RICE" }] });
@@ -72,6 +75,14 @@ describe("CRM navigation", () => {
     sidebar();
     expect(screen.queryByRole("button", { name: "Accounting" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Invoices" })).toBeInTheDocument();
+  });
+
+  it("keeps Sales and Accounting in the menu on Basic, marked Pro and after Invoicing", () => {
+    mocks.locked = true;
+    mocks.accounting = false;
+    sidebar();
+    expect(crmLinks().map((link) => link.textContent)).toEqual(["ActivitiesPro", "Overview", "Leads", "Contacts", "Accounts", "Deals", "Sales Reports"]);
+    expect(screen.getAllByRole("button").map((button) => button.textContent).filter((text) => /^(Sales|Invoicing|Accounting)/.test(text ?? ""))).toEqual(["Invoicing", "SalesPro", "AccountingPro"]);
   });
 
   it("closes a folder, remembers it, and finds its links by search", () => {
@@ -125,6 +136,16 @@ describe("global search", () => {
     expect(screen.getByText("Lagos Rice")).toBeInTheDocument();
     fireEvent.click(screen.getByText("INV-204"));
     expect(screen.getByTestId("path")).toHaveTextContent("/app/invoices/i1");
+  });
+
+  it("searches invoicing on Basic and marks the pages that need Pro", () => {
+    mocks.locked = true;
+    search();
+    expect(screen.getByText("Deals").closest("[role=option]")).toHaveTextContent("Pro");
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "lagos" } });
+    expect(screen.queryByText("Bola Ade")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Lagos Stores"));
+    expect(screen.getByTestId("path")).toHaveTextContent("/app/customers/k1");
   });
 
   it("offers staff only the pages their menus show", () => {

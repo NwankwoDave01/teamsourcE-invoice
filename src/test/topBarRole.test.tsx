@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   roles: ["company_admin"] as string[],
   isSuperAdmin: false,
   signOut: vi.fn(),
+  plan: { pro: true, locked: false } as Record<string, unknown>,
   company: { id: "company-1", name: "Acme Nigeria Ltd", plan: "Starter", tin: "12345678-0001" },
 }));
 
@@ -34,7 +35,10 @@ vi.mock("@/hooks/useCompanyData", () => ({
     data: mocks.company,
     isLoading: false,
   }),
+  useInvoices: () => ({ data: [] }),
+  useCustomers: () => ({ data: [] }),
 }));
+vi.mock("@/hooks/usePlan", () => ({ usePlan: () => mocks.plan }));
 
 let queryClient: QueryClient;
 
@@ -56,6 +60,7 @@ function renderTopBar(variant: "tenant" | "admin" = "tenant") {
 beforeEach(() => {
   mocks.roles = ["company_admin"];
   mocks.isSuperAdmin = false;
+  mocks.plan = { pro: true, locked: false };
   mocks.signOut.mockReset();
   Element.prototype.hasPointerCapture = () => false;
   Element.prototype.scrollIntoView = vi.fn();
@@ -98,14 +103,21 @@ describe("TopBar dynamic role label", () => {
     expect(screen.getByText("Super Admin")).toBeInTheDocument();
   });
 
-  it("opens Setup from the gear for administrators and Settings for everyone else", () => {
-    const { unmount } = renderTopBar("tenant");
-    expect(screen.getByRole("link", { name: "Setup" })).toHaveAttribute("href", "/app/crm/setup");
-    unmount();
-    mocks.roles = ["staff_user"];
+  it("opens Settings from the gear for everyone, on either plan", () => {
+    for (const [role, locked] of [["company_admin", false], ["staff_user", false], ["company_admin", true]] as const) {
+      mocks.roles = [role];
+      mocks.plan = { pro: !locked, locked };
+      const { unmount } = renderTopBar("tenant");
+      expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/app/settings");
+      unmount();
+    }
+  });
+
+  it("keeps the calendar in sight on Basic, marked Pro, and gives the bell invoicing jobs", () => {
+    mocks.plan = { pro: false, locked: true };
     renderTopBar("tenant");
-    expect(screen.queryByRole("link", { name: "Setup" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/app/settings");
+    expect(screen.getByRole("link", { name: "Calendar, part of Pro" })).toHaveTextContent("Pro");
+    expect(screen.getByRole("button", { name: /^Needs you/ })).toBeInTheDocument();
   });
 
   it("preserves permission check: Super Admin console menu item only rendered for super admins", async () => {

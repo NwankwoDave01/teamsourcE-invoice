@@ -7,11 +7,13 @@ import { LoadError, RefreshFailedNotice } from "@/components/shared/LoadError";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePlan } from "@/hooks/usePlan";
 import { useAccountingSwitch } from "@/hooks/useAccountingSwitch";
 import { AccountingSnapshot } from "@/components/accounting/AccountingSnapshot";
 import { MoneyPanel } from "@/components/home/MoneyPanel";
 import { NeedsYou } from "@/components/home/NeedsYou";
 import { NrsMonthCard } from "@/components/home/NrsMonthCard";
+import { ProFigures } from "@/components/home/ProFigures";
 import { buildTasks } from "@/components/home/tasks";
 import { useAuth } from "@/contexts/AuthContext";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -38,8 +40,9 @@ function firstName(name?: string | null) {
 export default function Dashboard() {
   const { data, isLoading, isError, isFetching, refetch } = useInvoices();
   const { roles, user } = useAuth();
+  const { pro } = usePlan();
   const { on: accountingOn } = useAccountingSwitch();
-  const showAccounting = canAccessAccounting(roles) && accountingOn;
+  const showAccounting = pro && canAccessAccounting(roles) && accountingOn;
   const loadFailed = isError && !data;
   const retry = () => void refetch();
 
@@ -91,6 +94,7 @@ function InvoiceDashboard({ invoices, showAccounting }: { invoices: Invoice[]; s
   return (
     <>
       <MoneyPanel invoices={invoices} today={today} />
+      <ProFigures accountingOn={showAccounting} />
 
       {/* Two columns on a wide screen; on a phone the four cards follow one another in reading order. */}
       <section className="flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:items-start">

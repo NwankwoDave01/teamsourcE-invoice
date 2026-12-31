@@ -27,6 +27,7 @@ import Dashboard from "./pages/tenant/Dashboard";
 import Customers from "./pages/tenant/Customers";
 import CreateCustomer from "./pages/tenant/customers/CreateCustomer";
 import EditCustomer from "./pages/tenant/customers/EditCustomer";
+import CustomerDetails from "./pages/tenant/customers/CustomerDetails";
 import Products from "./pages/tenant/Products";
 import CreateProduct from "./pages/tenant/products/CreateProduct";
 import EditProduct from "./pages/tenant/products/EditProduct";
@@ -46,6 +47,7 @@ import JournalEntries from "./pages/tenant/JournalEntries";
 import JournalComposer from "./pages/tenant/JournalComposer";
 import JournalDetail from "./pages/tenant/JournalDetail";
 import AccountingWaiting from "./pages/tenant/AccountingWaiting";
+import { PlanGate } from "./components/plan/PlanGate";
 import { AccountingGate } from "./components/accounting/AccountingGate";
 import CrmDashboard from "./pages/tenant/crm/CrmDashboard";
 import CrmLeads from "./pages/tenant/crm/CrmLeads";
@@ -112,6 +114,7 @@ const App = () => (
               <Route path="/app" element={<TenantLayout />}>
             <Route index element={<Navigate to="/app/dashboard" replace />} />
             <Route path="dashboard" element={<Dashboard />} />
+            <Route element={<PlanGate part="Sales" />}>
             <Route element={<ProtectedRoute requireCrmAccess />}>
               <Route path="crm" element={<CrmDashboard />} />
               <Route path="crm/leads" element={<CrmLeads />} />
@@ -136,8 +139,10 @@ const App = () => (
                 <Route path="crm/setup" element={<CrmSetup />} />
               </Route>
             </Route>
+            </Route>
             <Route path="customers" element={<Customers />} />
             <Route path="customers/new" element={<CreateCustomer />} />
+            <Route path="customers/:id" element={<CustomerDetails />} />
             <Route path="customers/:id/edit" element={<EditCustomer />} />
             <Route path="products" element={<Products />} />
             <Route path="products/new" element={<CreateProduct />} />
@@ -151,6 +156,7 @@ const App = () => (
             <Route path="settings" element={<TenantSettings />} />
             <Route path="audit-logs" element={<AuditLogs />} />
             <Route element={<ProtectedRoute requireAccountingAccess />}>
+            <Route element={<PlanGate part="Accounting" />}>
             <Route element={<AccountingGate />}>
             <Route path="accounting" element={<AccountingOverview />} />
             <Route path="accounting/expenses/new" element={<RecordExpense />} />
@@ -162,6 +168,7 @@ const App = () => (
             <Route path="accounting/journals/new" element={<JournalComposer />} />
             <Route path="accounting/journals/:journalId/edit" element={<JournalComposer />} />
             <Route path="accounting/journals/:journalId" element={<JournalDetail />} />
+            </Route>
             </Route>
             </Route>
               </Route>

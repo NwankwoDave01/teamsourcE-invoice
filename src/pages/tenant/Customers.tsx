@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Building2, FileText, Loader2, MoreHorizontal, Pencil, Plus, Search, Trash2, Upload, Users } from "lucide-react";
+import { Building2, FileText, Loader2, MoreHorizontal, Pencil, Plus, Search, Trash2, Users } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { ReadyPanel, ReadyPill, TopBars, type ReadyFilter } from "@/components/nrs/Readiness";
@@ -12,7 +12,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useCustomers, useDeleteCustomer, useInvoices, type DBCustomer } from "@/hooks/useCompanyData";
+import { usePlan } from "@/hooks/usePlan";
 import type { BuyerType } from "@/lib/customerDraft";
+import { customerPath } from "@/lib/customerPath";
 import { customerMoney } from "@/lib/customerMoney";
 import { formatNGN } from "@/lib/format";
 import { customerGap } from "@/lib/nrs/readiness";
@@ -27,6 +29,7 @@ const initials = (name: string) => name.split(/\s+/).filter((word) => /^[a-z0-9]
 export default function Customers() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
+  const { pro } = usePlan();
   const { data: loadedCustomers, isLoading, isError, isFetching, refetch } = useCustomers();
   const { data: loadedInvoices, isError: invoicesFailed } = useInvoices();
   const del = useDeleteCustomer();
@@ -94,7 +97,7 @@ export default function Customers() {
         <DropdownMenuItem onClick={() => navigate(`/app/customers/${customer.id}/edit`)}><Pencil className="mr-2 h-4 w-4" />Edit</DropdownMenuItem>
         <DropdownMenuItem onClick={() => navigate(`/app/invoices/new?customer=${encodeURIComponent(customer.id)}`)}><Plus className="mr-2 h-4 w-4" />New invoice</DropdownMenuItem>
         <DropdownMenuItem onClick={() => navigate(`/app/invoices?customer=${encodeURIComponent(customer.id)}`)}><FileText className="mr-2 h-4 w-4" />View invoices</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => navigate(`/app/crm/accounts/${customer.id}`)}><Building2 className="mr-2 h-4 w-4" />Open account</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => navigate(customerPath(customer.id, pro))}><Building2 className="mr-2 h-4 w-4" />{pro ? "Open account" : "Open customer"}</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setToDelete(customer)}><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem>
       </DropdownMenuContent>
@@ -106,10 +109,9 @@ export default function Customers() {
       <PageHeader
         title="Customers"
         description="Who you sell to, and who is ready for an NRS invoice."
-        actions={<>
-          <Button variant="outline" size="sm" asChild className="gap-1.5"><Link to="/app/crm/setup?section=data"><Upload className="h-4 w-4" />Import</Link></Button>
+        actions={(
           <Button size="sm" asChild className="gap-1.5"><Link to="/app/customers/new"><Plus className="h-4 w-4" />Add customer</Link></Button>
-        </>}
+        )}
       />
       <div className="space-y-4 p-4 md:px-8 md:py-6">
         {isError && loadedCustomers && <RefreshFailedNotice subject="customers" onRetry={() => void refetch()} retrying={isFetching} />}
@@ -151,7 +153,7 @@ export default function Customers() {
                     <li key={customer.id} className="flex items-start gap-3 px-4 py-3">
                       {avatar(customer)}
                       <div className="min-w-0 flex-1 space-y-1 text-sm">
-                        <Link to={`/app/crm/accounts/${customer.id}`} className="block break-words font-semibold">{customer.name}</Link>
+                        <Link to={customerPath(customer.id, pro)} className="block break-words font-semibold">{customer.name}</Link>
                         <p className="text-muted-foreground">{[about(customer), customer.city].filter(Boolean).join(" · ")}</p>
                         <p>Owes you: {owedText(customer.id)}</p>
                         {nrsDetails(customer, gap)}
@@ -170,7 +172,7 @@ export default function Customers() {
                     <tbody>
                       {rows.map(({ customer, gap }) => (
                         <tr key={customer.id} className="border-t border-border transition-colors hover:bg-accent/40">
-                          <td className="px-5 py-3"><div className="flex items-center gap-3">{avatar(customer)}<div className="min-w-0"><Link to={`/app/crm/accounts/${customer.id}`} className="font-semibold hover:text-primary hover:underline">{customer.name}</Link><p className="text-muted-foreground">{about(customer)}</p></div></div></td>
+                          <td className="px-5 py-3"><div className="flex items-center gap-3">{avatar(customer)}<div className="min-w-0"><Link to={customerPath(customer.id, pro)} className="font-semibold hover:text-primary hover:underline">{customer.name}</Link><p className="text-muted-foreground">{about(customer)}</p></div></div></td>
                           <td className="px-5 py-3 text-muted-foreground">{customer.city || "–"}</td>
                           <td className="px-5 py-3">{nrsDetails(customer, gap)}</td>
                           <td className="px-5 py-3 text-right tabular-nums">{countText(customer.id)}</td>

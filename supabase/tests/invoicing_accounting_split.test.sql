@@ -12,6 +12,7 @@ INSERT INTO auth.sessions (id, user_id, aal, not_after, created_at, updated_at)
 SELECT ('00000000-0000-0000-0000-00000000070' || n)::uuid, ('00000000-0000-0000-0000-00000000060' || n)::uuid, 'aal1', now() + interval '1 hour', now(), now()
 FROM generate_series(1, 3) n;
 INSERT INTO public.companies (id, name) VALUES ('00000000-0000-0000-0000-0000000004c1', 'Split A'), ('00000000-0000-0000-0000-0000000004c2', 'Split B');
+UPDATE public.company_plans SET plan = 'pro' WHERE company_id IN ('00000000-0000-0000-0000-0000000004c1', '00000000-0000-0000-0000-0000000004c2');
 -- 1 runs company A, 2 is staff there, 3 runs company B.
 INSERT INTO public.company_members (company_id, user_id, status) VALUES
   ('00000000-0000-0000-0000-0000000004c1', '00000000-0000-0000-0000-000000000601', 'Active'),

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Loader2, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
+import { KeyRound, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { HuePill } from "@/components/accounting/AccountingLook";
+import { SettingsCard } from "@/components/settings/SettingsCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
@@ -24,6 +25,7 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
   const [apiSecret, setApiSecret] = useState("");
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
+  const [replacing, setReplacing] = useState<"keys" | "certificate" | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const admin = canAdministerCredentials(roles, companyId);
   const modeName = environment === "production" ? "live" : "testing";
@@ -38,7 +40,7 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     setNotice(""); setFailure("");
     try {
       await save.mutateAsync({ api_key: apiKey, api_secret: apiSecret });
-      setNotice("Keys saved.");
+      setNotice("Keys saved."); setReplacing(null);
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Keys not saved. Try again.");
     } finally {
@@ -53,7 +55,7 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
       await disconnect.mutateAsync();
       setApiKey(""); setApiSecret("");
       setConfirmDisconnect(false);
-      setNotice(`Keys and certificate removed from ${modeName} mode.`);
+      setNotice(`Keys and certificate removed from ${modeName}.`);
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Keys not removed. Try again.");
     }
@@ -65,7 +67,7 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     setNotice(""); setFailure("");
     try {
       await saveCrypto.mutateAsync(() => ({ public_key: publicKey, certificate }));
-      setNotice("Certificate saved.");
+      setNotice("Certificate saved."); setReplacing(null);
     } catch {
       setFailure("We couldn't confirm that the certificate was saved. Refresh, then try again.");
     } finally {
@@ -84,71 +86,77 @@ export function TaxpayerCredentials({ companyName, environment, environmentUnsav
     } finally { validateCrypto.reset(); }
   }
 
-  return <Card className="space-y-4 p-6 shadow-elegant-sm" role="region" aria-labelledby="taxpayer-heading">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h3 id="taxpayer-heading" className="text-base font-semibold">Keys and certificate</h3>
-        <p className="mt-1 text-sm text-muted-foreground">These let TeamSource sign invoices for {companyName}. Testing and live use separate keys.</p>
-      </div>
-      <Button variant="outline" size="sm" onClick={() => void status.refetch()} disabled={busy || status.isFetching}>
-        <RefreshCw className="mr-2 h-4 w-4" /> Refresh
-      </Button>
-    </div>
-    {environmentUnsaved && <p role="alert" className="text-sm text-warning">You changed the mode. Save NRS details first, then add the keys for that mode.</p>}
+  const keysSaved = metadata?.api_key_configured === true && metadata.api_secret_configured === true;
+  const certificateSaved = metadata?.crypto_configured === true;
+  const pill = (saved: boolean) => <HuePill hue={saved ? "green" : "orange"} label={!metadata || !scopeMatches ? "Not known" : saved ? "Saved" : "Not saved"} />;
+  // Boxes are open when something is still to be added, and otherwise only after Replace.
+  const keysOpen = admin && Boolean(metadata) && (!keysSaved || replacing === "keys");
+  const certificateOpen = admin && Boolean(metadata) && (!certificateSaved || replacing === "certificate");
+  const swap = (which: "keys" | "certificate") => {
+    setNotice(""); setFailure("");
+    if (which === "keys") { setApiKey(""); setApiSecret(""); } else { setPublicKey(""); setCertificate(""); }
+    setReplacing((now) => now === which ? null : which);
+  };
+  const replaceButton = (which: "keys" | "certificate", saved: boolean) => admin && saved && (
+    <Button type="button" variant="outline" size="sm" disabled={blocked} aria-label={`${replacing === which ? "Cancel replacing" : "Replace"} the ${modeName} ${which}`} onClick={() => swap(which)}>{replacing === which ? "Cancel" : "Replace"}</Button>
+  );
+  const Mode = modeName === "live" ? "Live" : "Testing";
+
+  return <SettingsCard icon={KeyRound} hue="violet" title="Keys and certificate" note="Saved ones are never shown again, not even to you."
+    action={<Button variant="outline" size="sm" onClick={() => void status.refetch()} disabled={busy || status.isFetching}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>}>
+    <div className="space-y-4">
+    {environmentUnsaved && <p role="alert" className="text-sm text-warning">Switching now. The keys for that side show here in a moment.</p>}
     {status.isFetching && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Checking what is saved…</p>}
     {status.isError && <p role="alert" className="text-sm text-destructive">{status.error.message}</p>}
-    {metadata && !status.isError && <>
-      {!scopeMatches && <p role="alert" className="text-sm text-destructive">The mode was changed somewhere else. Refresh the page before making changes.</p>}
-      <dl className="grid gap-3 text-sm sm:grid-cols-4">
-        <Metadata label="API key" value={yesNo(metadata.api_key_configured, "Saved", "Not saved")} />
-        <Metadata label="API secret" value={yesNo(metadata.api_secret_configured, "Saved", "Not saved")} />
-        <Metadata label="Certificate" value={yesNo(metadata.crypto_configured, "Saved", "Not saved")} />
-        <Metadata label="Certificate check" value={cryptoStatusLabel(metadata.crypto_status)} />
-      </dl>
-      {metadata.last_error && <p className="text-xs text-muted-foreground">NRS did not accept these keys the last time they were checked.</p>}
-      {metadata.crypto_validation_error && <p role="alert" className="text-sm text-destructive">{metadata.crypto_validation_error}</p>}
-    </>}
-    {admin ? <form onSubmit={saveCredentials} className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5"><Label htmlFor="taxpayer-api-key">API key</Label><Input id="taxpayer-api-key" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} disabled={blocked} maxLength={4096} /></div>
-        <div className="space-y-1.5"><Label htmlFor="taxpayer-api-secret">API secret</Label><Input id="taxpayer-api-secret" type="password" autoComplete="new-password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} disabled={blocked} maxLength={4096} /></div>
+    {metadata && !status.isError && !scopeMatches && <p role="alert" className="text-sm text-destructive">Testing or live was changed somewhere else. Refresh the page before making changes.</p>}
+
+    <div className="border-t border-border pt-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1 basis-56"><h3 className="text-sm font-semibold">{Mode} keys</h3><p className="text-sm text-muted-foreground">Let TeamSource send invoices for {companyName}.</p></div>
+        {pill(keysSaved)}{replaceButton("keys", keysSaved)}
       </div>
-      <p className="flex items-start gap-2 text-xs text-muted-foreground"><ShieldCheck className="h-4 w-4 shrink-0" /> Saved keys are never shown again, not even to you. To change them, enter new ones.</p>
-      <div className="flex flex-wrap gap-2">
+      {metadata?.last_error && !status.isError && <p className="mt-2 text-sm text-muted-foreground">NRS did not accept these keys the last time they were checked.</p>}
+      {keysOpen && <form onSubmit={saveCredentials} className="mt-4 space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5"><Label htmlFor="taxpayer-api-key">API key</Label><Input id="taxpayer-api-key" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} disabled={blocked} maxLength={4096} /></div>
+          <div className="space-y-1.5"><Label htmlFor="taxpayer-api-secret">API secret</Label><Input id="taxpayer-api-secret" type="password" autoComplete="new-password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} disabled={blocked} maxLength={4096} /></div>
+        </div>
         <Button type="submit" disabled={blocked || !apiKey.trim() || !apiSecret.trim()}>{save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save keys</Button>
-        <Button type="button" variant="outline" disabled={blocked || !(metadata?.api_key_configured || metadata?.api_secret_configured || metadata?.taxpayer_password_configured)} onClick={() => setConfirmDisconnect(true)}><Unplug className="mr-2 h-4 w-4" />Remove keys and certificate</Button>
+      </form>}
+    </div>
+
+    <div className="border-t border-border pt-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1 basis-56"><h3 className="text-sm font-semibold">{Mode} certificate</h3><p className="text-sm text-muted-foreground">{certificateSaved ? cryptoStatusLabel(metadata.crypto_status) : "Proves to NRS that an invoice is yours."}</p></div>
+        {pill(certificateSaved)}
+        {admin && certificateSaved && <Button type="button" variant="outline" size="sm" disabled={blocked} onClick={() => void checkCryptoFormat()}>{validateCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Check</Button>}
+        {replaceButton("certificate", certificateSaved)}
       </div>
-    </form> : <p className="text-sm text-muted-foreground">Only a company administrator can change these.</p>}
-    <div className="space-y-4 border-t border-border pt-4">
-      <h4 className="text-sm font-semibold">Certificate</h4>
-      <p className="text-sm text-muted-foreground">Open the crypto_keys.txt file you downloaded from NRS and copy its public_key and certificate values here.</p>
-      {admin && <form onSubmit={saveCryptoValues} className="space-y-4">
+      {metadata?.crypto_validation_error && !status.isError && <p role="alert" className="mt-2 text-sm text-destructive">{metadata.crypto_validation_error}</p>}
+      {certificateOpen && <form onSubmit={saveCryptoValues} className="mt-4 space-y-4">
+        <p className="text-sm text-muted-foreground">Open the crypto_keys.txt file you downloaded from NRS and copy its public_key and certificate values here. We look at the format only; NRS checks the certificate itself when an invoice is sent.</p>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5"><Label htmlFor="taxpayer-public-key">Public key</Label><Input id="taxpayer-public-key" type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" value={publicKey} onChange={(e) => setPublicKey(e.target.value)} disabled={blocked} /></div>
           <div className="space-y-1.5"><Label htmlFor="taxpayer-certificate">Certificate</Label><Input id="taxpayer-certificate" type="password" autoComplete="new-password" data-1p-ignore data-lpignore="true" value={certificate} onChange={(e) => setCertificate(e.target.value)} disabled={blocked} /></div>
         </div>
-        <p className="text-xs text-muted-foreground">The check looks at the format only. NRS checks the certificate itself when an invoice is sent.</p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={blocked || !publicKey.trim() || !certificate.trim()}>{saveCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save certificate</Button>
-          <Button type="button" variant="outline" disabled={blocked || metadata?.crypto_configured !== true} onClick={() => void checkCryptoFormat()}>{validateCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Check saved certificate</Button>
-        </div>
+        <Button type="submit" disabled={blocked || !publicKey.trim() || !certificate.trim()}>{saveCrypto.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save certificate</Button>
       </form>}
     </div>
+
+    {admin ? (metadata?.api_key_configured || metadata?.api_secret_configured || metadata?.taxpayer_password_configured) && (
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <p className="text-sm text-muted-foreground">Removing them stops invoices from being sent {modeName === "live" ? "live" : "in testing"}.</p>
+        <Button type="button" variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={blocked} aria-label="Remove keys and certificate" onClick={() => setConfirmDisconnect(true)}>Remove</Button>
+      </div>
+    ) : <p className="text-sm text-muted-foreground">Only a company administrator can change these.</p>}
     {notice && <p role="status" className="text-sm text-foreground">{notice}</p>}
     {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
     <AlertDialog open={confirmDisconnect} onOpenChange={(open) => { if (!busy) setConfirmDisconnect(open); }}>
       <AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>Remove keys and certificate?</AlertDialogTitle><AlertDialogDescription>{companyName} won't be able to send invoices in {modeName} mode until new ones are added. The other mode is not affected.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogHeader><AlertDialogTitle>Remove keys and certificate?</AlertDialogTitle><AlertDialogDescription>{companyName} won't be able to send invoices {modeName === "live" ? "live" : "in testing"} until new ones are added. {modeName === "live" ? "Testing" : "Live"} is not affected.</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel><Button variant="destructive" disabled={blocked} onClick={() => void removeCredentials()}>{disconnect.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Remove</Button></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </Card>;
-}
-
-function yesNo(v: boolean | null, yes: string, no: string) {
-  return v === null ? "Not known" : v ? yes : no;
-}
-
-function Metadata({ label, value }: { label: string; value: string }) {
-  return <div><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 font-medium break-words">{value}</dd></div>;
+    </div>
+  </SettingsCard>;
 }

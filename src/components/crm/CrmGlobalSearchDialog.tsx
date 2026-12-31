@@ -7,7 +7,8 @@ import { useCrmAccess } from "@/hooks/useCrmAccess";
 import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
 import { modulePath } from "@/lib/crm/customModules";
 import { useCrmGlobalSearch } from "@/hooks/useCrmEnterprise";
-import { useInvoices, useProducts } from "@/hooks/useCompanyData";
+import { usePlan } from "@/hooks/usePlan";
+import { useCustomers, useInvoices, useProducts } from "@/hooks/useCompanyData";
 import {
   CommandDialog,
   CommandGroup,
@@ -15,6 +16,8 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
+import { customerPath } from "@/lib/customerPath";
+import { ProTag } from "@/components/plan/ProTag";
 import { Badge } from "@/components/ui/badge";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
@@ -39,6 +42,7 @@ function usePages() {
   const { roles, crmProfiles = [] } = useAuth();
   const crmAccess = useCrmAccess();
   const { modules } = useCrmCustomModules();
+  const { locked } = usePlan();
   const { on: accountingOn } = useAccountingSwitch();
   const isAdmin = roles.includes("company_admin");
   const isFinance = roles.includes("finance_officer");
@@ -46,7 +50,7 @@ function usePages() {
   const access = crmAccess.data;
 
   // Each page keeps the rule the menus use; the routes and server stay authoritative.
-  return [
+  const pages = [
     { label: "Home", path: "/app/dashboard" },
     ...(canAccessCrm ? [
       { label: "CRM Home", path: "/app/crm" },
@@ -70,7 +74,9 @@ function usePages() {
     ...((isAdmin || isFinance) && accountingOn ? [{ label: "Chart of accounts", path: "/app/accounting/chart-of-accounts" }] : []),
     ...(isAdmin ? [{ label: "Team", path: "/app/team" }] : []),
     { label: "Settings", path: "/app/settings" },
-  ];
+    ...((isAdmin || isFinance) && locked ? [{ label: "Accounting", path: "/app/accounting" }] : []),
+  ].map((page) => ({ ...page, needsPro: locked && /^\/app\/(crm|accounting)/.test(page.path) }));
+  return pages.sort((a, b) => Number(a.needsPro) - Number(b.needsPro));
 }
 
 function ResultGroup({ heading, icon: Icon, items, onSelect }: { heading: string; icon: LucideIcon; items: SearchItem[]; onSelect: (path: string) => void }) {
@@ -86,7 +92,7 @@ function ResultGroup({ heading, icon: Icon, items, onSelect }: { heading: string
               {item.subtitle && <p className="truncate text-xs text-muted-foreground">{item.subtitle}</p>}
             </div>
           </div>
-          {item.badge && <Badge variant="secondary" className="shrink-0 text-[10px]">{item.badge}</Badge>}
+          {item.badge === "Pro" ? <ProTag /> : item.badge && <Badge variant="secondary" className="shrink-0 text-[10px]">{item.badge}</Badge>}
         </CommandItem>
       ))}
     </CommandGroup>
@@ -98,7 +104,9 @@ function SearchResults({ query, onSelect }: { query: string; onSelect: (path: st
   const term = query.trim().toLowerCase();
   const searching = term.length >= 2;
   const pages = usePages();
-  const crmQuery = useCrmGlobalSearch(query, searching);
+  const { pro } = usePlan();
+  const crmQuery = useCrmGlobalSearch(query, searching && pro);
+  const customersQuery = useCustomers();
   const invoicesQuery = useInvoices();
   const productsQuery = useProducts();
 
@@ -113,13 +121,20 @@ function SearchResults({ query, onSelect }: { query: string; onSelect: (path: st
     .map((product) => ({ key: `product-${product.id}`, title: product.name, subtitle: product.sku, path: `/app/products/${product.id}/edit` })),
   [productsQuery.data, searching, term]);
 
-  const crmResults = searching ? crmQuery.data?.results ?? [] : [];
+  // On Pro, customers are found among the sales accounts instead.
+  const customers = useMemo<SearchItem[]>(() => !searching || pro ? [] : (customersQuery.data ?? [])
+    .filter((customer) => [customer.name, customer.tin, customer.email].some((value) => value?.toLowerCase().includes(term)))
+    .slice(0, MAX_RESULTS)
+    .map((customer) => ({ key: `customer-${customer.id}`, title: customer.name, subtitle: customer.city, path: customerPath(customer.id, false) })),
+  [customersQuery.data, searching, term, pro]);
+
+  const crmResults = searching && pro ? crmQuery.data?.results ?? [] : [];
   const pageItems = pages
     .filter((page) => !term || page.label.toLowerCase().includes(term))
-    .map((page) => ({ key: `page-${page.path}`, title: page.label, path: page.path }));
-  const loading = searching && (crmQuery.isLoading || invoicesQuery.isLoading || productsQuery.isLoading);
-  const failed = searching && (crmQuery.isError || invoicesQuery.isError || productsQuery.isError);
-  const resultCount = crmResults.length + invoices.length + products.length + pageItems.length;
+    .map((page) => ({ key: `page-${page.path}`, title: page.label, badge: page.needsPro ? "Pro" : null, path: page.path }));
+  const loading = searching && (crmQuery.isLoading || invoicesQuery.isLoading || productsQuery.isLoading || customersQuery.isLoading);
+  const failed = searching && (crmQuery.isError || invoicesQuery.isError || productsQuery.isError || customersQuery.isError);
+  const resultCount = crmResults.length + customers.length + invoices.length + products.length + pageItems.length;
 
   return (
     <>
@@ -134,6 +149,7 @@ function SearchResults({ query, onSelect }: { query: string; onSelect: (path: st
           }))}
         />
       ))}
+      <ResultGroup heading="Customers" icon={Users} items={customers} onSelect={onSelect} />
       <ResultGroup heading="Invoices" icon={FileText} items={invoices} onSelect={onSelect} />
       <ResultGroup heading="Products" icon={Package} items={products} onSelect={onSelect} />
       <ResultGroup heading="Go to" icon={CornerDownRight} items={pageItems} onSelect={onSelect} />
@@ -149,6 +165,7 @@ function SearchResults({ query, onSelect }: { query: string; onSelect: (path: st
 
 export function CrmGlobalSearchDialog({ open, onOpenChange }: CrmGlobalSearchDialogProps) {
   const navigate = useNavigate();
+  const { locked } = usePlan();
   const [query, setQuery] = useState("");
 
   useEffect(() => {
@@ -172,9 +189,9 @@ export function CrmGlobalSearchDialog({ open, onOpenChange }: CrmGlobalSearchDia
     // Results are already matched above, including on fields that aren't shown (such as email).
     <CommandDialog open={open} onOpenChange={onOpenChange} shouldFilter={false}>
       <DialogTitle className="sr-only">Search</DialogTitle>
-      <DialogDescription className="sr-only">Find CRM records, invoices, products and pages.</DialogDescription>
+      <DialogDescription className="sr-only">Find records, invoices, products and pages.</DialogDescription>
       <CommandInput
-        placeholder="Search customers, deals, invoices, products, pages…"
+        placeholder={locked ? "Search customers, invoices, products, pages…" : "Search customers, deals, invoices, products, pages…"}
         value={query}
         onValueChange={setQuery}
       />

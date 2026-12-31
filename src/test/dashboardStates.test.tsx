@@ -6,6 +6,7 @@ import Dashboard from "@/pages/tenant/Dashboard";
 const mocks = vi.hoisted(() => ({
   roles: ["company_admin"] as string[],
   accounting: true,
+  pro: true,
   query: {} as Record<string, unknown>,
   customers: [] as Record<string, unknown>[],
   refetch: vi.fn(),
@@ -18,6 +19,8 @@ vi.mock("@/hooks/useCompanyData", async () => ({
   useCustomers: () => ({ data: mocks.customers }),
 }));
 vi.mock("@/hooks/useAccountingSwitch", () => ({ useAccountingSwitch: () => ({ on: mocks.accounting }) }));
+vi.mock("@/hooks/usePlan", () => ({ usePlan: () => ({ pro: mocks.pro, locked: !mocks.pro }) }));
+vi.mock("@/components/home/ProFigures", () => ({ ProFigures: () => null }));
 vi.mock("@/components/accounting/AccountingSnapshot", () => ({
   AccountingSnapshot: () => <div>Accounting snapshot</div>,
 }));
@@ -48,6 +51,7 @@ describe("Home states", () => {
     mocks.customers = [];
     mocks.roles = ["company_admin"];
     mocks.accounting = true;
+    mocks.pro = true;
     mocks.refetch.mockClear();
   });
   afterEach(cleanup);
@@ -158,6 +162,12 @@ describe("Home states", () => {
 
   it("leaves accounting figures out when the company does not use accounting", () => {
     mocks.accounting = false;
+    renderDashboard({ data: [invoice("1", "Draft", 1, 1)] });
+    expect(screen.queryByText("Accounting snapshot")).not.toBeInTheDocument();
+  });
+
+  it("leaves accounting figures out on Basic, even when accounting was switched on before", () => {
+    mocks.pro = false;
     renderDashboard({ data: [invoice("1", "Draft", 1, 1)] });
     expect(screen.queryByText("Accounting snapshot")).not.toBeInTheDocument();
   });

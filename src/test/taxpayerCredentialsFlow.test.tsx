@@ -43,7 +43,7 @@ describe("write-only taxpayer settings flow", () => {
   });
   it("blocks saving against an unsaved environment selection", async () => {
     openSettings(true);
-    await screen.findByText("Not checked");
+    await screen.findByRole("button", { name: "Save keys" });
     expect(screen.getByRole("button", { name: "Save keys" })).toBeDisabled();
     expect(screen.getByLabelText("API key")).toBeDisabled();
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
@@ -51,7 +51,7 @@ describe("write-only taxpayer settings flow", () => {
   it("does not expose secret inputs or disconnect to staff", async () => {
     mocks.roles = ["staff_user"];
     openSettings();
-    await screen.findByText("Not checked");
+    expect(await screen.findAllByText("Not saved")).toHaveLength(2);
     expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove keys and certificate" })).not.toBeInTheDocument();
   });
@@ -63,7 +63,7 @@ describe("write-only taxpayer settings flow", () => {
     expect(publicKey).toHaveAttribute("type", "password");
     expect(certificate).toHaveAttribute("type", "password");
     expect(screen.queryByText(/certificate id/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check saved certificate" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Check" })).not.toBeInTheDocument();
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
     expect(mocks.invoke).toHaveBeenCalledWith("nrs-credentials", { body: { action: "status" } });
     fireEvent.change(publicKey, { target: { value: "test-public-key" } });
@@ -79,7 +79,8 @@ describe("write-only taxpayer settings flow", () => {
     mocks.invoke.mockResolvedValue({ data: null, error: { message: "test-private-provider-detail" } });
     openSettings();
     await screen.findByRole("alert");
-    expect(screen.getByRole("button", { name: "Save keys" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save keys" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
     expect(screen.queryByText(/test-private-provider-detail/)).not.toBeInTheDocument();
   });
   it("clears secret entries after a failed save without reporting success", async () => {
@@ -111,8 +112,20 @@ describe("write-only taxpayer settings flow", () => {
     await screen.findByRole("alertdialog");
     expect(mocks.invoke.mock.calls.some(([, options]) => options.body.action === "disconnect")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: /^Remove$/ }));
-    await screen.findByText("Keys and certificate removed from testing mode.");
+    await screen.findByText("Keys and certificate removed from testing.");
     expect(mocks.invoke).toHaveBeenCalledWith("nrs-credentials", { body: { action: "disconnect" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Remove keys and certificate" })).toBeDisabled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove keys and certificate" })).not.toBeInTheDocument());
+  });
+  it("asks for new keys only after Replace, and forgets what was typed when cancelled", async () => {
+    mocks.invoke.mockResolvedValue({ data: { ...status, api_key_configured: true, api_secret_configured: true, crypto_configured: true, crypto_status: "format_valid" }, error: null });
+    openSettings();
+    const replace = await screen.findByRole("button", { name: "Replace the testing keys" });
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+    await waitFor(() => expect(replace).toBeEnabled());
+    fireEvent.click(replace);
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "half-typed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel replacing the testing keys" }));
+    fireEvent.click(screen.getByRole("button", { name: "Replace the testing keys" }));
+    expect(screen.getByLabelText("API key")).toHaveValue("");
   });
 });

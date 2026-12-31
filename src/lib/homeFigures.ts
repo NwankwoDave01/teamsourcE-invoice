@@ -15,6 +15,7 @@ export interface HomeInvoice {
   total: number | string;
   amount_paid?: number | string | null;
   nrs_payment_status?: string | null;
+  payment_status?: string | null;
   submission_status?: string | null;
   nrs_signed_at?: string | null;
   irn?: string | null;

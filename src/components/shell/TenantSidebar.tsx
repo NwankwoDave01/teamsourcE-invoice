@@ -17,7 +17,9 @@ import { BrandMark } from "@/components/shared/BrandMark";
 import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAccountingSwitch } from "@/hooks/useAccountingSwitch";
+import { ProTag } from "@/components/plan/ProTag";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { usePlan } from "@/hooks/usePlan";
 import { useCrmCustomModules } from "@/hooks/useCrmCustomModules";
 import { modulePath } from "@/lib/crm/customModules";
 import { moduleIcon } from "@/lib/crm/moduleIcons";
@@ -37,8 +39,8 @@ const TONES = {
   lime: "text-lime-700 dark:text-lime-400",
 };
 
-type Item = { title: string; url: string; icon: LucideIcon; tone: string; end?: boolean };
-type Folder = { title: string; items: Item[] };
+type Item = { title: string; url: string; icon: LucideIcon; tone: string; end?: boolean; pro?: boolean };
+type Folder = { title: string; items: Item[]; pro?: boolean };
 
 const FOLDERS_KEY = "tsflow-sidebar-folders";
 
@@ -79,6 +81,8 @@ export function TenantSidebar() {
   const [search, setSearch] = useState("");
   const [folderState, setFolderState] = useState(readFolders);
 
+  // On Basic, Sales and Accounting stay in sight with a Pro tag; their pages say what they do.
+  const { locked } = usePlan();
   const canAccessCrm = crmProfiles.length > 0 || roles.includes("company_admin")
     || roles.includes("staff_user")
     || roles.includes("finance_officer");
@@ -91,7 +95,7 @@ export function TenantSidebar() {
 
   const globalItems: Item[] = [
     { title: "Home", url: "/app/dashboard", icon: Home, tone: TONES.blue },
-    ...(canAccessCrm ? [{ title: "Activities", url: "/app/crm/activities", icon: CalendarCheck2, tone: TONES.green }] : []),
+    ...(canAccessCrm ? [{ title: "Activities", url: "/app/crm/activities", icon: CalendarCheck2, tone: TONES.green, pro: locked }] : []),
     { title: "Reports", url: "/app/reports", icon: LineChart, tone: TONES.amber },
     ...(canManageTeam ? [{ title: "Team", url: "/app/team", icon: UserCog, tone: TONES.violet }] : []),
     { title: "Audit Logs", url: "/app/audit-logs", icon: ScrollText, tone: TONES.rose },
@@ -100,6 +104,7 @@ export function TenantSidebar() {
   const folders: Folder[] = [
     ...(canAccessCrm ? [{
       title: "Sales",
+      pro: locked,
       items: [
         { title: "Overview", url: "/app/crm", icon: LayoutDashboard, tone: TONES.blue, end: true },
         { title: "Leads", url: "/app/crm/leads", icon: UserPlus, tone: TONES.amber },
@@ -122,8 +127,9 @@ export function TenantSidebar() {
         { title: "Products", url: "/app/products", icon: Package, tone: TONES.orange },
       ],
     },
-    ...(canAccessAccounting && accountingOn ? [{
+    ...(canAccessAccounting && (accountingOn || locked) ? [{
       title: "Accounting",
+      pro: locked,
       items: [
         { title: "Overview", url: "/app/accounting", icon: LayoutDashboard, tone: TONES.blue, end: true },
         { title: "Waiting list", url: "/app/accounting/waiting", icon: Hourglass, tone: TONES.amber },
@@ -134,6 +140,9 @@ export function TenantSidebar() {
       ],
     }] : []),
   ];
+
+  // What a Basic company has comes first.
+  if (locked) folders.sort((a, b) => Number(Boolean(a.pro)) - Number(Boolean(b.pro)));
 
   // Custom modules can sit below the fold, so bring the open page's item into sight.
   const menuRef = useRef<HTMLDivElement>(null);
@@ -177,6 +186,7 @@ export function TenantSidebar() {
           >
             <item.icon aria-hidden="true" className={cn("h-[1.125rem] w-[1.125rem] shrink-0 fill-current [fill-opacity:0.14]", active ? "text-sidebar-primary-foreground" : item.tone)} />
             <span>{item.title}</span>
+            {item.pro && <ProTag className="ml-auto group-data-[collapsible=icon]:hidden" />}
           </NavLink>
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -220,6 +230,7 @@ export function TenantSidebar() {
                 <CollapsibleTrigger className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-semibold text-sidebar-accent-foreground outline-none ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2 [&[data-state=closed]>svg]:-rotate-90">
                   <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/70 transition-transform" />
                   {folder.title}
+                  {folder.pro && <ProTag className="ml-auto" />}
                 </CollapsibleTrigger>
               )}
               <CollapsibleContent>

@@ -11,7 +11,7 @@ function open() {
   const client = new QueryClient();
   const refresh = vi.spyOn(client, "invalidateQueries");
   render(<QueryClientProvider client={client}><NrsListsCard companyId="co-1" /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Update NRS lists" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update lists" }));
   return refresh;
 }
 

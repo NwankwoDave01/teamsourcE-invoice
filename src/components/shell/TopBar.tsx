@@ -12,10 +12,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandMark } from "@/components/shared/BrandMark";
 import { PageTitleSlotContext } from "@/components/shell/pageTitleSlot";
+import { ProTag } from "@/components/plan/ProTag";
+import { InvoicingBell } from "@/components/shell/InvoicingBell";
 import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCurrentCompany } from "@/hooks/useCompanyData";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
+import { usePlan } from "@/hooks/usePlan";
 import { SETUP_PATH } from "@/lib/crm/setupCatalog";
 import { teamRoleLabels } from "@/lib/tenantAdmin";
 import { cn } from "@/lib/utils";
@@ -35,6 +38,7 @@ const SECTION_TITLES: Array<[string, string]> = [
   ["/app/products", "Products"],
   ["/app/invoices", "Invoices"],
   ["/app/accounting", "Accounting"],
+  ["/app/settings", "Settings"],
 ];
 
 export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" }) {
@@ -47,12 +51,12 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
   const { pathname, state } = useLocation();
   const { setSlot } = useContext(PageTitleSlotContext);
   const [searchOpen, setSearchOpen] = useState(false);
-  const canOpenSetup = roles.includes("company_admin") || Boolean(crmAccess?.canManageProfiles || crmAccess?.canCustomize);
+  const { pro, locked } = usePlan();
   const canUseCrm = Boolean(crmAccess?.canAccess) || roles.some((role) => ["company_admin", "finance_officer", "staff_user"].includes(role));
   const inSetup = pathname === SETUP_PATH;
   const fromSetup = Boolean((state as { fromSetup?: boolean } | null)?.fromSetup) && !inSetup;
-  const settings = canOpenSetup ? { to: SETUP_PATH, label: "Setup" } : { to: "/app/settings", label: "Settings" };
-  const settingsActive = pathname === settings.to;
+  // One way in for everyone. Sales setup and Accounting setup are reached from Settings.
+  const settingsActive = pathname === "/app/settings" || inSetup;
   const sectionTitle = SECTION_TITLES.find(([path]) => pathname === path || pathname.startsWith(`${path}/`))?.[1];
   useEffect(() => () => setSlot(null), [setSlot]);
 
@@ -108,12 +112,12 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
-        aria-label={isAdmin ? "Search platform" : "Search customers, deals, invoices and pages"}
+        aria-label={isAdmin ? "Search platform" : locked ? "Search customers, invoices and pages" : "Search customers, deals, invoices and pages"}
         className="relative ml-auto hidden h-10 min-w-0 max-w-md flex-1 items-center rounded-lg border border-input bg-card px-3.5 text-left text-sm text-muted-foreground shadow-elegant-sm transition-colors hover:border-primary/40 lg:flex"
       >
         <Search className="mr-2 h-4 w-4 shrink-0" />
         <span className="truncate">
-          {isAdmin ? "Search companies, users, logs…" : "Search customers, invoices, deals"}
+          {isAdmin ? "Search companies, users, logs…" : locked ? "Search customers and invoices" : "Search customers, invoices, deals"}
         </span>
         <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block">
           ⌘K
@@ -133,10 +137,10 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
         </Button>
 
         {!isAdmin && <CrmQuickCreateMenu />}
-        <CrmNotificationsPopover followUps={!isAdmin && canUseCrm} />
+        {locked && !isAdmin ? <InvoicingBell /> : <CrmNotificationsPopover followUps={!isAdmin && canUseCrm && pro} />}
         {!isAdmin && canUseCrm && (
-          <Button asChild variant="ghost" size="icon" className="hidden h-9 w-9 text-muted-foreground hover:text-foreground sm:inline-flex">
-            <Link to="/app/crm/activities?view=calendar" aria-label="Calendar" title="Calendar"><CalendarDays className="h-4 w-4" /></Link>
+          <Button asChild variant="ghost" size="icon" className="relative hidden h-9 w-9 text-muted-foreground hover:text-foreground sm:inline-flex">
+            <Link to="/app/crm/activities?view=calendar" aria-label={locked ? "Calendar, part of Pro" : "Calendar"} title={locked ? "Calendar, part of Pro" : "Calendar"}><CalendarDays className="h-4 w-4" />{locked && <ProTag className="absolute -right-1 -top-0.5 px-1 text-[8px] leading-3" />}</Link>
           </Button>
         )}
 
@@ -160,7 +164,7 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
 
         {!isAdmin && (
           <Button asChild variant="ghost" size="icon" className={cn("h-9 w-9 text-muted-foreground hover:text-foreground [&_svg]:size-5", settingsActive && "bg-primary/10 text-primary hover:text-primary")}>
-            <Link to={settings.to} aria-label={settings.label} title={settings.label} aria-current={settingsActive ? "page" : undefined}><Settings /></Link>
+            <Link to="/app/settings" aria-label="Settings" title="Settings" aria-current={settingsActive ? "page" : undefined}><Settings /></Link>
           </Button>
         )}
 
