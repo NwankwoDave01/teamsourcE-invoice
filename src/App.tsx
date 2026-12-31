@@ -39,6 +39,8 @@ import TenantSettings from "./pages/tenant/Settings";
 import AuditLogs from "./pages/tenant/AuditLogs";
 import ChartOfAccounts from "./pages/tenant/ChartOfAccounts";
 import AccountingSetup from "./pages/tenant/AccountingSetup";
+import AccountingOverview from "./pages/tenant/AccountingOverview";
+import RecordExpense from "./pages/tenant/RecordExpense";
 import AccountingReports from "./pages/tenant/AccountingReports";
 import JournalEntries from "./pages/tenant/JournalEntries";
 import JournalComposer from "./pages/tenant/JournalComposer";
@@ -150,6 +152,8 @@ const App = () => (
             <Route path="audit-logs" element={<AuditLogs />} />
             <Route element={<ProtectedRoute requireAccountingAccess />}>
             <Route element={<AccountingGate />}>
+            <Route path="accounting" element={<AccountingOverview />} />
+            <Route path="accounting/expenses/new" element={<RecordExpense />} />
             <Route path="accounting/waiting" element={<AccountingWaiting />} />
             <Route path="accounting/reports" element={<AccountingReports />} />
             <Route path="accounting/chart-of-accounts" element={<ChartOfAccounts />} />

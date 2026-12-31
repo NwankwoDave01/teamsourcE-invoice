@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 import type {
@@ -11,6 +12,7 @@ import type {
   AccountingSettings,
 } from "@/integrations/supabase/appSchema";
 import type { AccountingChartAccount } from "@/integrations/supabase/appSchema";
+import type { YearPlan } from "@/lib/accounting/calendar";
 
 export const JOURNAL_STATUSES: readonly AccountingJournalStatus[] = [
   "draft", "submitted", "approved", "rejected", "posted", "reversed",
@@ -38,7 +40,7 @@ export type JournalDraft = {
 
 export type JournalListFilters = {
   search: string;
-  status: "all" | AccountingJournalStatus;
+  status: "all" | AccountingJournalStatus | readonly AccountingJournalStatus[];
   fromDate: string;
   toDate: string;
   page: number;
@@ -75,11 +77,23 @@ export async function getAccountingPeriods(companyId: string): Promise<Accountin
   return data ?? [];
 }
 
+export type JournalRow = AccountingJournalEntry & { amount: number };
+
+/** The groups people see on the list, and the statuses each one gathers. */
+export const JOURNAL_GROUPS = {
+  approve: ["submitted", "approved"],
+  drafts: ["draft", "rejected"],
+  in: ["posted", "reversed"],
+} as const satisfies Record<string, readonly AccountingJournalStatus[]>;
+
 export async function getAccountingJournals(companyId: string, filters: JournalListFilters) {
-  let query = supabase.from("accounting_journal_entries")
-    .select("*", { count: "exact" })
+  // The generated schema has no relation from entries to their lines, so the joined row is typed below.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let query = (supabase as any).from("accounting_journal_entries")
+    .select("*, accounting_journal_lines(debit)", { count: "exact" })
     .eq("company_id", companyId);
-  if (filters.status !== "all") query = query.eq("status", filters.status);
+  if (Array.isArray(filters.status)) query = query.in("status", filters.status);
+  else if (filters.status !== "all") query = query.eq("status", filters.status);
   if (filters.fromDate) query = query.gte("journal_date", filters.fromDate);
   if (filters.toDate) query = query.lte("journal_date", filters.toDate);
   const search = filters.search.trim();
@@ -90,9 +104,23 @@ export async function getAccountingJournals(companyId: string, filters: JournalL
   const start = filters.page * filters.pageSize;
   const { data, error, count } = await query
     .order("journal_date", { ascending: false })
+    .order("created_at", { ascending: false })
     .range(start, start + filters.pageSize - 1);
   throwOnError(error);
-  return { rows: data ?? [], count: count ?? 0 };
+  const rows = ((data ?? []) as (AccountingJournalEntry & { accounting_journal_lines?: { debit: number }[] })[])
+    .map(({ accounting_journal_lines: lines, ...entry }): JournalRow => ({ ...entry, amount: (lines ?? []).reduce((sum, line) => sum.plus(line.debit || 0), new Decimal(0)).toNumber() }));
+  return { rows, count: (count ?? 0) as number };
+}
+
+export async function getJournalCounts(companyId: string) {
+  const count = async (statuses: readonly AccountingJournalStatus[]) => {
+    const { count: found, error } = await supabase.from("accounting_journal_entries").select("id", { count: "exact", head: true })
+      .eq("company_id", companyId).in("status", [...statuses]);
+    throwOnError(error);
+    return found ?? 0;
+  };
+  const [approve, drafts, inAccounts] = await Promise.all([count(JOURNAL_GROUPS.approve), count(JOURNAL_GROUPS.drafts), count(JOURNAL_GROUPS.in)]);
+  return { approve, drafts, in: inAccounts, all: approve + drafts + inAccounts };
 }
 
 export async function getAccountingJournal(companyId: string, journalId: string): Promise<AccountingJournalEntry | null> {
@@ -137,9 +165,10 @@ export async function updateAccountingSettings(companyId: string, input: Setting
   throwOnError(error);
 }
 
-export async function createFiscalYear(companyId: string, input: { p_name: string; p_starts_on: string; p_ends_on: string }): Promise<void> {
-  const { error } = await supabase.rpc("accounting_create_fiscal_year", { p_company_id: companyId, ...input });
+export async function createFiscalYear(companyId: string, input: { p_name: string; p_starts_on: string; p_ends_on: string }): Promise<string> {
+  const { data, error } = await supabase.rpc("accounting_create_fiscal_year", { p_company_id: companyId, ...input });
   throwOnError(error);
+  return data as string;
 }
 
 export async function closeFiscalYear(companyId: string, fiscalYearId: string): Promise<void> {
@@ -195,7 +224,7 @@ function parseJournalAmount(value: string, decimalPlaces: number): ParsedAmount 
   const normalized = value.trim();
   if (!normalized) return { minor: 0n, error: null };
   if (normalized.startsWith("-")) return { minor: null, error: "Amounts cannot be negative." };
-  if (!/^\d+(?:\.\d*)?$/.test(normalized)) return { minor: null, error: "Enter a valid non-negative amount." };
+  if (!/^\d+(?:\.\d*)?$/.test(normalized)) return { minor: null, error: "Enter a valid amount." };
   const fraction = normalized.split(".")[1] ?? "";
   if (fraction.length > decimalPlaces) {
     return { minor: null, error: `Use no more than ${decimalPlaces} decimal places.` };
@@ -254,21 +283,22 @@ export function validateJournalDraft(
   decimalPlaces: number,
 ) {
   const errors: string[] = [];
-  if (!draft.journal_date) errors.push("Journal date is required.");
-  if (!draft.description.trim()) errors.push("Description is required.");
+  if (!draft.journal_date) errors.push("Choose a date.");
+  if (!draft.description.trim()) errors.push("Say what this entry is for.");
   const period = periods.find((item) => item.id === draft.period_id && item.company_id === companyId);
-  if (!period) errors.push("Choose an accounting period for this company.");
-  else if (period.status !== "open") errors.push("The selected accounting period is not open.");
-  else if (draft.journal_date < period.starts_on || draft.journal_date > period.ends_on) errors.push("Journal date must be within the selected open period.");
+  if (!period) errors.push("That date is not in your accounts yet.");
+  else if (period.status !== "open") errors.push("That month is closed.");
+  else if (draft.journal_date < period.starts_on || draft.journal_date > period.ends_on) errors.push("The date must be inside an open month.");
   const lineTotals = calculateJournalLines(draft.lines, decimalPlaces);
-  if (draft.lines.length < 2) errors.push("A journal needs at least two lines.");
-  if (draft.lines.length > 500) errors.push("A journal cannot exceed 500 lines.");
-  if (!lineTotals.balanced) errors.push("Debits and credits must balance.");
+  if (draft.lines.length < 2) errors.push("An entry needs at least two lines.");
+  if (draft.lines.length > 500) errors.push("An entry can have up to 500 lines.");
+  if (!lineTotals.balanced) errors.push("Both sides must add up to the same amount.");
   draft.lines.forEach((line, index) => {
     if (lineTotals.errors[index]) errors.push(`Line ${index + 1}: ${lineTotals.errors[index]}`);
+    if (!line.account_id) return;
     const account = accounts.find((item) => item.id === line.account_id);
     if (!account || account.company_id !== companyId || !account.is_active || !account.allow_manual_posting || account.is_control_account) {
-      errors.push(`Line ${index + 1}: choose an active, manually postable account in this company.`);
+      errors.push(`Line ${index + 1}: choose an account that is switched on.`);
     }
   });
   return { errors, lineTotals, valid: errors.length === 0 };
@@ -299,8 +329,8 @@ export function journalLinesPayload(lines: readonly JournalLineDraft[], decimalP
   }));
 }
 
-export async function createJournal(companyId: string, draft: JournalDraft): Promise<void> {
-  const { error } = await supabase.rpc("accounting_create_journal", {
+export async function createJournal(companyId: string, draft: JournalDraft): Promise<string> {
+  const { data, error } = await supabase.rpc("accounting_create_journal", {
     p_company_id: companyId,
     p_journal_date: draft.journal_date,
     p_period_id: draft.period_id,
@@ -310,6 +340,7 @@ export async function createJournal(companyId: string, draft: JournalDraft): Pro
     ...(draft.currency ? { p_currency: draft.currency } : {}),
   });
   throwOnError(error);
+  return data as string;
 }
 
 export async function updateDraftJournal(companyId: string, journalId: string, draft: JournalDraft): Promise<void> {
@@ -341,6 +372,33 @@ export async function postJournal(companyId: string, journalId: string): Promise
   const { error } = await supabase.rpc("accounting_post_journal", { p_company_id: companyId, p_journal_id: journalId });
   throwOnError(error);
 }
+
+/** Adds a whole year with its months. Safe to run again: it only adds what is missing. */
+export async function addYear(companyId: string, plan: YearPlan): Promise<void> {
+  const yearId = plan.year?.id ?? await createFiscalYear(companyId, { p_name: plan.name, p_starts_on: plan.range.from, p_ends_on: plan.range.to });
+  for (const month of plan.months) {
+    await createAccountingPeriod(companyId, { p_fiscal_year_id: yearId, p_name: month.name, p_starts_on: month.from, p_ends_on: month.to });
+  }
+}
+
+/** Takes an entry from where it stands to where it can go: into the accounts, or to a second person for approval. */
+export async function finishJournal(companyId: string, journalId: string, status: AccountingJournalStatus, secondPerson: boolean): Promise<"waiting" | "in"> {
+  let at = status;
+  if (at === "draft" || at === "rejected") {
+    await submitJournal(companyId, journalId);
+    at = "submitted";
+    if (secondPerson) return "waiting";
+  }
+  if (at === "submitted") {
+    await approveJournal(companyId, journalId);
+    at = "approved";
+    // Whoever approves may not also add it when a second person is asked for.
+    if (secondPerson) return "waiting";
+  }
+  if (at === "approved") await postJournal(companyId, journalId);
+  return "in";
+}
+
 export async function reverseJournal(companyId: string, journalId: string, input: { p_reversal_date: string; p_period_id: string; p_reason: string }): Promise<void> {
   const { error } = await supabase.rpc("accounting_reverse_journal", {
     p_company_id: companyId,

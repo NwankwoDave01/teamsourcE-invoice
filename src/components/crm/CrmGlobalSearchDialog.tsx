@@ -67,7 +67,7 @@ function usePages() {
     { label: "Invoices", path: "/app/invoices" },
     { label: "Create invoice", path: "/app/invoices/new" },
     { label: "Reports", path: "/app/reports" },
-    ...((isAdmin || isFinance) && accountingOn ? [{ label: "Chart of Accounts", path: "/app/accounting/chart-of-accounts" }] : []),
+    ...((isAdmin || isFinance) && accountingOn ? [{ label: "Chart of accounts", path: "/app/accounting/chart-of-accounts" }] : []),
     ...(isAdmin ? [{ label: "Team", path: "/app/team" }] : []),
     { label: "Settings", path: "/app/settings" },
   ];

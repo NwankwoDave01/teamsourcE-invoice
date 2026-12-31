@@ -134,8 +134,8 @@ const SETUP_CATEGORIES: SetupCategory[] = [
     tone: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
     items: [
       { id: "nrs", label: "NRS Integration", description: "Your e-invoicing connection.", to: "/app/settings?tab=nrs", keywords: "tax e-invoice firs connection keys certificate lists" },
-      { id: "accounting-setup", label: "Accounting setup", description: "Periods, control accounts and posting.", to: "/app/accounting/setup", keywords: "ledger fiscal", allowed: (a) => a.canUseAccounting },
-      { id: "chart", label: "Chart of accounts", description: "The accounts your books are built on.", to: "/app/accounting/chart-of-accounts", keywords: "ledger", allowed: (a) => a.canUseAccounting },
+      { id: "accounting-setup", label: "Accounting setup", description: "Months, bank accounts and who approves.", to: "/app/accounting/setup", keywords: "ledger fiscal period year close", allowed: (a) => a.canUseAccounting },
+      { id: "chart", label: "Chart of accounts", description: "The headings your money is sorted under.", to: "/app/accounting/chart-of-accounts", keywords: "ledger", allowed: (a) => a.canUseAccounting },
     ],
   },
 ];

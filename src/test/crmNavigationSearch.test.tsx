@@ -131,6 +131,6 @@ describe("global search", () => {
     mocks.roles = ["staff_user"];
     search();
     expect(screen.getByText("Leads")).toBeInTheDocument();
-    for (const page of ["Team", "CRM Setup", "CRM Pipelines", "Chart of Accounts"]) expect(screen.queryByText(page)).not.toBeInTheDocument();
+    for (const page of ["Team", "CRM Setup", "CRM Pipelines", "Chart of accounts"]) expect(screen.queryByText(page)).not.toBeInTheDocument();
   });
 });
