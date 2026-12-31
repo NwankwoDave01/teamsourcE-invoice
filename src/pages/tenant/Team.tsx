@@ -13,6 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuth } from "@/contexts/AuthContext";
 import { useInviteTeamMember, useRemoveTeamMember, useRevokeTeamInvitation, useSetTeamRole, useTeam } from "@/hooks/useCompanyData";
 import { useHandOverWork, useMemberWork, useSetCrmLevel, useTeamCrmAccess, type MemberWork } from "@/hooks/useTeamWork";
+import { ProTag } from "@/components/plan/ProTag";
+import { usePlan } from "@/hooks/usePlan";
 import { currentPeople } from "@/lib/crm/listViews";
 import { dayCount } from "@/lib/crm/when";
 import { teamRoleLabels, tenantRoles, type TeamInvitation, type TeamMember, type TenantRole } from "@/lib/tenantAdmin";
@@ -46,7 +48,9 @@ export default function Team() {
 function TeamContent({ canManage, userId }: { canManage: boolean; userId: string | null }) {
   const team = useTeam();
   const setRole = useSetTeamRole();
-  const crm = useTeamCrmAccess(canManage);
+  // Sales access is part of Pro, so on Basic it is marked and nothing is asked about it.
+  const { pro, locked } = usePlan();
+  const crm = useTeamCrmAccess(canManage && pro);
   const setCrm = useSetCrmLevel();
   const [inviting, setInviting] = useState(false);
   const [removing, setRemoving] = useState<TeamMember | null>(null);
@@ -80,7 +84,7 @@ function TeamContent({ canManage, userId }: { canManage: boolean; userId: string
   const canDo: Array<{ icon: LucideIcon; label: string; who: TeamMember[] }> = [
     { icon: Send, label: "Can send invoices to NRS", who: everyone.filter((person) => person.role === "company_admin" || person.role === "finance_officer") },
     // Without the CRM answer this list could leave someone out, so it is not shown at all.
-    ...(crm.data ? [{ icon: Users, label: "Can manage all of CRM", who: everyone.filter((person) => person.role === "company_admin" || crm.data[person.user_id]?.includes("crm_admin")) }] : []),
+    ...(pro && crm.data ? [{ icon: Users, label: "Can manage all of CRM", who: everyone.filter((person) => person.role === "company_admin" || crm.data[person.user_id]?.includes("crm_admin")) }] : []),
     { icon: Settings, label: "Can change settings and access", who: everyone.filter((person) => person.role === "company_admin") },
   ];
 
@@ -115,7 +119,7 @@ function TeamContent({ canManage, userId }: { canManage: boolean; userId: string
               {everyone.length > 5 && <div className="relative w-full sm:w-64"><Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search people" placeholder="Search by name or email" value={search} onChange={(event) => setSearch(event.target.value)} className="h-9 pl-9" /></div>}
             </div>
             {people.length === 0 && <p className="border-t border-border px-5 py-8 text-center text-sm text-muted-foreground">Nobody matches “{search}”.</p>}
-            {people.length > 0 && <div aria-hidden className={cn(ROW, "hidden border-t border-border bg-muted/40 py-2 text-xs font-medium text-muted-foreground lg:grid")}><span>Person</span><span>Invoices and accounts</span><span>CRM</span></div>}
+            {people.length > 0 && <div aria-hidden className={cn(ROW, "hidden border-t border-border bg-muted/40 py-2 text-xs font-medium text-muted-foreground lg:grid")}><span>Person</span><span>{locked ? "Invoices" : "Invoices and accounts"}</span><span className="flex items-center gap-2">CRM{locked && <ProTag />}</span></div>}
             <ul>{people.map((person) => {
               const self = person.user_id === userId;
               const choices = crmChoices(person.role);
@@ -131,7 +135,8 @@ function TeamContent({ canManage, userId }: { canManage: boolean; userId: string
                     ? <Picker options={ROLE_OPTIONS} value={person.role} onChange={(next) => void changeRole(person, next)} disabled={busy || self} title={self ? "Another company admin can change your role" : undefined} label={`Role for ${nameOf(person)}`} className="h-9" />
                     : <span className="text-sm text-muted-foreground">{teamRoleLabels[person.role] ?? "Team member"}</span>}
                   <div className="min-w-0 text-sm">
-                    {person.role === "company_admin" ? <span className="text-muted-foreground lg:px-3">All of CRM</span>
+                    {locked ? <span className="text-muted-foreground lg:px-3">Part of Pro</span>
+                      : person.role === "company_admin" ? <span className="text-muted-foreground lg:px-3">All of CRM</span>
                       : choices.length === 0 ? null
                       : crm.isLoading ? <span className="text-muted-foreground lg:px-3">Checking…</span>
                       : !current ? <span className="text-muted-foreground lg:px-3">Couldn’t check. Refresh to try again.</span>
@@ -167,7 +172,7 @@ function TeamContent({ canManage, userId }: { canManage: boolean; userId: string
         </>}
       </div>
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
-      {removing && <RemoveDialog person={removing} held={crm.data?.[removing.user_id]} others={everyone.filter((person) => person.user_id !== removing.user_id)} userId={userId} onClose={() => setRemoving(null)} />}
+      {removing && <RemoveDialog sales={!locked} person={removing} held={crm.data?.[removing.user_id]} others={everyone.filter((person) => person.user_id !== removing.user_id)} userId={userId} onClose={() => setRemoving(null)} />}
       {cancelling && <CancelInvitationDialog invitation={cancelling} onClose={() => setCancelling(null)} />}
     </div>
   );
@@ -220,11 +225,11 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function RemoveDialog({ person, held, others, userId, onClose }: { person: TeamMember; held?: string[]; others: TeamMember[]; userId: string | null; onClose: () => void }) {
+function RemoveDialog({ sales, person, held, others, userId, onClose }: { sales: boolean; person: TeamMember; held?: string[]; others: TeamMember[]; userId: string | null; onClose: () => void }) {
   const remove = useRemoveTeamMember();
   const handOver = useHandOverWork();
   const setCrm = useSetCrmLevel();
-  const work = useMemberWork(person.user_id);
+  const work = useMemberWork(sales ? person.user_id : null);
   const [to, setTo] = useState(others.find((other) => other.user_id === userId)?.user_id ?? others[0]?.user_id ?? "");
   const [error, setError] = useState<string | null>(null);
   const words = work.data ? workWords(work.data) : "";
@@ -237,7 +242,7 @@ function RemoveDialog({ person, held, others, userId, onClose }: { person: TeamM
     } catch (cause) { setError(`${name} was not removed, because their work could not all be handed over. ${messageOf(cause)}`); return; }
     try {
       // Cleared first, so someone invited back later never gets their old CRM access with it.
-      await setCrm.mutateAsync({ userId: person.user_id, level: "role", held });
+      if (sales) await setCrm.mutateAsync({ userId: person.user_id, level: "role", held });
       await remove.mutateAsync({ user_id: person.user_id });
       toast.success(`${name} has been removed`);
       onClose();

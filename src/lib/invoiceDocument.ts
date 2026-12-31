@@ -32,7 +32,7 @@ export interface InvoiceDocument {
 
 const EACH = new Set(["EA", "PCE", "H87"]);
 
-function partyFacts(party: Party | null | undefined, contact: boolean): string[] {
+export function partyFacts(party: Party | null | undefined, contact: boolean): string[] {
   if (!party) return [];
   const place = [party.address_line1, party.city, party.state !== party.city && party.state].filter(Boolean).join(", ");
   const tax = party.tin ? `TIN ${party.tin}` : party.rc_number ? `CAC number ${party.rc_number}` : "";

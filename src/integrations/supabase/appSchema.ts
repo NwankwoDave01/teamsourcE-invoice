@@ -29,6 +29,31 @@ export type NrsPaymentUpdateRow = {
   message: string | null;
   created_at: string;
 };
+export type CompanyPlanRow = {
+  company_id: string;
+  plan: "basic" | "pro";
+  renews_on: string | null;
+  trial_started_at: string | null;
+  trial_ends_at: string | null;
+  chosen_at: string | null;
+  updated_at: string;
+};
+export type PlanPricesRow = {
+  basic_setup: number;
+  basic_year: number;
+  pro_month: number;
+  pro_year: number;
+  shown_to_customers: boolean;
+};
+export type PlanPaymentRow = {
+  id: string;
+  company_id: string;
+  plan: "basic" | "pro";
+  amount: number;
+  paid_on: string;
+  covers_until: string;
+  note: string | null;
+};
 export type AccountingReconciliationStatus = "not_required" | "required" | "reconciled";
 export type AccountingInvoicePostingQueueRow = {
   id: string;
@@ -816,6 +841,9 @@ export type AppDatabase = Omit<Database, "public"> & {
           notes?: string | null;
         };
       };
+      company_plans: { Row: CompanyPlanRow; Insert: never; Update: never; Relationships: [] };
+      plan_prices: { Row: PlanPricesRow; Insert: never; Update: never; Relationships: [] };
+      plan_payments: { Row: PlanPaymentRow; Insert: never; Update: never; Relationships: [] };
       nrs_invoice_checks: {
         Row: NrsInvoiceCheckRow;
         Insert: never;
@@ -1227,6 +1255,17 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       crm_revoke_api_token: {
         Args: { _company_id: string; _token_id: string };
+        Returns: undefined;
+      };
+      company_plan_state: { Args: { p_company_id: string }; Returns: Json };
+      company_start_pro_trial: { Args: { p_company_id: string }; Returns: undefined };
+      owner_set_company_plan: { Args: { p_company_id: string; p_plan: "basic" | "pro" | "trial"; p_renews_on?: string | null }; Returns: undefined };
+      owner_record_plan_payment: {
+        Args: { p_id: string; p_company_id: string; p_plan: "basic" | "pro"; p_amount: number; p_paid_on: string; p_covers_until: string; p_note?: string | null };
+        Returns: undefined;
+      };
+      owner_save_plan_prices: {
+        Args: { p_basic_setup: number; p_basic_year: number; p_pro_month: number; p_pro_year: number; p_shown: boolean };
         Returns: undefined;
       };
       update_invoice_atomic: {

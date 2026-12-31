@@ -6,6 +6,8 @@ import {
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePlan } from "@/hooks/usePlan";
+import { planName } from "@/lib/plan";
 import { useCurrentCompany } from "@/hooks/useCompanyData";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +16,7 @@ export function WorkspaceSwitcher({ variant = "tenant", collapsed = false }: { v
   const navigate = useNavigate();
   const { isSuperAdmin } = useAuth();
   const { data: company } = useCurrentCompany();
+  const { state } = usePlan();
   const isAdmin = variant === "admin";
   const name = isAdmin ? "Platform Console" : company?.name ?? "Workspace";
   const initials = name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
@@ -44,7 +47,7 @@ export function WorkspaceSwitcher({ variant = "tenant", collapsed = false }: { v
             <DropdownMenuLabel>Current workspace</DropdownMenuLabel>
             <div className="px-2 py-1.5 text-xs">
               <p className="font-medium text-foreground">{company.name}</p>
-              <p className="text-muted-foreground">{company.plan} · {company.tin}</p>
+              <p className="text-muted-foreground">{[state && planName(state), company.tin].filter(Boolean).join(" · ")}</p>
             </div>
             <DropdownMenuSeparator />
           </>

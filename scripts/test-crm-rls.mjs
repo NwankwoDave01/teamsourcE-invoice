@@ -92,6 +92,9 @@ async function createCompany(label) {
     .select("id").single();
   if (error || !data) throw new Error(`Could not create isolated company fixture (${label}).`);
   fixtures.companies.push(data.id);
+  // New companies start on Basic, which has no CRM.
+  const { error: planError } = await admin.from("company_plans").update({ plan: "pro" }).eq("company_id", data.id);
+  if (planError) throw new Error(`Could not put the isolated company on Pro (${label}).`);
   return data.id;
 }
 

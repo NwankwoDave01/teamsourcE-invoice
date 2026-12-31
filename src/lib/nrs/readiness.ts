@@ -36,6 +36,20 @@ export function customerChecks(customer: AnyRow): ReadyRow[] {
   ];
 }
 
+/** What NRS needs about your own company, apart from the IDs it gives you. */
+export function companyChecks(company: AnyRow): ReadyRow[] {
+  const wrong = new Set(errors(checkParty(company, "supplier", "Your company's")).map((issue) => lastPart(issue.field)));
+  return [
+    { label: "Business name", ok: Boolean(String(company.name ?? "").trim() || String(company.legal_name ?? "").trim()) },
+    { label: "TIN", ok: !wrong.has("tin") },
+    { label: "Email", ok: !wrong.has("email") },
+    { label: "Street address", ok: !wrong.has("address_line1") },
+    { label: "State and city", ok: !wrong.has("state") && !wrong.has("city") },
+    ...(wrong.has("phone") ? [{ label: "Phone number starting with +234", ok: false }] : []),
+    ...(wrong.has("country") ? [{ label: "Country", ok: false }] : []),
+  ];
+}
+
 export function productChecks(product: AnyRow): ReadyRow[] {
   const wrong = new Set(productIssues(product).map((issue) => LINE_NAMES[lastPart(issue.field)]));
   return [

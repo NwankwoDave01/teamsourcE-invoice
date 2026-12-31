@@ -8,12 +8,13 @@ interface PayableInvoice {
   total?: number | string;
   amount_paid?: number | string | null;
   nrs_payment_status?: string | null;
+  payment_status?: string | null;
 }
 
 /** A signed sales invoice the customer has not fully paid. Credit and debit notes are not money owed on their own. */
 export function isOwedInvoice(invoice: PayableInvoice): boolean {
   if (invoice.status !== "Signed" && invoice.status !== "Confirmed") return false;
-  if (needsOriginalInvoice(invoice.invoice_type) || invoice.nrs_payment_status === "PAID") return false;
+  if (needsOriginalInvoice(invoice.invoice_type) || invoice.nrs_payment_status === "PAID" || invoice.payment_status === "Paid") return false;
   return invoice.total === undefined || Number(invoice.amount_paid ?? 0) < Number(invoice.total);
 }
 

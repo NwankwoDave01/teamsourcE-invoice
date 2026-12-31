@@ -6,6 +6,7 @@ import { AdminSidebar } from "@/components/shell/AdminSidebar";
 import { TenantSidebar } from "@/components/shell/TenantSidebar";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ roles: ["company_admin"], isSuperAdmin: true }) }));
+vi.mock("@/hooks/usePlan", () => ({ usePlan: () => ({ pro: true, locked: false }) }));
 vi.mock("@/hooks/useCompanyData", () => ({ useCurrentCompany: () => ({ data: undefined }) }));
 vi.mock("@/hooks/useCrmCustomModules", () => ({ useCrmCustomModules: () => ({ modules: [], visibleModules: [] }) }));
 vi.mock("@/hooks/useAccountingSwitch", () => ({ useAccountingSwitch: () => ({ on: true }) }));

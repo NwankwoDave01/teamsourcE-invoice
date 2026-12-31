@@ -52,7 +52,7 @@ export default function AdminOverview() {
                     <div>
                       <p className="font-medium">{c.name}</p>
                       <p className="text-xs text-muted-foreground">
-                        {c.industry ?? "—"} · {c.plan} plan · {c.company_members?.[0]?.count ?? 0} users
+                        {c.industry ?? "—"} · {c.company_members?.[0]?.count ?? 0} users
                       </p>
                     </div>
                     <span className="text-sm tabular-nums text-muted-foreground">
