@@ -133,9 +133,9 @@ describe("Home page", () => {
   });
 
   it("shows the TS360 logo, and only the TS letters when space is narrow", () => {
-    const { rerender } = render(<BrandMark variant="admin" />);
+    const { rerender } = render(<BrandMark subtitle="A line below" />);
     expect(screen.getByRole("img", { name: "TS360" })).toHaveAttribute("viewBox", "16 18 883 210");
-    expect(screen.getByText("Platform Console")).toBeInTheDocument();
+    expect(screen.getByText("A line below")).toBeInTheDocument();
     rerender(<BrandMark showText={false} />);
     expect(screen.getByRole("img", { name: "TS360" })).toHaveAttribute("viewBox", "16 18 324 210");
   });

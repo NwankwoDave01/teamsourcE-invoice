@@ -22,7 +22,7 @@ function TenantShell() {
       <div className="app-shell flex min-h-svh w-full bg-background">
         {showSidebar && <TenantSidebar />}
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar variant="tenant" />
+          <TopBar />
           <main className="min-w-0 flex-1 overflow-x-clip">
             <Outlet />
           </main>

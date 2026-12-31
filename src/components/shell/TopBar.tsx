@@ -14,7 +14,6 @@ import { BrandMark } from "@/components/shared/BrandMark";
 import { PageTitleSlotContext } from "@/components/shell/pageTitleSlot";
 import { ProTag } from "@/components/plan/ProTag";
 import { InvoicingBell } from "@/components/shell/InvoicingBell";
-import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCurrentCompany } from "@/hooks/useCompanyData";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
@@ -41,12 +40,11 @@ const SECTION_TITLES: Array<[string, string]> = [
   ["/app/settings", "Settings"],
 ];
 
-export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" }) {
+export function TopBar() {
   const navigate = useNavigate();
-  const isAdmin = variant === "admin";
-  const { user, roles, isSuperAdmin, signOut } = useAuth();
+  const { user, roles, signOut } = useAuth();
   const { data: company } = useCurrentCompany();
-  const { data: crmAccess } = useCrmAccess(!isAdmin);
+  const { data: crmAccess } = useCrmAccess();
   const { isMobile } = useSidebar();
   const { pathname, state } = useLocation();
   const { setSlot } = useContext(PageTitleSlotContext);
@@ -74,21 +72,13 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
     || roles.find((r) => r === "finance_officer")
     || roles.find((r) => r === "staff_user");
 
-  const roleLabel = isAdmin || isSuperAdmin
-    ? "Super Admin"
-    : tenantRole
+  const roleLabel = tenantRole
     ? teamRoleLabels[tenantRole] ?? "Member"
     : "Member";
 
   return (
     <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-1 bg-background/60 px-3 backdrop-blur-xl sm:gap-3 md:px-6">
-      {isAdmin ? (
-        <>
-          <SidebarTrigger className="text-muted-foreground hover:text-foreground" />
-          <Separator orientation="vertical" className="h-6" />
-          <WorkspaceSwitcher variant="admin" />
-        </>
-      ) : isMobile ? (
+      {isMobile ? (
         <>
           <SidebarTrigger className="shrink-0 text-muted-foreground hover:text-foreground" />
           {fromSetup
@@ -114,12 +104,12 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
-        aria-label={isAdmin ? "Search platform" : locked ? "Search customers, invoices and pages" : "Search customers, deals, invoices and pages"}
+        aria-label={locked ? "Search customers, invoices and pages" : "Search customers, deals, invoices and pages"}
         className="relative ml-auto hidden h-10 min-w-0 max-w-md flex-1 items-center rounded-lg border border-input bg-card px-3.5 text-left text-sm text-muted-foreground shadow-elegant-sm transition-colors hover:border-primary/40 lg:flex"
       >
         <Search className="mr-2 h-4 w-4 shrink-0" />
         <span className="truncate">
-          {isAdmin ? "Search companies, users, logs…" : locked ? "Search customers and invoices" : "Search customers, invoices, deals"}
+          {locked ? "Search customers and invoices" : "Search customers, invoices, deals"}
         </span>
         <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline-block">
           ⌘K
@@ -138,9 +128,9 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
           <Search className="h-4 w-4" />
         </Button>
 
-        {!isAdmin && <CrmQuickCreateMenu />}
-        {locked && !isAdmin ? <InvoicingBell /> : <CrmNotificationsPopover followUps={!isAdmin && canUseCrm && pro} />}
-        {!isAdmin && canUseCrm && (
+        <CrmQuickCreateMenu />
+        {locked ? <InvoicingBell /> : <CrmNotificationsPopover followUps={canUseCrm && pro} />}
+        {canUseCrm && (
           <Button asChild variant="ghost" size="icon" className="relative hidden h-9 w-9 text-muted-foreground hover:text-foreground sm:inline-flex">
             <Link to="/app/crm/activities?view=calendar" aria-label={locked ? "Calendar, part of Pro" : "Calendar"} title={locked ? "Calendar, part of Pro" : "Calendar"}><CalendarDays className="h-4 w-4" />{locked && <ProTag className="absolute -right-1 -top-0.5 px-1 text-[8px] leading-3" />}</Link>
           </Button>
@@ -164,11 +154,9 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
           </PopoverContent>
         </Popover>
 
-        {!isAdmin && (
-          <Button asChild variant="ghost" size="icon" className={cn("h-9 w-9 text-muted-foreground hover:text-foreground [&_svg]:size-5", settingsActive && "bg-primary/10 text-primary hover:text-primary")}>
-            <Link to={settings.to} aria-label={settings.label} title={settings.label} aria-current={settingsActive ? "page" : undefined}><Settings /></Link>
-          </Button>
-        )}
+        <Button asChild variant="ghost" size="icon" className={cn("h-9 w-9 text-muted-foreground hover:text-foreground [&_svg]:size-5", settingsActive && "bg-primary/10 text-primary hover:text-primary")}>
+          <Link to={settings.to} aria-label={settings.label} title={settings.label} aria-current={settingsActive ? "page" : undefined}><Settings /></Link>
+        </Button>
 
         <Separator orientation="vertical" className="mx-1 hidden h-6 sm:block" />
         <DropdownMenu>
@@ -203,7 +191,7 @@ export function TopBar({ variant = "tenant" }: { variant?: "tenant" | "admin" })
         </DropdownMenu>
       </div>
 
-      {!isAdmin && <CrmGlobalSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />}
+      <CrmGlobalSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
     </header>
   );
 }

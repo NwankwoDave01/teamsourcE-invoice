@@ -15,7 +15,6 @@ import InsightsPage from "./pages/InsightsPage";
 import BlogArticlePage from "./pages/BlogArticlePage";
 
 import TenantLayout from "./layouts/TenantLayout";
-import AdminLayout from "./layouts/AdminLayout";
 
 import Login from "./pages/auth/Login";
 import ConfirmSignup from "./pages/auth/ConfirmSignup";
@@ -69,14 +68,6 @@ import CrmReports from "./pages/tenant/crm/CrmReports";
 import CrmAutomation from "./pages/tenant/crm/CrmAutomation";
 import PublicWebform from "./pages/PublicWebform";
 
-import AdminOverview from "./pages/admin/Overview";
-import AdminCompanies from "./pages/admin/Companies";
-import AdminUsers from "./pages/admin/Users";
-import AdminInvoiceTraffic from "./pages/admin/InvoiceTraffic";
-import AdminIntegrationHealth from "./pages/admin/IntegrationHealth";
-import AdminSystemLogs from "./pages/admin/SystemLogs";
-import AdminSettings from "./pages/admin/Settings";
-import MfaRecovery from "./pages/admin/MfaRecovery";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -171,20 +162,6 @@ const App = () => (
             </Route>
             </Route>
             </Route>
-              </Route>
-            </Route>
-
-            <Route element={<ProtectedRoute requireSuperAdmin />}>
-              <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<Navigate to="/admin/overview" replace />} />
-            <Route path="overview" element={<AdminOverview />} />
-            <Route path="companies" element={<AdminCompanies />} />
-            <Route path="users" element={<AdminUsers />} />
-            <Route path="invoice-traffic" element={<AdminInvoiceTraffic />} />
-            <Route path="integration-health" element={<AdminIntegrationHealth />} />
-            <Route path="system-logs" element={<AdminSystemLogs />} />
-            <Route path="settings" element={<AdminSettings />} />
-            <Route path="mfa-recovery" element={<MfaRecovery />} />
               </Route>
             </Route>
 

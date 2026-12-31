@@ -30,13 +30,11 @@ export type NrsPaymentUpdateRow = {
   created_at: string;
 };
 export type CompanyPlanRow = {
-  company_id: string;
   plan: "basic" | "pro";
   renews_on: string | null;
   trial_started_at: string | null;
   trial_ends_at: string | null;
   chosen_at: string | null;
-  updated_at: string;
 };
 export type PlanPricesRow = {
   basic_setup: number;
@@ -45,15 +43,19 @@ export type PlanPricesRow = {
   pro_year: number;
   shown_to_customers: boolean;
 };
-export type PlanPaymentRow = {
-  id: string;
-  company_id: string;
-  plan: "basic" | "pro";
-  amount: number;
-  paid_on: string;
-  covers_until: string;
-  note: string | null;
+type PlanPayment = { id: string; plan: "basic" | "pro"; amount: number; paid_on: string; covers_until: string; term: "month" | "year" | "first" | null };
+export type OwnerMe = { owner: false } | { owner: true; needs_code: true } | { owner: true; needs_code: false; id: string; name: string; email: string };
+export type OwnerCompanyRow = CompanyPlanRow & { id: string; name: string; tin: string | null; status: string; created_at: string; people: number; invoices: number; signed: number };
+export type OwnerChange = { id: number; at: string; by: string; kind: "plan" | "trial" | "payment" | "price" | "admin" | "phone"; what: string };
+export type OwnerCompanyDetails = {
+  people: { id: string; name: string; role: string | null; phone_code: boolean }[];
+  payments: (PlanPayment & { note: string | null })[];
+  changes: OwnerChange[];
 };
+export type OwnerMoney = { year: number; months: { basic: number; pro: number }[]; latest: (PlanPayment & { company_id: string; company: string })[] };
+export type OwnerAdmin = { id: string; user_id: string | null; name: string; email: string; you: boolean; joined: boolean; last_seen_at: string | null; has_account: boolean };
+export type OwnerAdmins = { admins: OwnerAdmin[]; changes: OwnerChange[] };
+export type OwnerPhoneRequest = { id: string; user_id: string; person: string; asked_by: string; mine: boolean; about_me: boolean; reason: string; expires_at: string };
 export type AccountingReconciliationStatus = "not_required" | "required" | "reconciled";
 export type AccountingInvoicePostingQueueRow = {
   id: string;
@@ -841,9 +843,7 @@ export type AppDatabase = Omit<Database, "public"> & {
           notes?: string | null;
         };
       };
-      company_plans: { Row: CompanyPlanRow; Insert: never; Update: never; Relationships: [] };
       plan_prices: { Row: PlanPricesRow; Insert: never; Update: never; Relationships: [] };
-      plan_payments: { Row: PlanPaymentRow; Insert: never; Update: never; Relationships: [] };
       nrs_invoice_checks: {
         Row: NrsInvoiceCheckRow;
         Insert: never;
@@ -1259,9 +1259,18 @@ export type AppDatabase = Omit<Database, "public"> & {
       };
       company_plan_state: { Args: { p_company_id: string }; Returns: Json };
       company_start_pro_trial: { Args: { p_company_id: string }; Returns: undefined };
+      owner_me: { Args: never; Returns: Json };
+      owner_companies: { Args: never; Returns: Json };
+      owner_company: { Args: { p_company_id: string }; Returns: Json };
+      owner_money: { Args: never; Returns: Json };
+      owner_prices: { Args: never; Returns: Json };
+      owner_admins: { Args: never; Returns: Json };
+      owner_phone_requests: { Args: never; Returns: Json };
+      owner_add_admin: { Args: { p_email: string; p_name: string }; Returns: undefined };
+      owner_remove_admin: { Args: { p_id: string }; Returns: undefined };
       owner_set_company_plan: { Args: { p_company_id: string; p_plan: "basic" | "pro" | "trial"; p_renews_on?: string | null }; Returns: undefined };
       owner_record_plan_payment: {
-        Args: { p_id: string; p_company_id: string; p_plan: "basic" | "pro"; p_amount: number; p_paid_on: string; p_covers_until: string; p_note?: string | null };
+        Args: { p_id: string; p_company_id: string; p_plan: "basic" | "pro"; p_amount: number; p_paid_on: string; p_covers_until: string; p_note?: string | null; p_term?: "month" | "year" | "first" | null };
         Returns: undefined;
       };
       owner_save_plan_prices: {

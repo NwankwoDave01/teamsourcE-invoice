@@ -1,33 +1,28 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanGate } from "@/components/plan/PlanGate";
 import { usePlan } from "@/hooks/usePlan";
 import { nextRenewal, planError, planName, planOf, trialDaysLeft } from "@/lib/plan";
-import AdminCompanies from "@/pages/admin/Companies";
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), plans: [] as unknown[], roles: ["company_admin"] }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), roles: ["company_admin"] }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {
   rpc: mocks.rpc,
   from: (table: string) => {
-    const answer = { data: table === "company_plans" ? mocks.plans : table === "plan_prices" ? { basic_setup: 50000, basic_year: 120000, pro_month: 25000, pro_year: 250000, shown_to_customers: false } : [], error: null };
+    const answer = { data: table === "plan_prices" ? { basic_setup: 50000, basic_year: 120000, pro_month: 25000, pro_year: 250000, shown_to_customers: false } : [], error: null };
     const chain: Record<string, unknown> = { then: (done: (value: unknown) => unknown) => Promise.resolve(answer).then(done), maybeSingle: async () => answer };
     for (const step of ["select", "eq", "order", "limit"]) chain[step] = () => chain;
     return chain;
   },
 } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ companyId: "co", roles: mocks.roles, refreshMembership: vi.fn() }) }));
-vi.mock("@/hooks/useCompanyData", () => ({ useAllCompanies: () => ({ data: [
-  { id: "a", name: "Adeola Ventures", tin: "1", status: "Active", company_members: [{ count: 6 }], invoices: [{ count: 142 }] },
-  { id: "b", name: "Bright Foods", tin: "2", status: "Active", company_members: [{ count: 1 }], invoices: [{ count: 3 }] },
-] }) }));
 
 const basic = { pro: false, plan: "basic", renews_on: null, trial_ends_at: null, trial_used: false };
 const wrap = (children: React.ReactNode, at = "/app/crm/deals") => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[at]}>{children}</MemoryRouter></QueryClientProvider>);
 const gate = (at?: string) => wrap(<main><Routes><Route element={<PlanGate part="Sales" />}><Route path="/app/crm/*" element={<p>The real page</p>} /></Route><Route path="/app/settings" element={<p>Settings page</p>} /></Routes></main>, at);
 
-beforeEach(() => { mocks.rpc.mockReset(); mocks.plans = []; mocks.roles = ["company_admin"]; });
+beforeEach(() => { mocks.rpc.mockReset(); mocks.roles = ["company_admin"]; });
 afterEach(cleanup);
 
 describe("plan rules", () => {
@@ -97,31 +92,5 @@ describe("Pro pages", () => {
     const Seen = () => <p>{JSON.stringify([usePlan().pro, usePlan().locked])}</p>;
     wrap(<Seen />);
     expect(screen.getByText("[false,false]")).toBeInTheDocument();
-  });
-});
-
-describe("the software owner's companies", () => {
-  it("counts each plan and records a payment only once, however often it is pressed", async () => {
-    mocks.plans = [
-      { company_id: "a", plan: "pro", renews_on: null, trial_started_at: null, trial_ends_at: null, chosen_at: null },
-      { company_id: "b", plan: "basic", renews_on: null, trial_started_at: "x", trial_ends_at: "2020-01-01", chosen_at: "2027-01-01" },
-    ];
-    mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "offline" } }).mockResolvedValue({ data: null, error: null });
-    wrap(<AdminCompanies />);
-    expect(await screen.findByText("Not chosen yet")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Change plan: Bright Foods" }));
-    const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.queryByRole("radio", { name: "Trial" })).not.toBeInTheDocument();
-    fireEvent.click(dialog.getByRole("checkbox"));
-    fireEvent.click(dialog.getByRole("button", { name: "Record and save" }));
-    expect(await dialog.findByText("Enter how much they paid.")).toBeInTheDocument();
-    fireEvent.change(dialog.getByLabelText("Amount paid (₦)"), { target: { value: "₦250,000" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Record and save" }));
-    expect(await dialog.findByText(/That didn’t work/)).toBeInTheDocument();
-    fireEvent.click(dialog.getByRole("button", { name: "Record and save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const [first, second] = mocks.rpc.mock.calls;
-    expect(first).toEqual(["owner_record_plan_payment", expect.objectContaining({ p_company_id: "b", p_plan: "pro", p_amount: 250000 })]);
-    expect(second[1].p_id).toBe(first[1].p_id);
   });
 });

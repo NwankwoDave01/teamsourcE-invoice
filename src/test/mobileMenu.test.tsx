@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { AdminSidebar } from "@/components/shell/AdminSidebar";
 import { TenantSidebar } from "@/components/shell/TenantSidebar";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ roles: ["company_admin"], isSuperAdmin: true }) }));
@@ -21,13 +20,10 @@ describe("phone menu", () => {
     window.innerWidth = desktopWidth;
   });
 
-  it.each([
-    ["tenant", <TenantSidebar />, "Invoices"],
-    ["admin", <AdminSidebar />, "Companies"],
-  ])("closes the %s menu when a link is tapped", async (_name, sidebar, link) => {
-    render(<MemoryRouter><SidebarProvider>{sidebar}<SidebarTrigger /></SidebarProvider></MemoryRouter>);
+  it("closes when a link is tapped", async () => {
+    render(<MemoryRouter><SidebarProvider><TenantSidebar /><SidebarTrigger /></SidebarProvider></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    fireEvent.click(await screen.findByRole("link", { name: link }));
+    fireEvent.click(await screen.findByRole("link", { name: "Invoices" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

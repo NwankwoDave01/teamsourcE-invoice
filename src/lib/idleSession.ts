@@ -26,7 +26,7 @@ export function startIdleSession(uid: string) {
 }
 
 export function isAuthenticatedPath(path: string) {
-  return /^\/(app|admin)(\/|$)/.test(path);
+  return /^\/app(\/|$)/.test(path);
 }
 
 /** Wall-clock deadlines survive suspended timers; no polling/focus activity API. */

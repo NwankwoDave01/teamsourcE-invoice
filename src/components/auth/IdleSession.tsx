@@ -5,13 +5,14 @@ import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { IdleDeadline, idleKey, isAuthenticatedPath, parseIdleRecord, readIdle, writeIdle } from "@/lib/idleSession";
 
-export function IdleSession() {
+/** `everywhere` is for the super admin dashboard, where every page needs a sign-in and signing out needs no move. */
+export function IdleSession({ everywhere = false }: { everywhere?: boolean }) {
   const auth = useAuth();
   const currentAuth = useRef(auth);
   currentAuth.current = auth;
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const active = isAuthenticatedPath(pathname);
+  const active = everywhere || isAuthenticatedPath(pathname);
   const uid = auth.user?.id;
   const deadline = useRef<IdleDeadline | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
@@ -19,8 +20,8 @@ export function IdleSession() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (active && auth.signOutReason) navigate("/auth/login", { replace: true, state: { reason: auth.signOutReason } });
-  }, [active, auth.signOutReason, navigate]);
+    if (active && !everywhere && auth.signOutReason) navigate("/auth/login", { replace: true, state: { reason: auth.signOutReason } });
+  }, [active, everywhere, auth.signOutReason, navigate]);
 
   useEffect(() => {
     setRemaining(null);
