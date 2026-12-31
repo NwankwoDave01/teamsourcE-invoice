@@ -1,16 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,17 +9,18 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ACCOUNT_TYPES,
-  ACCOUNT_TYPE_LABELS,
-  canManageAccounting,
+  accountKeeper,
   getDescendantAccountIds,
   isAccountType,
-  isNormalBalance,
+  suggestAccountCode,
+  usualBalance,
   validateAccountDraft,
   type AccountDraft,
   type AccountDraftErrors,
   type CreateChartAccountInput,
   type UpdateChartAccountInput,
 } from "@/lib/accounting/chartOfAccounts";
+import { accountingProblem, GROUPS } from "@/lib/accounting/words";
 import type { AccountingChartAccount } from "@/integrations/supabase/appSchema";
 
 interface AccountFormDialogProps {
@@ -91,8 +82,7 @@ export function AccountFormDialog({
   const [form, setForm] = useState<AccountDraft>(() => accountToDraft(account));
   const [errors, setErrors] = useState<AccountDraftErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
-  const [pendingDraft, setPendingDraft] = useState<AccountDraft | null>(null);
+  const [codeTyped, setCodeTyped] = useState(false);
   const isEdit = mode === "edit";
 
   useEffect(() => {
@@ -100,8 +90,7 @@ export function AccountFormDialog({
     setForm(accountToDraft(account));
     setErrors({});
     setSaveError(null);
-    setConfirmDeactivate(false);
-    setPendingDraft(null);
+    setCodeTyped(false);
   }, [open, account]);
 
   const availableParents = accounts.filter((candidate) => {
@@ -144,7 +133,7 @@ export function AccountFormDialog({
       }
       onOpenChange(false);
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "The account could not be saved.");
+      setSaveError(accountingProblem(error));
     }
   };
 
@@ -153,161 +142,88 @@ export function AccountFormDialog({
     const nextErrors = validateAccountDraft(form, accounts, companyId, account?.id);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
-    if (isEdit && account?.is_active && !form.is_active) {
-      setPendingDraft(form);
-      setConfirmDeactivate(true);
-      return;
-    }
     void save(form);
   };
 
+  const chooseType = (type: string) => {
+    if (!isAccountType(type)) return;
+    const parent = accounts.find((item) => item.id === form.parent_account_id);
+    setForm({
+      ...form, account_type: type, normal_balance: usualBalance(type),
+      account_code: codeTyped ? form.account_code : suggestAccountCode(accounts, type),
+      parent_account_id: parent && parent.account_type !== type ? "" : form.parent_account_id,
+    });
+    setErrors({});
+    setSaveError(null);
+  };
+  const kept = account ? accountKeeper(account) === "ts360" : false;
+  const optional = <span className="font-normal text-muted-foreground">(optional)</span>;
+
   return (
-    <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{isEdit ? "Edit account" : "Add account"}</DialogTitle>
-            <DialogDescription>
-              {isEdit ? "Update supported account details. Code, type, and normal balance are locked." : "Add an account to this company’s chart of accounts."}
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {isEdit ? (
-              <dl className="grid grid-cols-1 gap-3 rounded-md border border-border bg-muted/30 p-3 text-sm sm:grid-cols-3">
-                <div><dt className="text-xs text-muted-foreground">Account code</dt><dd className="mt-1 font-mono font-medium">{account?.account_code}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">Account type</dt><dd className="mt-1 font-medium">{account && ACCOUNT_TYPE_LABELS[account.account_type]}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">Normal balance</dt><dd className="mt-1 font-medium capitalize">{account?.normal_balance}</dd></div>
-              </dl>
-            ) : null}
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              {!isEdit && (
-                <div className="space-y-2">
-                  <Label htmlFor="account-code">Account code <span className="text-destructive">*</span></Label>
-                  <Input id="account-code" autoComplete="off" value={form.account_code} onChange={(event) => setField("account_code", event.target.value)} aria-invalid={Boolean(errors.account_code)} />
-                  <FieldError>{errors.account_code}</FieldError>
-                </div>
-              )}
-              <div className="space-y-2">
-                <Label htmlFor="account-name">Account name <span className="text-destructive">*</span></Label>
-                <Input id="account-name" value={form.account_name} onChange={(event) => setField("account_name", event.target.value)} aria-invalid={Boolean(errors.account_name)} />
-                <FieldError>{errors.account_name}</FieldError>
-              </div>
-              {!isEdit && (
-                <div className="space-y-2">
-                  <Label>Account type <span className="text-destructive">*</span></Label>
-                  <Select
-                    value={form.account_type}
-                    onValueChange={(value) => {
-                      setField("account_type", value);
-                      const parent = accounts.find((item) => item.id === form.parent_account_id);
-                      if (parent && parent.account_type !== value) setField("parent_account_id", "");
-                    }}
-                  >
-                    <SelectTrigger aria-label="Account type"><SelectValue placeholder="Choose account type" /></SelectTrigger>
-                    <SelectContent>
-                      {ACCOUNT_TYPES.map((type) => <SelectItem key={type} value={type}>{ACCOUNT_TYPE_LABELS[type]}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                  <FieldError>{errors.account_type}</FieldError>
-                </div>
-              )}
-              {!isEdit && (
-                <div className="space-y-2">
-                  <Label>Normal balance <span className="text-destructive">*</span></Label>
-                  <Select value={form.normal_balance} onValueChange={(value) => setField("normal_balance", value)}>
-                    <SelectTrigger aria-label="Normal balance"><SelectValue placeholder="Choose normal balance" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="debit">Debit</SelectItem>
-                      <SelectItem value="credit">Credit</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FieldError>{errors.normal_balance}</FieldError>
-                </div>
-              )}
-              <div className="space-y-2">
-                <Label htmlFor="account-subtype">Account subtype</Label>
-                <Input id="account-subtype" value={form.account_subtype} onChange={(event) => setField("account_subtype", event.target.value)} aria-invalid={Boolean(errors.account_subtype)} />
-                <FieldError>{errors.account_subtype}</FieldError>
-              </div>
-              <div className="space-y-2">
-                <Label>Parent account</Label>
-                <Select value={form.parent_account_id || "none"} onValueChange={(value) => setField("parent_account_id", value === "none" ? "" : value)}>
-                  <SelectTrigger aria-label="Parent account"><SelectValue placeholder="No parent account" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No parent account</SelectItem>
-                    {availableParents.map((parent) => (
-                      <SelectItem key={parent.id} value={parent.id}>{parent.account_code} · {parent.account_name}</SelectItem>
-                    ))}
-                  </SelectContent>
+    <Dialog open={open} onOpenChange={(next) => { if (!isPending) onOpenChange(next); }}>
+      <DialogContent className="max-h-[92vh] max-w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{isEdit ? "Edit account" : "Add an account"}</DialogTitle>
+          <DialogDescription>{isEdit && account ? `${account.account_code} · ${GROUPS[account.account_type].title}. The code and type can’t change.` : "A new heading to sort your money under."}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="account-name">Name</Label>
+            <Input id="account-name" value={form.account_name} placeholder="Such as: Fuel and transport" onChange={(event) => setField("account_name", event.target.value)} aria-invalid={Boolean(errors.account_name)} />
+            <FieldError>{errors.account_name}</FieldError>
+          </div>
+          {!isEdit && (
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
+              <div className="space-y-1.5">
+                <Label htmlFor="account-type">What is it for?</Label>
+                <Select value={form.account_type} onValueChange={chooseType}>
+                  <SelectTrigger id="account-type"><SelectValue placeholder="Choose" /></SelectTrigger>
+                  <SelectContent>{ACCOUNT_TYPES.map((type) => <SelectItem key={type} value={type}>{GROUPS[type].title} ({GROUPS[type].note.toLowerCase()})</SelectItem>)}</SelectContent>
                 </Select>
-                <FieldError>{errors.parent_account_id}</FieldError>
+                <FieldError>{errors.account_type}</FieldError>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="account-code">Code</Label>
+                <Input id="account-code" autoComplete="off" value={form.account_code} onChange={(event) => { setCodeTyped(true); setField("account_code", event.target.value); }} aria-invalid={Boolean(errors.account_code)} />
+                <FieldError>{errors.account_code}</FieldError>
               </div>
             </div>
-
-            <div className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2">
-              <div className="flex items-center justify-between gap-3">
-                <div><Label htmlFor="control-account">Control account</Label><p className="text-xs text-muted-foreground">Marks a reconciliation control account.</p></div>
-                <Switch id="control-account" checked={form.is_control_account} onCheckedChange={(checked) => setField("is_control_account", checked)} />
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <div><Label htmlFor="manual-posting">Allow manual posting</Label><p className="text-xs text-muted-foreground">Allow journals to post directly to this account.</p></div>
-                <Switch id="manual-posting" checked={form.allow_manual_posting} onCheckedChange={(checked) => setField("allow_manual_posting", checked)} />
-              </div>
-              {isEdit && (
-                <div className="flex items-center justify-between gap-3 sm:col-span-2">
-                  <div><Label htmlFor="account-active">Account status</Label><p className="text-xs text-muted-foreground">Inactive accounts are unavailable for new activity.</p></div>
-                  <div className="flex items-center gap-2 text-sm">
-                    <span className="text-muted-foreground">{form.is_active ? "Active" : "Inactive"}</span>
-                    <Switch id="account-active" checked={form.is_active} onCheckedChange={(checked) => setField("is_active", checked)} />
-                  </div>
+          )}
+          <div className="space-y-1.5">
+            <Label htmlFor="account-description">Note {optional}</Label>
+            <Textarea id="account-description" rows={2} value={form.description} onChange={(event) => setField("description", event.target.value)} />
+          </div>
+          <details open={Boolean(errors.parent_account_id) || undefined} className="group rounded-xl border border-border px-4 py-3 text-sm">
+            <summary className="cursor-pointer font-medium">More options for accountants</summary>
+            <div className="mt-4 space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="account-parent">Sits under</Label>
+                  <Select value={form.parent_account_id || "none"} onValueChange={(value) => setField("parent_account_id", value === "none" ? "" : value)}>
+                    <SelectTrigger id="account-parent"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="none">No other account</SelectItem>{availableParents.map((parent) => <SelectItem key={parent.id} value={parent.id}>{parent.account_code} · {parent.account_name}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <FieldError>{errors.parent_account_id}</FieldError>
                 </div>
-              )}
+                <div className="space-y-1.5"><Label htmlFor="account-subtype">Subtype</Label><Input id="account-subtype" value={form.account_subtype} onChange={(event) => setField("account_subtype", event.target.value)} /></div>
+                {!isEdit && <div className="space-y-1.5">
+                  <Label htmlFor="account-balance">Normal balance</Label>
+                  <Select value={form.normal_balance} onValueChange={(value) => setField("normal_balance", value)}><SelectTrigger id="account-balance"><SelectValue placeholder="Choose" /></SelectTrigger><SelectContent><SelectItem value="debit">Debit</SelectItem><SelectItem value="credit">Credit</SelectItem></SelectContent></Select>
+                </div>}
+              </div>
+              {!kept && <div className="flex items-center justify-between gap-3">
+                <div><Label htmlFor="manual-posting">People can write entries to it</Label><p className="text-muted-foreground">Leave this on for expenses and bank accounts.</p></div>
+                <Switch id="manual-posting" checked={form.allow_manual_posting} onCheckedChange={(checked) => setField("allow_manual_posting", checked)} />
+              </div>}
             </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="account-description">Description</Label>
-              <Textarea id="account-description" rows={3} value={form.description} onChange={(event) => setField("description", event.target.value)} aria-invalid={Boolean(errors.description)} />
-              <FieldError>{errors.description}</FieldError>
-            </div>
-
-            {saveError && <p className="text-sm text-destructive" role="alert">{saveError}</p>}
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>Cancel</Button>
-              <Button type="submit" disabled={isPending}>
-                {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {isEdit ? "Save changes" : "Create account"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <AlertDialog open={confirmDeactivate} onOpenChange={setConfirmDeactivate}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Deactivate account?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This account will remain in the chart for historical reporting but will be unavailable for new activity.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={isPending || !pendingDraft}
-              onClick={(event) => {
-                event.preventDefault();
-                if (!pendingDraft) return;
-                setConfirmDeactivate(false);
-                void save(pendingDraft);
-              }}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Deactivate account
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+          </details>
+          {saveError && <p className="text-sm text-destructive" role="alert">{saveError}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>Cancel</Button>
+            <Button type="submit" disabled={isPending}>{isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{isEdit ? "Save changes" : "Add account"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

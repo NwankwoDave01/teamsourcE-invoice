@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AccountingSetup from "@/pages/tenant/AccountingSetup";
@@ -6,12 +6,14 @@ import JournalEntries from "@/pages/tenant/JournalEntries";
 import JournalDetail from "@/pages/tenant/JournalDetail";
 import JournalComposer from "@/pages/tenant/JournalComposer";
 import {
+  addYear,
   approveJournal,
   calculateJournalLines,
   closeFiscalYear,
   createAccountingPeriod,
   createFiscalYear,
   createJournal,
+  finishJournal,
   getAccountingJournalLines,
   getAccountingJournals,
   journalLinesPayload,
@@ -38,23 +40,21 @@ const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
   auth: { companyId: "company-1" as string | null, roles: ["company_admin"] as string[], user: { id: "user-1" } as { id: string } | null },
-  settingsQuery: { data: null as unknown, isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
+  settingsQuery: { get isSuccess() { return !this.isLoading && !this.isError; }, data: null as unknown, isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
   yearsQuery: { data: [] as unknown[], isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
   periodsQuery: { data: [] as unknown[], isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
   accountsQuery: { data: [] as unknown[], isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
   journalsQuery: { data: { rows: [] as unknown[], count: 0 }, isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
   journalQuery: { data: null as unknown, isLoading: false, isError: false, error: null as Error | null, refetch: vi.fn() },
   updateSettings: { mutateAsync: vi.fn(), isPending: false },
-  createYear: { mutateAsync: vi.fn(), isPending: false },
   closeYear: { mutateAsync: vi.fn(), isPending: false },
-  createPeriod: { mutateAsync: vi.fn(), isPending: false },
   setPeriodStatus: { mutateAsync: vi.fn(), isPending: false },
-  submitJournal: { mutateAsync: vi.fn(), isPending: false },
-  approveJournal: { mutateAsync: vi.fn(), isPending: false },
   rejectJournal: { mutateAsync: vi.fn(), isPending: false },
-  postJournal: { mutateAsync: vi.fn(), isPending: false },
   reverseJournal: { mutateAsync: vi.fn(), isPending: false },
   createJournal: { mutateAsync: vi.fn(), isPending: false },
+  addYear: { mutateAsync: vi.fn(), isPending: false },
+  finishJournal: { mutateAsync: vi.fn(), isPending: false },
+  counts: { data: { all: 0, approve: 0, drafts: 0, in: 0 }, isSuccess: true },
   updateDraftJournal: { mutateAsync: vi.fn(), isPending: false },
   lastJournalFilters: null as unknown,
 }));
@@ -71,17 +71,16 @@ vi.mock("@/hooks/useAccountingOperations", () => ({
   useCreateJournal: () => mocks.createJournal,
   useUpdateDraftJournal: () => mocks.updateDraftJournal,
   useUpdateAccountingSettings: () => mocks.updateSettings,
-  useCreateFiscalYear: () => mocks.createYear,
+  useJournalCounts: () => mocks.counts,
+  useAddYear: () => mocks.addYear,
+  useFinishJournal: () => mocks.finishJournal,
   useCloseFiscalYear: () => mocks.closeYear,
-  useCreateAccountingPeriod: () => mocks.createPeriod,
   useSetAccountingPeriodStatus: () => mocks.setPeriodStatus,
-  useSubmitJournal: () => mocks.submitJournal,
-  useApproveJournal: () => mocks.approveJournal,
   useRejectJournal: () => mocks.rejectJournal,
-  usePostJournal: () => mocks.postJournal,
   useReverseJournal: () => mocks.reverseJournal,
 }));
-vi.mock("@/components/accounting/PaymentsAccountCard", () => ({ PaymentsAccountCard: () => null }));
+vi.mock("@/components/accounting/BankAccountsCard", () => ({ BankAccountsCard: () => null }));
+vi.mock("@/hooks/useLedger", () => ({ useEntryPeople: () => (id: string | null) => id === "user-1" ? "you" : id ? "Ada" : null }));
 vi.mock("@/hooks/useAccountingChartOfAccounts", () => ({ useChartOfAccounts: () => mocks.accountsQuery }));
 
 const fiscalYear: AccountingFiscalYear = {
@@ -132,10 +131,11 @@ beforeEach(() => {
   mocks.accountsQuery.data = [account]; mocks.accountsQuery.isLoading = false; mocks.accountsQuery.isError = false; mocks.accountsQuery.error = null;
   mocks.journalsQuery.data = { rows: [], count: 0 }; mocks.journalsQuery.isLoading = false; mocks.journalsQuery.isError = false; mocks.journalsQuery.error = null;
   mocks.journalQuery.data = { journal, lines: [], audit: [] }; mocks.journalQuery.isLoading = false; mocks.journalQuery.isError = false; mocks.journalQuery.error = null;
-  for (const mutation of [mocks.updateSettings, mocks.createYear, mocks.closeYear, mocks.createPeriod, mocks.setPeriodStatus, mocks.submitJournal, mocks.approveJournal, mocks.rejectJournal, mocks.postJournal, mocks.reverseJournal, mocks.createJournal, mocks.updateDraftJournal]) {
+  for (const mutation of [mocks.addYear, mocks.finishJournal, mocks.updateSettings, mocks.closeYear, mocks.setPeriodStatus, mocks.rejectJournal, mocks.reverseJournal, mocks.createJournal, mocks.updateDraftJournal]) {
     mutation.mutateAsync.mockReset().mockResolvedValue(undefined);
     mutation.isPending = false;
   }
+  mocks.counts.data = { all: 0, approve: 0, drafts: 0, in: 0 };
   mocks.lastJournalFilters = null;
 });
 afterEach(() => cleanup());
@@ -301,7 +301,7 @@ describe("Journal line validation", () => {
     expect(calculateJournalLines([
       { account_id: "a", description: "", debit: "not-money", credit: "0" },
       { account_id: "b", description: "", debit: "0", credit: "1" },
-    ], 2).errors[0]).toMatch(/valid non-negative amount/);
+    ], 2).errors[0]).toMatch(/valid amount/);
     expect(calculateJournalLines([
       { account_id: "a", description: "", debit: "", credit: "" },
       { account_id: "b", description: "", debit: "0", credit: "0" },
@@ -312,74 +312,129 @@ describe("Journal line validation", () => {
     const invalidAccount = { ...account, allow_manual_posting: false };
     const result = validateJournalDraft(draft, [invalidAccount], [period], "company-1", 2);
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Line 1: choose an active, manually postable account in this company.");
+    expect(result.errors).toContain("Line 1: choose an account that is switched on.");
     expect(validateJournalDraft({ ...draft, journal_date: "2026-02-01" }, [account], [period], "company-1", 2).errors)
-      .toContain("Journal date must be within the selected open period.");
+      .toContain("The date must be inside an open month.");
+  });
+});
+
+describe("Moving an entry along", () => {
+  const names = () => mocks.rpc.mock.calls.map(([name]) => name);
+
+  it("goes all the way in when one person may do it", async () => {
+    await expect(finishJournal("company-1", "journal-1", "draft", false)).resolves.toBe("in");
+    expect(names()).toEqual(["accounting_submit_journal", "accounting_approve_journal", "accounting_post_journal"]);
+  });
+
+  it("stops for the second person after each step they must take", async () => {
+    await expect(finishJournal("company-1", "journal-1", "draft", true)).resolves.toBe("waiting");
+    expect(names()).toEqual(["accounting_submit_journal"]);
+    mocks.rpc.mockClear();
+    await expect(finishJournal("company-1", "journal-1", "submitted", true)).resolves.toBe("waiting");
+    expect(names()).toEqual(["accounting_approve_journal"]);
+    mocks.rpc.mockClear();
+    await expect(finishJournal("company-1", "journal-1", "approved", true)).resolves.toBe("in");
+    expect(names()).toEqual(["accounting_post_journal"]);
+  });
+
+  it("stops at the step that is refused", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: null }).mockResolvedValueOnce({ data: null, error: new Error("no") });
+    await expect(finishJournal("company-1", "journal-1", "draft", false)).rejects.toThrow("no");
+    expect(names()).toEqual(["accounting_submit_journal", "accounting_approve_journal"]);
+  });
+
+  it("adds a year with its months, or only the months still missing", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: "year-2", error: null });
+    const month = { name: "Jan 2027", from: "2027-01-01", to: "2027-01-31" };
+    await addYear("company-1", { year: null, name: "2027", range: { from: "2027-01-01", to: "2027-12-31" }, months: [month] });
+    expect(mocks.rpc.mock.calls).toEqual([
+      ["accounting_create_fiscal_year", { p_company_id: "company-1", p_name: "2027", p_starts_on: "2027-01-01", p_ends_on: "2027-12-31" }],
+      ["accounting_create_period", { p_company_id: "company-1", p_fiscal_year_id: "year-2", p_name: "Jan 2027", p_starts_on: "2027-01-01", p_ends_on: "2027-01-31" }],
+    ]);
+    mocks.rpc.mockClear();
+    await addYear("company-1", { year: fiscalYear, name: "FY 2026", range: { from: "2026-01-01", to: "2026-12-31" }, months: [month] });
+    expect(names()).toEqual(["accounting_create_period"]);
   });
 });
 
 describe("Accounting setup and access", () => {
-  it("saves settings using current form values", async () => {
+  const closedYear = () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 5) });
+    mocks.yearsQuery.data = [{ ...fiscalYear, ends_on: "2026-01-31" }];
+    mocks.periodsQuery.data = [{ ...period, status: "closed" }];
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it("saves the second-person switch at once, with the other settings kept", async () => {
     renderAt("/app/accounting/setup", <AccountingSetup />);
-    fireEvent.change(screen.getByLabelText("Base currency"), { target: { value: "USD" } });
-    fireEvent.change(screen.getByLabelText("Decimal places"), { target: { value: "3" } });
-    fireEvent.click(screen.getByLabelText("Require separate approver"));
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(mocks.updateSettings.mutateAsync).toHaveBeenCalledWith({ p_base_currency: "USD", p_decimal_places: 3, p_require_separate_approver: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Ask for a second person" }));
+    await waitFor(() => expect(mocks.updateSettings.mutateAsync).toHaveBeenCalledWith({ p_base_currency: "NGN", p_decimal_places: 2, p_require_separate_approver: true }));
   });
 
-  it("rejects unsupported currency codes before calling the settings RPC", async () => {
+  it("changes the currency, but refuses one that does not exist", async () => {
     renderAt("/app/accounting/setup", <AccountingSetup />);
-    fireEvent.change(screen.getByLabelText("Base currency"), { target: { value: "ZZZ" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    expect(screen.getByLabelText("Base currency")).toHaveValue("ZZZ");
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "ZZZ" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save currency" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("three letters");
     expect(mocks.updateSettings.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "usd" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save currency" }));
+    await waitFor(() => expect(mocks.updateSettings.mutateAsync).toHaveBeenCalledWith({ p_base_currency: "USD", p_decimal_places: 2, p_require_separate_approver: false }));
   });
 
-  it("restores the saved settings values when the update RPC fails", async () => {
+  it("does not offer a currency change once there are entries", () => {
+    mocks.counts.data = { all: 1, approve: 0, drafts: 0, in: 1 };
+    renderAt("/app/accounting/setup", <AccountingSetup />);
+    expect(screen.queryByRole("button", { name: "Change" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the saved switch and says so plainly when saving fails", async () => {
     mocks.updateSettings.mutateAsync.mockRejectedValueOnce(new Error("Settings rejected"));
     renderAt("/app/accounting/setup", <AccountingSetup />);
-    fireEvent.change(screen.getByLabelText("Base currency"), { target: { value: "USD" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(screen.getByLabelText("Base currency")).toHaveValue("NGN"));
-    expect(screen.getByLabelText("Decimal places")).toHaveValue(2);
-    expect(screen.getByLabelText("Require separate approver")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("switch", { name: "Ask for a second person" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That didn’t work");
+    expect(screen.queryByText("Settings rejected")).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Ask for a second person" })).not.toBeChecked();
   });
 
-  it("blocks overlapping fiscal years before invoking the RPC", async () => {
+  it("finishes a year that is missing months before offering the next one", async () => {
     renderAt("/app/accounting/setup", <AccountingSetup />);
-    fireEvent.click(screen.getByRole("button", { name: "Add fiscal year" }));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "FY 2026 copy" } });
-    fireEvent.change(screen.getByLabelText("Starts on"), { target: { value: "2026-04-01" } });
-    fireEvent.change(screen.getByLabelText("Ends on"), { target: { value: "2027-03-31" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create fiscal year" }));
-    expect(await screen.findByText("This date range overlaps an existing fiscal year.")).toBeInTheDocument();
-    expect(mocks.createYear.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Finish adding FY 2026" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Finish adding" }));
+    await waitFor(() => expect(mocks.addYear.mutateAsync).toHaveBeenCalledTimes(1));
+    const plan = mocks.addYear.mutateAsync.mock.calls[0][0];
+    expect(plan.year.id).toBe("year-1");
+    expect(plan.months).toHaveLength(11);
+    expect(plan.months[0]).toEqual({ name: "Feb 2026", from: "2026-02-01", to: "2026-02-28" });
   });
 
-  it("creates a period and confirms period-status transitions", async () => {
+  it("closes a month only after asking", async () => {
     renderAt("/app/accounting/setup", <AccountingSetup />);
-    fireEvent.click(screen.getByRole("button", { name: "Add period" }));
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Fiscal year" }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("option", { name: /FY 2026/ }));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "February" } });
-    fireEvent.change(screen.getByLabelText("Starts on"), { target: { value: "2026-02-01" } });
-    fireEvent.change(screen.getByLabelText("Ends on"), { target: { value: "2026-02-28" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create period" }));
-    await waitFor(() => expect(mocks.createPeriod.mutateAsync).toHaveBeenCalledWith({ p_fiscal_year_id: "year-1", p_name: "February", p_starts_on: "2026-02-01", p_ends_on: "2026-02-28" }));
-
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Change status for January" }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("option", { name: "closed" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm status" }));
+    fireEvent.click(screen.getByRole("button", { name: /^January 2026:/ }));
+    expect(mocks.setPeriodStatus.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close January" }));
     await waitFor(() => expect(mocks.setPeriodStatus.mutateAsync).toHaveBeenCalledWith({ periodId: "period-1", status: "closed" }));
   });
 
-  it("confirms fiscal-year closure before calling its RPC", async () => {
+  it("offers to close the year only when every month is closed and it is over", async () => {
+    const open = renderAt("/app/accounting/setup", <AccountingSetup />);
+    expect(screen.queryByRole("button", { name: /Close the year/ })).not.toBeInTheDocument();
+    open.unmount();
+    closedYear();
     renderAt("/app/accounting/setup", <AccountingSetup />);
-    fireEvent.click(screen.getByRole("button", { name: "Close year" }));
-    expect(await screen.findByText(/every period is closed/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Close fiscal year" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close the year FY 2026" }));
+    expect(await screen.findByText(/can’t be opened again/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close FY 2026" }));
     await waitFor(() => expect(mocks.closeYear.mutateAsync).toHaveBeenCalledWith("year-1"));
+  });
+
+  it("shows finance officers the setup without letting them change it", () => {
+    mocks.auth.roles = ["finance_officer"];
+    renderAt("/app/accounting/setup", <AccountingSetup />);
+    expect(screen.getByRole("button", { name: /^January 2026:/ })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Ask for a second person" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Finish adding|Change/ })).not.toBeInTheDocument();
   });
 
   it("shows settings loading and error states", () => {
@@ -391,7 +446,8 @@ describe("Accounting setup and access", () => {
     mocks.settingsQuery.isError = true;
     mocks.settingsQuery.error = new Error("Settings unavailable");
     renderAt("/app/accounting/setup", <AccountingSetup />);
-    expect(screen.getByText("Settings unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("your settings");
+    expect(screen.queryByText("Settings unavailable")).not.toBeInTheDocument();
   });
 
   it("redirects a staff user away from Accounting setup", async () => {
@@ -399,65 +455,97 @@ describe("Accounting setup and access", () => {
     renderAt("/app/accounting/setup", <AccountingSetup />);
     expect(await screen.findByText("Dashboard destination")).toBeInTheDocument();
   });
+});
 
-  it("renders journal workflow controls by status and submits through the RPC hook", async () => {
-    renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
-    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reject" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Post" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(mocks.approveJournal.mutateAsync).toHaveBeenCalledWith({ journalId: "journal-1" }));
+describe("Journal pages", () => {
+  const show = (status: AccountingJournalEntry["status"], extra: Partial<AccountingJournalEntry> = {}) => {
+    mocks.journalQuery.data = { journal: { ...journal, status, ...extra }, lines: [], audit: [] };
+    return renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
+  };
+
+  it("approves and adds only after asking", async () => {
+    show("submitted");
+    fireEvent.click(screen.getByRole("button", { name: "Approve and add" }));
+    expect(mocks.finishJournal.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Yes, approve and add" }));
+    await waitFor(() => expect(mocks.finishJournal.mutateAsync).toHaveBeenCalledWith({ journalId: "journal-1", status: "submitted", secondPerson: false }));
   });
 
-  it("shows status-appropriate actions for draft, rejected, approved, and posted journals", () => {
-    mocks.journalQuery.data = { journal: { ...journal, status: "draft" }, lines: [], audit: [] };
-    const view = renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
-    expect(screen.getByRole("link", { name: "Edit draft" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-    view.unmount();
+  it("does not let the writer approve when a second person is asked for", () => {
+    mocks.settingsQuery.data = { company_id: "company-1", base_currency: "NGN", decimal_places: 2, require_separate_approver: true };
+    show("submitted", { created_by: "user-1" }).unmount();
+    show("submitted", { created_by: "user-1" });
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByText(/because you wrote it/)).toBeInTheDocument();
+  });
 
-    mocks.journalQuery.data = { journal: { ...journal, status: "rejected" }, lines: [], audit: [] };
-    const rejected = renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
-    expect(screen.getByRole("button", { name: "Submit" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Edit draft" })).not.toBeInTheDocument();
-    rejected.unmount();
+  it("shows only the steps that fit where the entry stands", () => {
+    const draftView = show("draft");
+    expect(screen.getByRole("link", { name: "Change" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add to accounts" })).toBeInTheDocument();
+    draftView.unmount();
 
-    mocks.journalQuery.data = { journal: { ...journal, status: "approved" }, lines: [], audit: [] };
-    const approved = renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
-    expect(screen.getByRole("button", { name: "Post" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    const sentBack = show("rejected");
+    expect(screen.queryByRole("link", { name: "Change" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Make a corrected copy" })).toBeInTheDocument();
+    sentBack.unmount();
+
+    const approved = show("approved");
+    expect(screen.getByRole("button", { name: "Add to accounts" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send back" })).not.toBeInTheDocument();
     approved.unmount();
 
-    mocks.journalQuery.data = { journal: { ...journal, status: "posted" }, lines: [], audit: [] };
-    renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
-    expect(screen.getByRole("button", { name: "Reverse" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Post" })).not.toBeInTheDocument();
+    const posted = show("posted");
+    expect(screen.getByRole("button", { name: "Take it back out" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add to accounts" })).not.toBeInTheDocument();
+    posted.unmount();
+
+    show("reversed");
+    expect(screen.queryByRole("button", { name: "Take it back out" })).not.toBeInTheDocument();
   });
 
-  it("creates a balanced draft through the journal composer", async () => {
-    mocks.periodsQuery.data = [period];
-    mocks.accountsQuery.data = [account];
+  it("asks why before sending an entry back", async () => {
+    show("submitted");
+    fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+    fireEvent.change(await screen.findByLabelText("What is wrong?"), { target: { value: "No receipt attached" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send it back" }));
+    await waitFor(() => expect(mocks.rejectJournal.mutateAsync).toHaveBeenCalledWith({ journalId: "journal-1", reason: "No receipt attached" }));
+  });
+
+  it("takes an entry back out only on a date in an open month", async () => {
+    show("posted");
+    fireEvent.click(screen.getByRole("button", { name: "Take it back out" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Why?"), { target: { value: "Wrong amount" } });
+    fireEvent.change(dialog.getByLabelText("Date it is taken out"), { target: { value: "2026-03-01" } });
+    expect(dialog.getByRole("button", { name: "Take it back out" })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText("Date it is taken out"), { target: { value: "2026-01-20" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Take it back out" }));
+    await waitFor(() => expect(mocks.reverseJournal.mutateAsync).toHaveBeenCalledWith({ journalId: "journal-1", p_reversal_date: "2026-01-20", p_period_id: "period-1", p_reason: "Wrong amount" }));
+  });
+
+  it("saves a balanced draft and works out the month from the date", async () => {
+    mocks.createJournal.mutateAsync.mockResolvedValue("journal-9");
     renderAt("/app/accounting/journals/new", <JournalComposer />);
-    fireEvent.change(screen.getByLabelText("Journal date"), { target: { value: "2026-01-15" } });
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Open accounting period" }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("option", { name: /January/ }));
-    fireEvent.change(screen.getByLabelText("Description", { selector: "textarea" }), { target: { value: "Cash receipt" } });
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-01-15" } });
+    fireEvent.change(screen.getByLabelText("What is this entry for?"), { target: { value: "Cash receipt" } });
     for (const line of [1, 2]) {
       fireEvent.keyDown(screen.getByRole("combobox", { name: `Account for line ${line}` }), { key: "ArrowDown" });
       fireEvent.click(await screen.findByRole("option", { name: /1000 · Cash/ }));
     }
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
     fireEvent.change(screen.getByRole("spinbutton", { name: "Debit for line 1" }), { target: { value: "100" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Credit for line 2" }), { target: { value: "100" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create draft" }));
+    expect(screen.getByText("Both sides match.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(mocks.createJournal.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       journal_date: "2026-01-15", period_id: "period-1", description: "Cash receipt",
       lines: expect.arrayContaining([expect.objectContaining({ debit: "100" }), expect.objectContaining({ credit: "100" })]),
     })));
+    expect(mocks.finishJournal.mutateAsync).not.toHaveBeenCalled();
   });
 
-  it("edits an existing draft through the update RPC", async () => {
+  it("changes a draft without writing a new entry", async () => {
     const revenueAccount = { ...account, id: "account-2", account_code: "4000", account_name: "Sales", account_type: "revenue" as const, normal_balance: "credit" as const };
     mocks.accountsQuery.data = [account, revenueAccount];
     mocks.journalQuery.data = {
@@ -469,39 +557,27 @@ describe("Accounting setup and access", () => {
       audit: [],
     };
     renderAt("/app/accounting/journals/journal-1/edit", <JournalComposer />);
-    const descriptionField = await screen.findByLabelText("Description", { selector: "textarea" });
-    fireEvent.change(descriptionField, { target: { value: "Updated cash sale" } });
+    fireEvent.change(await screen.findByLabelText("What is this entry for?"), { target: { value: "Updated cash sale" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(mocks.updateDraftJournal.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       journalId: "journal-1",
       draft: expect.objectContaining({ description: "Updated cash sale", period_id: "period-1" }),
     })));
-  });
-
-  it("requires a rejection reason and posts only after confirmation", async () => {
-    mocks.journalQuery.data = { journal, lines: [], audit: [] };
-    const submittedView = renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
-    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
-    fireEvent.change(screen.getByLabelText("Rejection reason"), { target: { value: "Attach approval support" } });
-    fireEvent.click(screen.getByRole("button", { name: "Reject journal" }));
-    await waitFor(() => expect(mocks.rejectJournal.mutateAsync).toHaveBeenCalledWith({ journalId: "journal-1", reason: "Attach approval support" }));
-    submittedView.unmount();
-
-    mocks.journalQuery.data = { journal: { ...journal, status: "approved" }, lines: [], audit: [] };
-    renderAt("/app/accounting/journals/journal-1", <JournalDetail />);
-    fireEvent.click(screen.getByRole("button", { name: "Post" }));
-    expect(mocks.postJournal.mutateAsync).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(mocks.postJournal.mutateAsync).toHaveBeenCalledWith({ journalId: "journal-1" }));
+    expect(mocks.createJournal.mutateAsync).not.toHaveBeenCalled();
   });
 
   it("filters journal entries and resets stale filters when company changes", async () => {
     const view = renderAt("/app/accounting/journals", <JournalEntries />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search journals" }), { target: { value: "rent" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search entries" }), { target: { value: "rent" } });
     expect(mocks.lastJournalFilters).toMatchObject({ search: "rent", status: "all", page: 0 });
     mocks.auth.companyId = "company-2";
     view.rerender(<MemoryRouter initialEntries={["/app/accounting/journals"]}><Routes><Route path="/app/accounting/journals" element={<JournalEntries />} /></Routes></MemoryRouter>);
     await waitFor(() => expect(mocks.lastJournalFilters).toMatchObject({ search: "", status: "all", page: 0 }));
+  });
+
+  it("opens the group named in the address", () => {
+    renderAt("/app/accounting/journals?show=approve", <JournalEntries />);
+    expect(mocks.lastJournalFilters).toMatchObject({ status: ["submitted", "approved"] });
   });
 
   it("shows loading and empty journal states", async () => {
@@ -511,6 +587,6 @@ describe("Accounting setup and access", () => {
     loading.unmount();
     mocks.journalsQuery.isLoading = false;
     renderAt("/app/accounting/journals", <JournalEntries />);
-    expect(screen.getByText("No journal entries found")).toBeInTheDocument();
+    expect(screen.getByText("No entries yet")).toBeInTheDocument();
   });
 });

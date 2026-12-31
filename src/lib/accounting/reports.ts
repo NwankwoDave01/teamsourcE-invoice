@@ -9,15 +9,18 @@ import type {
   AccountingTrialBalanceRow,
 } from "@/integrations/supabase/appSchema";
 
+/** Plain names first; the order people read them in. */
 export const ACCOUNTING_REPORTS = [
-  { id: "trial-balance", label: "Trial Balance", view: "accounting_trial_balance" },
-  { id: "profit-loss", label: "Profit & Loss", view: "accounting_profit_and_loss" },
-  { id: "balance-sheet", label: "Balance Sheet", view: "accounting_balance_sheet" },
-  { id: "general-ledger", label: "General Ledger", view: "accounting_general_ledger" },
-  { id: "receivables", label: "Receivables Aging", view: "accounting_receivables_aging" },
-  { id: "payables", label: "Payables Aging", view: "accounting_payables_aging" },
-  { id: "inventory", label: "Inventory On Hand", view: "accounting_inventory_on_hand" },
+  { id: "profit-loss", label: "Profit and loss", view: "accounting_profit_and_loss" },
+  { id: "balance-sheet", label: "Balance sheet", view: "accounting_balance_sheet" },
+  { id: "receivables", label: "Who owes you", view: "accounting_receivables_aging" },
+  { id: "payables", label: "Who you owe", view: "accounting_payables_aging" },
+  { id: "inventory", label: "Stock", view: "accounting_inventory_on_hand" },
+  { id: "general-ledger", label: "General ledger", view: "accounting_general_ledger" },
+  { id: "trial-balance", label: "Trial balance", view: "accounting_trial_balance" },
 ] as const;
+
+export const LATENESS: Record<string, string> = { current: "Not due yet", "1-30": "1 to 30 days late", "31-60": "31 to 60 days late", "61-90": "61 to 90 days late", "90+": "Over 90 days late" };
 
 export type AccountingReportId = typeof ACCOUNTING_REPORTS[number]["id"];
 export type AccountingReportView = typeof ACCOUNTING_REPORTS[number]["view"];

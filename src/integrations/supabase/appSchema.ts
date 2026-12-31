@@ -143,7 +143,9 @@ export type AccountingJournalEntry = {
   posted_at?: string | null;
   posted_by?: string | null;
   reversal_of_journal_id?: string | null;
-  entry_number?: string | null;
+  journal_number?: string | null;
+  source_module?: string | null;
+  source_record_id?: string | null;
 };
 
 export type AccountingJournalLine = {

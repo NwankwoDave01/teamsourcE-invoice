@@ -109,6 +109,29 @@ export function validateAccountDraft(
   return errors;
 }
 
+/** The accounts every company starts with. Any other code was added by someone in the company. */
+const STANDARD_CODES = new Set(["1000", "1100", "1200", "1300", "1500", "1590", "2000", "2100", "2200", "3000", "3100", "3200", "4000", "4100", "4200", "5000", "5100", "5200", "5300", "5400", "5500", "5900"]);
+
+/** Who looks after an account: TS360 writes to it by itself, it came with the company, or someone added it. */
+export const accountKeeper = (account: Pick<AccountingChartAccount, "account_code" | "is_control_account">): "ts360" | "standard" | "added" =>
+  account.is_control_account ? "ts360" : STANDARD_CODES.has(account.account_code) ? "standard" : "added";
+
+/** The side an account of this type normally grows on. */
+export const usualBalance = (type: AccountingAccountType): AccountingNormalBalance => type === "asset" || type === "expense" ? "debit" : "credit";
+
+const FIRST_CODE: Record<AccountingAccountType, number> = { asset: 1000, liability: 2000, equity: 3000, revenue: 4000, expense: 5000 };
+/** A free code beside the other accounts of the same type. */
+export function suggestAccountCode(accounts: readonly Pick<AccountingChartAccount, "account_code">[], type: AccountingAccountType): string {
+  const used = new Set(accounts.map((account) => account.account_code));
+  const first = FIRST_CODE[type];
+  const inRange = accounts.map((account) => Number(account.account_code)).filter((code) => Number.isInteger(code) && code >= first && code < first + 1000);
+  const last = inRange.length ? Math.max(...inRange) : first;
+  const next = Math.floor(last / 10) * 10 + 10;
+  for (let code = next; code < first + 1000; code += 10) if (!used.has(String(code))) return String(code);
+  for (let code = first + 1; code < first + 1000; code += 1) if (!used.has(String(code))) return String(code);
+  return "";
+}
+
 function optionalText(value: string): string | null {
   return value.trim() || null;
 }

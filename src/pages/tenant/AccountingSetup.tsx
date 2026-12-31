@@ -1,403 +1,182 @@
-import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, ChevronDown, Loader2, Plus, Settings2 } from "lucide-react";
-import { Navigate } from "react-router-dom";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Banknote, Loader2, Lock, LockOpen, Plus, ShieldCheck } from "lucide-react";
+import { Link, Navigate } from "react-router-dom";
 import { toast } from "sonner";
+import { CARD, IconTile, PageLoading, Problem } from "@/components/accounting/AccountingLook";
+import { BankAccountsCard } from "@/components/accounting/BankAccountsCard";
+import { FormField } from "@/components/shared/FormParts";
+import { LoadError } from "@/components/shared/LoadError";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { PaymentsAccountCard } from "@/components/accounting/PaymentsAccountCard";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/contexts/AuthContext";
-import {
-  useAccountingFiscalYears,
-  useAccountingPeriods,
-  useAccountingSettings,
-  useCloseFiscalYear,
-  useCreateAccountingPeriod,
-  useCreateFiscalYear,
-  useSetAccountingPeriodStatus,
-  useUpdateAccountingSettings,
-} from "@/hooks/useAccountingOperations";
+import { useAccountingFiscalYears, useAccountingPeriods, useAccountingSettings, useAddYear, useCloseFiscalYear, useJournalCounts, useSetAccountingPeriodStatus, useUpdateAccountingSettings } from "@/hooks/useAccountingOperations";
+import { dayWords, isoDay, monthName, monthToClose, nextYearPlan } from "@/lib/accounting/calendar";
 import { canManageAccounting } from "@/lib/accounting/chartOfAccounts";
-import { PERIOD_STATUSES } from "@/lib/accounting/operations";
-import type { AccountingFiscalYear, AccountingPeriod, AccountingPeriodStatus } from "@/integrations/supabase/appSchema";
+import type { SettingsUpdate } from "@/lib/accounting/operations";
+import { accountingProblem } from "@/lib/accounting/words";
+import type { AccountingPeriod, AccountingSettings } from "@/integrations/supabase/appSchema";
+import { cn } from "@/lib/utils";
 
-const emptyFiscalForm = { name: "", starts_on: "", ends_on: "" };
-const emptyPeriodForm = { fiscal_year_id: "", name: "", starts_on: "", ends_on: "" };
-const EMPTY_PERIODS: AccountingPeriod[] = [];
-
-function dateRangeOverlaps(startA: string, endA: string, startB: string, endB: string) {
-  return startA <= endB && startB <= endA;
-}
-
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : "Please try again.";
-}
-
-function isSupportedCurrencyCode(value: string) {
-  if (!/^[A-Z]{3}$/.test(value)) return false;
+const currencyName = (code: string) => { try { return new Intl.DisplayNames("en", { type: "currency" }).of(code) ?? code; } catch { return code; } };
+const isCurrency = (code: string) => {
   const intl = Intl as typeof Intl & { supportedValuesOf?: (key: "currency") => string[] };
-  if (typeof intl.supportedValuesOf === "function") return intl.supportedValuesOf("currency").includes(value);
-  try {
-    return new Intl.NumberFormat("en", { style: "currency", currency: value }).resolvedOptions().currency === value;
-  } catch {
-    return false;
-  }
-}
+  return /^[A-Z]{3}$/.test(code) && (typeof intl.supportedValuesOf !== "function" || intl.supportedValuesOf("currency").includes(code));
+};
+/** Every setting is sent each time, because any left out would go back to its starting value. */
+const allSettings = (settings: AccountingSettings | null | undefined): Required<SettingsUpdate> => ({
+  p_base_currency: settings?.base_currency ?? "NGN", p_decimal_places: settings?.decimal_places ?? 2, p_require_separate_approver: settings?.require_separate_approver ?? true,
+});
 
-function statusClass(status: string) {
-  if (status === "open") return "border-success/30 bg-success/10 text-success";
-  if (status === "closed") return "border-muted bg-muted text-muted-foreground";
-  return "border-warning/30 bg-warning/10 text-warning";
-}
-
-function QueryError({ error, retry }: { error: unknown; retry: () => void }) {
+export default function AccountingSetup() {
+  const { companyId, roles } = useAuth();
+  if (!companyId || !canManageAccounting(roles)) return <Navigate to="/app/dashboard" replace />;
+  const isAdmin = roles.includes("company_admin");
   return (
-    <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm" role="alert">
-      <span className="min-w-0 text-destructive">{errorText(error)}</span>
-      <Button variant="outline" size="sm" onClick={retry}>Retry</Button>
+    <div key={companyId}>
+      <PageHeader title="Accounting setup" description={isAdmin ? "Choose where payments go, who must approve, and which months are closed." : "Only a company admin can change these."} />
+      <div className="space-y-4 p-4 md:p-6">
+        <MonthsCard isAdmin={isAdmin} />
+        <div className="grid items-start gap-4 lg:grid-cols-2"><BankAccountsCard /><RulesCard isAdmin={isAdmin} /></div>
+      </div>
     </div>
   );
 }
 
-export default function AccountingSetup() {
-  const { companyId, roles } = useAuth();
-  const authorized = Boolean(companyId) && canManageAccounting(roles);
-  const settingsQuery = useAccountingSettings();
-  const yearsQuery = useAccountingFiscalYears();
-  const periodsQuery = useAccountingPeriods();
-  const updateSettings = useUpdateAccountingSettings();
-  const createYear = useCreateFiscalYear();
+function Ask({ title, note, yes, busy, problem, onYes, onClose, children }: { title: string; note: ReactNode; yes: string; busy: boolean; problem: ReactNode; onYes: () => void; onClose: () => void; children?: ReactNode }) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <DialogContent className="max-w-[calc(100%-2rem)] sm:max-w-md">
+        <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{note}</DialogDescription></DialogHeader>
+        {children}{problem}
+        <DialogFooter><Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button disabled={busy} onClick={onYes}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{yes}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MonthsCard({ isAdmin }: { isAdmin: boolean }) {
+  const today = isoDay(new Date());
+  const years = useAccountingFiscalYears();
+  const periods = useAccountingPeriods();
+  const setStatus = useSetAccountingPeriodStatus();
+  const addYear = useAddYear();
   const closeYear = useCloseFiscalYear();
-  const createPeriod = useCreateAccountingPeriod();
-  const setPeriodStatus = useSetAccountingPeriodStatus();
+  const [picked, setPicked] = useState<string | null>(null);
+  const [month, setMonth] = useState<AccountingPeriod | null>(null);
+  const [asking, setAsking] = useState<"add" | "close-year" | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const failed = years.isError || periods.isError;
+  if (!years.data || !periods.data) {
+    return <div className={CARD}>{failed ? <LoadError subject="your months" onRetry={() => { void years.refetch(); void periods.refetch(); }} retrying={years.isFetching || periods.isFetching} /> : <PageLoading />}</div>;
+  }
 
-  const settings = settingsQuery.data;
-  const fiscalYears = yearsQuery.data ?? [];
-  const periods = periodsQuery.data ?? EMPTY_PERIODS;
-  const [baseCurrency, setBaseCurrency] = useState("");
-  const [decimalPlaces, setDecimalPlaces] = useState("");
-  const [separateApprover, setSeparateApprover] = useState(false);
-  const [settingsLoadedFor, setSettingsLoadedFor] = useState<string | null>(null);
-  const [yearDialogOpen, setYearDialogOpen] = useState(false);
-  const [periodDialogOpen, setPeriodDialogOpen] = useState(false);
-  const [fiscalForm, setFiscalForm] = useState(emptyFiscalForm);
-  const [periodForm, setPeriodForm] = useState(emptyPeriodForm);
-  const [fiscalError, setFiscalError] = useState<string | null>(null);
-  const [periodError, setPeriodError] = useState<string | null>(null);
-  const [closingYear, setClosingYear] = useState<AccountingFiscalYear | null>(null);
-  const [pendingStatus, setPendingStatus] = useState<{ period: AccountingPeriod; status: AccountingPeriodStatus } | null>(null);
-  const [expandedYears, setExpandedYears] = useState<Record<string, boolean>>({});
-  const settingsReady = settingsLoadedFor === companyId;
-
-  useEffect(() => {
-    setBaseCurrency(settings?.base_currency ?? "");
-    setDecimalPlaces(settings ? String(settings.decimal_places) : "");
-    setSeparateApprover(settings?.require_separate_approver ?? false);
-    setSettingsLoadedFor(companyId);
-  }, [companyId, settings]);
-
-  useEffect(() => {
-    setYearDialogOpen(false);
-    setPeriodDialogOpen(false);
-    setClosingYear(null);
-    setPendingStatus(null);
-    setFiscalForm(emptyFiscalForm);
-    setPeriodForm(emptyPeriodForm);
-    setFiscalError(null);
-    setPeriodError(null);
-    setExpandedYears({});
-  }, [companyId]);
-
-  const periodsByYear = useMemo(() => {
-    const grouped = new Map<string, AccountingPeriod[]>();
-    for (const period of periods) {
-      const existing = grouped.get(period.fiscal_year_id) ?? [];
-      existing.push(period);
-      grouped.set(period.fiscal_year_id, existing);
-    }
-    return grouped;
-  }, [periods]);
-
-  if (!authorized) return <Navigate to="/app/dashboard" replace />;
-
-  const saveSettings = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const currency = baseCurrency.trim().toUpperCase();
-    const precision = Number(decimalPlaces);
-    if (!isSupportedCurrencyCode(currency)) {
-      toast.error("Choose a supported three-letter currency code.");
-      return;
-    }
-    if (!Number.isInteger(precision) || precision < 0) {
-      toast.error("Decimal places must be a non-negative whole number.");
-      return;
-    }
-    try {
-      await updateSettings.mutateAsync({
-        p_base_currency: currency,
-        p_decimal_places: precision,
-        p_require_separate_approver: separateApprover,
-      });
-      toast.success("Accounting settings saved");
-    } catch (error) {
-      setBaseCurrency(settings?.base_currency ?? "");
-      setDecimalPlaces(settings ? String(settings.decimal_places) : "");
-      setSeparateApprover(settings?.require_separate_approver ?? false);
-      toast.error("Settings could not be saved", { description: errorText(error) });
-    }
+  const ordered = [...years.data].sort((a, b) => a.starts_on.localeCompare(b.starts_on));
+  const year = ordered.find((item) => item.id === picked) ?? ordered.find((item) => item.starts_on <= today && item.ends_on >= today) ?? ordered.at(-1);
+  const months = periods.data.filter((item) => item.fiscal_year_id === year?.id).sort((a, b) => a.starts_on.localeCompare(b.starts_on));
+  const ready = year?.status === "open" ? monthToClose(months, today) : null;
+  const plan = nextYearPlan(years.data, periods.data, today);
+  const canCloseYear = year?.status === "open" && year.ends_on < today && months.length > 0 && months.every((item) => item.status === "closed") && plan.year?.id !== year.id;
+  const busy = setStatus.isPending || addYear.isPending || closeYear.isPending;
+  const ask = (act: () => void) => { setProblem(null); act(); };
+  const done = () => { setMonth(null); setAsking(null); };
+  const run = async (act: () => Promise<unknown>, words: string) => {
+    setProblem(null);
+    try { await act(); toast.success(words); done(); } catch (error) { setProblem(accountingProblem(error)); }
   };
-
-  const submitFiscalYear = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setFiscalError(null);
-    const name = fiscalForm.name.trim();
-    if (!name || !fiscalForm.starts_on || !fiscalForm.ends_on) {
-      setFiscalError("Name, start date, and end date are required.");
-      return;
-    }
-    if (fiscalForm.starts_on > fiscalForm.ends_on) {
-      setFiscalError("The fiscal year end must be on or after its start.");
-      return;
-    }
-    if (fiscalYears.some((year) => dateRangeOverlaps(fiscalForm.starts_on, fiscalForm.ends_on, year.starts_on, year.ends_on))) {
-      setFiscalError("This date range overlaps an existing fiscal year.");
-      return;
-    }
-    try {
-      await createYear.mutateAsync({ p_name: name, p_starts_on: fiscalForm.starts_on, p_ends_on: fiscalForm.ends_on });
-      toast.success("Fiscal year created");
-      setYearDialogOpen(false);
-      setFiscalForm(emptyFiscalForm);
-    } catch (error) {
-      setFiscalError(errorText(error));
-    }
-  };
-
-  const submitPeriod = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setPeriodError(null);
-    const parentYear = fiscalYears.find((year) => year.id === periodForm.fiscal_year_id);
-    if (!parentYear || !periodForm.name.trim() || !periodForm.starts_on || !periodForm.ends_on) {
-      setPeriodError("Fiscal year, name, start date, and end date are required.");
-      return;
-    }
-    if (periodForm.starts_on > periodForm.ends_on) {
-      setPeriodError("The period end must be on or after its start.");
-      return;
-    }
-    if (periodForm.starts_on < parentYear.starts_on || periodForm.ends_on > parentYear.ends_on) {
-      setPeriodError("The period must fall within the selected fiscal year.");
-      return;
-    }
-    const siblings = periodsByYear.get(parentYear.id) ?? [];
-    if (siblings.some((period) => dateRangeOverlaps(periodForm.starts_on, periodForm.ends_on, period.starts_on, period.ends_on))) {
-      setPeriodError("This date range overlaps another period in the fiscal year.");
-      return;
-    }
-    try {
-      await createPeriod.mutateAsync({
-        p_fiscal_year_id: parentYear.id,
-        p_name: periodForm.name.trim(),
-        p_starts_on: periodForm.starts_on,
-        p_ends_on: periodForm.ends_on,
-      });
-      toast.success("Accounting period created");
-      setPeriodDialogOpen(false);
-      setPeriodForm(emptyPeriodForm);
-    } catch (error) {
-      setPeriodError(errorText(error));
-    }
-  };
-
-  const confirmCloseFiscalYear = async () => {
-    if (!closingYear) return;
-    try {
-      await closeYear.mutateAsync(closingYear.id);
-      toast.success(`Fiscal year “${closingYear.name}” closed`);
-    } catch (error) {
-      toast.error("Fiscal year could not be closed", { description: errorText(error) });
-    } finally {
-      setClosingYear(null);
-    }
-  };
-
-  const confirmPeriodStatus = async () => {
-    if (!pendingStatus) return;
-    const { period, status } = pendingStatus;
-    try {
-      await setPeriodStatus.mutateAsync({ periodId: period.id, status });
-      toast.success(`Period status changed to ${status}`);
-    } catch (error) {
-      toast.error("Period status could not be changed", { description: errorText(error) });
-    } finally {
-      setPendingStatus(null);
-    }
-  };
+  const problemWords = <><Problem text={problem} />{problem?.startsWith("Some entries") && <Link to="/app/accounting/journals?show=drafts" className="text-sm font-medium text-primary hover:underline">Open journal entries</Link>}</>;
 
   return (
-    <div>
-      <PageHeader
-        title="Accounting setup"
-        description="Configure the accounting basis, fiscal calendar, and posting periods for this company."
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={() => setPeriodDialogOpen(true)} disabled={fiscalYears.length === 0} className="gap-1.5"><Plus className="h-4 w-4" />Add period</Button>
-            <Button size="sm" onClick={() => setYearDialogOpen(true)} className="gap-1.5"><Plus className="h-4 w-4" />Add fiscal year</Button>
-          </>
-        }
-      />
-
-      <div className="space-y-6 p-4 md:p-6">
-        <section aria-labelledby="accounting-settings-title">
-          <div className="mb-3 flex items-center gap-2">
-            <Settings2 className="h-4 w-4 text-muted-foreground" />
-            <h2 id="accounting-settings-title" className="text-base font-semibold">Accounting settings</h2>
-          </div>
-          {settingsQuery.isLoading ? (
-            <Card className="flex min-h-32 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading settings…</Card>
-          ) : settingsQuery.isError ? (
-            <QueryError error={settingsQuery.error} retry={() => void settingsQuery.refetch()} />
-          ) : (
-            <Card className="p-4 md:p-5">
-              <form onSubmit={saveSettings} className="space-y-5">
-                {!settings && <p className="text-sm text-muted-foreground">Accounting has not been configured for this company yet.</p>}
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="base-currency">Base currency</Label>
-                    <Input id="base-currency" required minLength={3} maxLength={3} autoCapitalize="characters" value={settingsReady ? baseCurrency : ""} onChange={(event) => setBaseCurrency(event.target.value)} placeholder="e.g. NGN" />
-                    <p className="text-xs text-muted-foreground">Three-letter ISO currency code.</p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="decimal-places">Decimal places</Label>
-                    <Input id="decimal-places" type="number" min="0" step="1" required value={settingsReady ? decimalPlaces : ""} onChange={(event) => setDecimalPlaces(event.target.value)} />
-                    <p className="text-xs text-muted-foreground">Precision used to validate journal amounts.</p>
-                  </div>
-                  <div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
-                    <div><Label htmlFor="separate-approver">Require separate approver</Label><p className="mt-1 text-xs text-muted-foreground">Approval and posting must be performed by different users.</p></div>
-                    <Switch id="separate-approver" checked={settingsReady && separateApprover} onCheckedChange={setSeparateApprover} disabled={!settingsReady} />
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <Button type="submit" disabled={updateSettings.isPending || settingsLoadedFor !== companyId}>
-                    {updateSettings.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    Save settings
-                  </Button>
-                </div>
-              </form>
-            </Card>
-          )}
-        </section>
-
-        <PaymentsAccountCard />
-
-        <section aria-labelledby="fiscal-years-title">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-muted-foreground" /><h2 id="fiscal-years-title" className="text-base font-semibold">Fiscal years and periods</h2></div>
-            <div className="text-xs text-muted-foreground">Years can't overlap, and a closed period can't be used.</div>
-          </div>
-          {yearsQuery.isLoading || periodsQuery.isLoading ? (
-            <Card className="flex min-h-40 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading fiscal calendar…</Card>
-          ) : yearsQuery.isError ? (
-            <QueryError error={yearsQuery.error} retry={() => void yearsQuery.refetch()} />
-          ) : periodsQuery.isError ? (
-            <QueryError error={periodsQuery.error} retry={() => void periodsQuery.refetch()} />
-          ) : fiscalYears.length === 0 ? (
-            <Card className="flex min-h-44 flex-col items-center justify-center gap-2 p-6 text-center">
-              <CalendarDays className="h-7 w-7 text-muted-foreground" />
-              <p className="text-sm font-semibold">No fiscal years yet</p>
-              <p className="text-sm text-muted-foreground">Create a fiscal year before adding accounting periods.</p>
-              <Button size="sm" onClick={() => setYearDialogOpen(true)} className="mt-1 gap-1.5"><Plus className="h-4 w-4" />Add fiscal year</Button>
-            </Card>
-          ) : (
-            <div className="space-y-3">
-              {fiscalYears.map((year) => {
-                const yearPeriods = periodsByYear.get(year.id) ?? [];
-                const expanded = expandedYears[year.id] ?? true;
-                return (
-                  <Card key={year.id} className="overflow-hidden">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
-                      <button type="button" className="flex min-w-0 items-center gap-3 text-left" onClick={() => setExpandedYears((current) => ({ ...current, [year.id]: !expanded }))}>
-                        <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? "" : "-rotate-90"}`} />
-                        <span className="min-w-0"><span className="block truncate text-sm font-semibold">{year.name}</span><span className="text-xs text-muted-foreground">{year.starts_on} to {year.ends_on}</span></span>
-                      </button>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className={statusClass(year.status)}>{year.status}</Badge>
-                        {year.status === "open" && <Button variant="outline" size="sm" onClick={() => setClosingYear(year)}>Close year</Button>}
-                      </div>
-                    </div>
-                    {expanded && (
-                      <div className="divide-y divide-border">
-                        {yearPeriods.length === 0 ? (
-                          <p className="px-4 py-6 text-center text-sm text-muted-foreground">No periods in this fiscal year.</p>
-                        ) : yearPeriods.map((period) => (
-                          <div key={period.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                            <div className="min-w-0"><p className="truncate text-sm font-medium">{period.name}</p><p className="text-xs text-muted-foreground">{period.starts_on} to {period.ends_on}</p></div>
-                            <div className="flex items-center gap-2">
-                              <Badge variant="outline" className={statusClass(period.status)}>{period.status}</Badge>
-                              <Select value={period.status} onValueChange={(value) => setPendingStatus({ period, status: value as AccountingPeriodStatus })}>
-                                <SelectTrigger aria-label={`Change status for ${period.name}`} className="h-8 w-32"><SelectValue /></SelectTrigger>
-                                <SelectContent>{PERIOD_STATUSES.map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}</SelectContent>
-                              </Select>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </section>
+    <section aria-labelledby="your-months" className={cn(CARD, "panel-in p-5")}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 id="your-months" className="font-semibold">Your months{year && ` in ${year.name}`}</h2><p className="text-sm text-muted-foreground">Close a month when everything for it is in. Nobody can add to a closed month.</p></div>
+        <div className="flex flex-wrap items-center gap-2">
+          {ordered.length > 1 && year && <Select value={year.id} onValueChange={setPicked}><SelectTrigger aria-label="Year" className="h-9 w-28"><SelectValue /></SelectTrigger><SelectContent>{ordered.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select>}
+          {isAdmin && <Button size="sm" className="gap-1.5" onClick={() => ask(() => setAsking("add"))}><Plus className="h-4 w-4" />{plan.year ? `Finish adding ${plan.name}` : `Add ${plan.name}`}</Button>}
+        </div>
+      </div>
+      {months.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">No months yet. Sales and expenses wait until a year is added.</p> : (
+        <ul className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">{months.map((item) => {
+          const now = item.starts_on <= today && item.ends_on >= today;
+          const closing = item.id === ready?.id;
+          const isOpen = item.status === "open";
+          const Icon = isOpen ? LockOpen : Lock;
+          const words = isOpen ? (closing ? "Ready to close" : "Open") : "Closed";
+          return (
+            <li key={item.id}><button type="button" disabled={!isAdmin || year?.status !== "open"} onClick={() => ask(() => setMonth(item))} aria-label={`${monthName(item)}: ${words}`}
+              className={cn("w-full rounded-xl px-3.5 py-3 text-left transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:shadow-elegant-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                now && isOpen ? "bg-gradient-brand text-white" : closing ? "bg-orange-50 text-orange-800 shadow-[inset_0_0_0_1.5px_theme(colors.orange.300)]" : isOpen ? "bg-accent/60" : "bg-muted text-muted-foreground")}>
+              <span className={cn("block text-sm font-semibold", !(now && isOpen) && !closing && "text-foreground")}>{monthName(item, false)}</span>
+              <span className="mt-0.5 flex items-center gap-1.5 text-xs font-medium"><Icon aria-hidden className="h-3 w-3" />{words}</span>
+            </button></li>
+          );
+        })}</ul>
+      )}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">{year?.status === "closed" ? `${year.name} is closed.` : isAdmin && months.length > 0 ? "Press a month to close it or open it again." : ""}</p>
+        {isAdmin && ready && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => ask(() => setMonth(ready))}><Lock className="h-4 w-4" />Close {monthName(ready, false)}</Button>}
+        {isAdmin && canCloseYear && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => ask(() => setAsking("close-year"))}><Lock className="h-4 w-4" />Close the year {year.name}</Button>}
       </div>
 
-      <Dialog open={yearDialogOpen} onOpenChange={setYearDialogOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Create fiscal year</DialogTitle><DialogDescription>Fiscal-year ranges cannot overlap.</DialogDescription></DialogHeader>
-          <form onSubmit={submitFiscalYear} className="space-y-4">
-            <div className="space-y-2"><Label htmlFor="fiscal-name">Name</Label><Input id="fiscal-name" value={fiscalForm.name} onChange={(event) => setFiscalForm((form) => ({ ...form, name: event.target.value }))} required /></div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2"><Label htmlFor="fiscal-start">Starts on</Label><Input id="fiscal-start" type="date" value={fiscalForm.starts_on} onChange={(event) => setFiscalForm((form) => ({ ...form, starts_on: event.target.value }))} required /></div>
-              <div className="space-y-2"><Label htmlFor="fiscal-end">Ends on</Label><Input id="fiscal-end" type="date" min={fiscalForm.starts_on || undefined} value={fiscalForm.ends_on} onChange={(event) => setFiscalForm((form) => ({ ...form, ends_on: event.target.value }))} required /></div>
-            </div>
-            {fiscalError && <p role="alert" className="text-sm text-destructive">{fiscalError}</p>}
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setYearDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={createYear.isPending}>{createYear.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Create fiscal year</Button></DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {month && (month.status === "open"
+        ? <Ask title={`Close ${monthName(month)}?`} note={`Nobody can add or take out entries dated in it.${month.ends_on >= today ? " It isn’t over yet, so new sales in it will wait outside your accounts." : ""} You can open it again later.`} yes={`Close ${monthName(month, false)}`} busy={busy} problem={problemWords} onClose={done} onYes={() => void run(() => setStatus.mutateAsync({ periodId: month.id, status: "closed" }), `${monthName(month)} is closed`)} />
+        : <Ask title={`Open ${monthName(month)} again?`} note="Entries can then be added to it, which changes figures you may already have shared." yes={`Open ${monthName(month, false)}`} busy={busy} problem={problemWords} onClose={done} onYes={() => void run(() => setStatus.mutateAsync({ periodId: month.id, status: "open" }), `${monthName(month)} is open again`)} />)}
+      {asking === "add" && <Ask title={plan.year ? `Finish adding ${plan.name}?` : `Add ${plan.name} to your accounts?`} note={plan.year ? `${plan.months.length} of its months ${plan.months.length === 1 ? "is" : "are"} still missing.` : `It runs from ${dayWords(plan.range.from)} to ${dayWords(plan.range.to)}, with ${plan.months.length} open months.`} yes={plan.year ? "Finish adding" : `Add ${plan.name}`} busy={busy} problem={problemWords} onClose={done} onYes={() => void run(() => addYear.mutateAsync(plan), `${plan.name} is in your accounts`)} />}
+      {asking === "close-year" && year && <Ask title={`Close the year ${year.name}?`} note="This moves the year’s profit or loss into Retained Earnings, and its months can’t be opened again. Your reports for the year stay the same." yes={`Close ${year.name}`} busy={busy} problem={problemWords} onClose={done} onYes={() => void run(() => closeYear.mutateAsync(year.id), `${year.name} is closed`)} />}
+    </section>
+  );
+}
 
-      <Dialog open={periodDialogOpen} onOpenChange={setPeriodDialogOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Create accounting period</DialogTitle><DialogDescription>Periods must stay within their fiscal year and cannot overlap.</DialogDescription></DialogHeader>
-          <form onSubmit={submitPeriod} className="space-y-4">
-            <div className="space-y-2"><Label>Fiscal year</Label><Select value={periodForm.fiscal_year_id} onValueChange={(value) => setPeriodForm((form) => ({ ...form, fiscal_year_id: value }))}><SelectTrigger aria-label="Fiscal year"><SelectValue placeholder="Choose a fiscal year" /></SelectTrigger><SelectContent>{fiscalYears.filter((year) => year.status === "open").map((year) => <SelectItem key={year.id} value={year.id}>{year.name} · {year.starts_on} to {year.ends_on}</SelectItem>)}</SelectContent></Select></div>
-            <div className="space-y-2"><Label htmlFor="period-name">Name</Label><Input id="period-name" value={periodForm.name} onChange={(event) => setPeriodForm((form) => ({ ...form, name: event.target.value }))} required /></div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2"><Label htmlFor="period-start">Starts on</Label><Input id="period-start" type="date" value={periodForm.starts_on} onChange={(event) => setPeriodForm((form) => ({ ...form, starts_on: event.target.value }))} required /></div>
-              <div className="space-y-2"><Label htmlFor="period-end">Ends on</Label><Input id="period-end" type="date" min={periodForm.starts_on || undefined} value={periodForm.ends_on} onChange={(event) => setPeriodForm((form) => ({ ...form, ends_on: event.target.value }))} required /></div>
-            </div>
-            {periodError && <p role="alert" className="text-sm text-destructive">{periodError}</p>}
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setPeriodDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={createPeriod.isPending}>{createPeriod.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Create period</Button></DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+function RulesCard({ isAdmin }: { isAdmin: boolean }) {
+  const settings = useAccountingSettings();
+  const counts = useJournalCounts();
+  const update = useUpdateAccountingSettings();
+  const [changing, setChanging] = useState(false);
+  const [code, setCode] = useState("");
+  const [decimals, setDecimals] = useState(2);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!settings.isSuccess) return <div className={CARD}>{settings.isError ? <LoadError subject="your settings" onRetry={() => void settings.refetch()} retrying={settings.isFetching} /> : <PageLoading words="Loading settings…" />}</div>;
 
-      <AlertDialog open={Boolean(closingYear)} onOpenChange={(open) => !open && setClosingYear(null)}>
-        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Close fiscal year “{closingYear?.name}”?</AlertDialogTitle><AlertDialogDescription>Closing prevents further activity in this fiscal year. The server will reject closure unless every period is closed and no draft, submitted, or approved journals remain.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={closeYear.isPending}>Cancel</AlertDialogCancel><AlertDialogAction disabled={closeYear.isPending} onClick={(event) => { event.preventDefault(); void confirmCloseFiscalYear(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">{closeYear.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Close fiscal year</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog open={Boolean(pendingStatus)} onOpenChange={(open) => !open && setPendingStatus(null)}>
-        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Change period status?</AlertDialogTitle><AlertDialogDescription>Change “{pendingStatus?.period.name}” from {pendingStatus?.period.status} to {pendingStatus?.status}. The server may reject a transition that conflicts with journal activity.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={setPeriodStatus.isPending}>Cancel</AlertDialogCancel><AlertDialogAction disabled={setPeriodStatus.isPending} onClick={(event) => { event.preventDefault(); void confirmPeriodStatus(); }}>{setPeriodStatus.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Confirm status</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
-      </AlertDialog>
-
-      {(createYear.isPending || createPeriod.isPending || setPeriodStatus.isPending) && <span className="sr-only" role="status">Saving accounting setup</span>}
-    </div>
+  const current = allSettings(settings.data);
+  const save = async (change: SettingsUpdate, words: string) => {
+    setProblem(null);
+    try { await update.mutateAsync({ ...current, ...change }); toast.success(words); setChanging(false); } catch (error) { setProblem(accountingProblem(error)); }
+  };
+  const submitCurrency = (event: FormEvent) => {
+    event.preventDefault();
+    const next = code.trim().toUpperCase();
+    if (!isCurrency(next)) { setProblem("Enter a currency’s three letters, such as NGN or USD."); return; }
+    void save({ p_base_currency: next, p_decimal_places: decimals }, "Currency saved");
+  };
+  // Amounts already in the accounts carry no other currency, so switching later would relabel them.
+  const canChange = isAdmin && counts.data?.all === 0;
+  return (
+    <section aria-label="Approval and currency" className={cn(CARD, "p-5")}>
+      <div className="flex items-center gap-3">
+        <IconTile icon={ShieldCheck} hue="violet" />
+        <div className="min-w-0 flex-1"><label htmlFor="second-person" className="font-semibold">Ask for a second person</label><p id="second-person-note" className="text-sm text-muted-foreground">{current.p_require_separate_approver ? "Whoever writes an entry can’t approve it too. You need at least two people with access to your accounts." : "One person can write an entry and add it to your accounts."}</p></div>
+        <Switch id="second-person" aria-describedby="second-person-note" checked={current.p_require_separate_approver} disabled={!isAdmin || update.isPending} onCheckedChange={(on) => void save({ p_require_separate_approver: on }, on ? "A second person must now approve entries" : "One person can now add entries")} />
+      </div>
+      <div className="mt-4 flex items-center gap-3 border-t border-border pt-4">
+        <IconTile icon={Banknote} hue="blue" />
+        <div className="min-w-0 flex-1"><p className="font-semibold">Currency</p><p className="text-sm text-muted-foreground">{currencyName(current.p_base_currency)}{counts.data && counts.data.all > 0 ? ". It can’t change now that your accounts have entries." : ""}</p></div>
+        {canChange && <Button size="sm" variant="outline" onClick={() => { setCode(current.p_base_currency); setDecimals(current.p_decimal_places); setProblem(null); setChanging(true); }}>Change</Button>}
+      </div>
+      {!changing && <div className="mt-3 empty:hidden"><Problem text={problem} /></div>}
+      {changing && (
+        <Dialog open onOpenChange={(open) => { if (!open && !update.isPending) setChanging(false); }}>
+          <DialogContent className="max-w-[calc(100%-2rem)] sm:max-w-md"><form className="space-y-4" onSubmit={submitCurrency}>
+            <DialogHeader><DialogTitle>Change the currency of your accounts</DialogTitle><DialogDescription>Invoices in any other currency stay out of your accounts. You can’t change this once there are entries.</DialogDescription></DialogHeader>
+            <FormField label="Currency" hint="Three letters, such as NGN.">{(id) => <Input id={id} required maxLength={3} value={code} onChange={(event) => { setCode(event.target.value); setProblem(null); }} className="uppercase" />}</FormField>
+            <FormField label="Numbers after the point">{(id) => <Select value={String(decimals)} onValueChange={(next) => setDecimals(Number(next))}><SelectTrigger id={id}><SelectValue /></SelectTrigger><SelectContent>{[0, 1, 2, 3, 4].map((count) => <SelectItem key={count} value={String(count)}>{count === 0 ? "None" : count}</SelectItem>)}</SelectContent></Select>}</FormField>
+            <Problem text={problem} />
+            <DialogFooter><Button type="button" variant="outline" disabled={update.isPending} onClick={() => setChanging(false)}>Cancel</Button><Button type="submit" disabled={update.isPending}>{update.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save currency</Button></DialogFooter>
+          </form></DialogContent>
+        </Dialog>
+      )}
+    </section>
   );
 }

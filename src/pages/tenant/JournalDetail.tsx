@@ -1,226 +1,159 @@
-import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, Clock3, Loader2, RotateCcw, Send, ShieldCheck, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowLeft, Check, Loader2, Pencil, Send, Undo2, X } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
+import { BLUE_PANEL, CARD, PageLoading, Problem } from "@/components/accounting/AccountingLook";
+import { LoadError } from "@/components/shared/LoadError";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
-import {
-  useAccountingJournal,
-  useAccountingPeriods,
-  useAccountingSettings,
-  useApproveJournal,
-  usePostJournal,
-  useRejectJournal,
-  useReverseJournal,
-  useSubmitJournal,
-} from "@/hooks/useAccountingOperations";
+import { useAccountingJournal, useAccountingPeriods, useAccountingSettings, useFinishJournal, useRejectJournal, useReverseJournal } from "@/hooks/useAccountingOperations";
 import { useChartOfAccounts } from "@/hooks/useAccountingChartOfAccounts";
+import { useEntryPeople } from "@/hooks/useLedger";
+import { dayWords, isoDay, openPeriodFor } from "@/lib/accounting/calendar";
 import { canManageAccounting } from "@/lib/accounting/chartOfAccounts";
+import { accountingProblem, auditReason, auditWords, ENTRY_STATUS, entryKind, entryReference, entryTitle, money, placesFor } from "@/lib/accounting/words";
 import type { AccountingJournalStatus } from "@/integrations/supabase/appSchema";
+import { cn } from "@/lib/utils";
 
-const statusClass: Record<AccountingJournalStatus, string> = {
-  draft: "bg-muted text-muted-foreground",
-  submitted: "bg-info/10 text-info",
-  approved: "bg-success/10 text-success",
-  rejected: "bg-destructive/10 text-destructive",
-  posted: "bg-primary/10 text-primary",
-  reversed: "bg-warning/10 text-warning",
-};
-type ConfirmAction = "submit" | "approve" | "post" | null;
-
-function dateLabel(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
-}
-function errorText(error: unknown) { return error instanceof Error ? error.message : "Please try again."; }
-function getActorLabel(id?: string | null) { return id || "Not recorded"; }
-function amountLabel(value: number | string | null | undefined) {
-  if (value === null || value === undefined) return "0";
-  return typeof value === "string" ? value : value.toLocaleString();
-}
+const ON_BLUE = "bg-white text-primary hover:bg-white/90 focus-visible:ring-white focus-visible:ring-offset-primary";
+const GLASS = "border border-white/40 bg-white/10 text-white hover:bg-white/20 hover:text-white focus-visible:ring-white focus-visible:ring-offset-primary";
 
 export default function JournalDetail() {
   const { journalId } = useParams<{ journalId: string }>();
-  const { companyId, roles, user } = useAuth();
-  const authorized = Boolean(companyId) && canManageAccounting(roles);
+  const { companyId, roles } = useAuth();
+  if (!companyId || !journalId || !canManageAccounting(roles)) return <Navigate to="/app/dashboard" replace />;
+  return <Entry key={`${companyId}:${journalId}`} companyId={companyId} journalId={journalId} />;
+}
+
+function Entry({ companyId, journalId }: { companyId: string; journalId: string }) {
+  const { user } = useAuth();
   const journalQuery = useAccountingJournal(journalId);
   const settingsQuery = useAccountingSettings();
   const periodsQuery = useAccountingPeriods();
-  const accountsQuery = useChartOfAccounts(authorized);
-  const submitMutation = useSubmitJournal();
-  const approveMutation = useApproveJournal();
-  const rejectMutation = useRejectJournal();
-  const postMutation = usePostJournal();
-  const reverseMutation = useReverseJournal();
+  const accountsQuery = useChartOfAccounts();
+  const nameOf = useEntryPeople();
+  const finish = useFinishJournal();
+  const reject = useRejectJournal();
+  const reverse = useReverseJournal();
+  const [asking, setAsking] = useState<"finish" | "reject" | "reverse" | null>(null);
+  const [reason, setReason] = useState("");
+  const [day, setDay] = useState(() => isoDay(new Date()));
+  const [problem, setProblem] = useState<string | null>(null);
+  const accounts = useMemo(() => new Map((accountsQuery.data ?? []).map((account) => [account.id, account])), [accountsQuery.data]);
+
+  const needed = [journalQuery, settingsQuery, periodsQuery, accountsQuery];
+  const back = <Button asChild variant="outline" size="sm" className="gap-1.5"><Link to="/app/accounting/journals"><ArrowLeft className="h-4 w-4" />All entries</Link></Button>;
   const detail = journalQuery.data?.journal.company_id === companyId ? journalQuery.data : undefined;
-  const journal = detail?.journal;
-  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [rejectReason, setRejectReason] = useState("");
-  const [reverseOpen, setReverseOpen] = useState(false);
-  const [reverseReason, setReverseReason] = useState("");
-  const [reversalDate, setReversalDate] = useState("");
-  const [reversalPeriodId, setReversalPeriodId] = useState("");
-  const [actionError, setActionError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setConfirmAction(null);
-    setRejectOpen(false);
-    setRejectReason("");
-    setReverseOpen(false);
-    setReverseReason("");
-    setReversalDate("");
-    setReversalPeriodId("");
-    setActionError(null);
-  }, [companyId, journalId]);
-
-  const accountMap = useMemo(() => new Map((accountsQuery.data ?? []).map((account) => [account.id, account])), [accountsQuery.data]);
-  const periods = periodsQuery.data ?? [];
-  const openPeriods = periods.filter((period) => period.status === "open");
-  const separateApprover = settingsQuery.data?.require_separate_approver ?? false;
-  const isPending = submitMutation.isPending || approveMutation.isPending || rejectMutation.isPending || postMutation.isPending || reverseMutation.isPending;
-  const date = reversalDate;
-  const eligibleReversalPeriods = openPeriods.filter((period) => date && date >= period.starts_on && date <= period.ends_on);
-
-  if (!authorized) return <Navigate to="/app/dashboard" replace />;
-  if (journalQuery.isLoading || settingsQuery.isLoading || periodsQuery.isLoading || accountsQuery.isLoading) {
-    return <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground" role="status"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading journal…</div>;
+  if (!detail) {
+    const missing = journalQuery.isSuccess || (journalQuery.isError && /not found/i.test(journalQuery.error.message));
+    return <div><PageHeader title="Journal entry" actions={back} /><div className="p-4 md:p-6"><div className={CARD}>{missing ? <p className="px-6 py-12 text-center text-sm font-semibold">This entry is not in your accounts.</p>
+      : needed.some((query) => query.isError) ? <LoadError subject="this entry" onRetry={() => needed.forEach((query) => void query.refetch())} retrying={needed.some((query) => query.isFetching)} /> : <PageLoading />}</div></div></div>;
   }
-  const readError = journalQuery.error ?? settingsQuery.error ?? periodsQuery.error ?? accountsQuery.error;
-  if (readError) return <div className="p-4 md:p-6"><Card className="space-y-3 p-5"><p className="font-semibold">Journal details could not be loaded</p><p className="text-sm text-destructive">{errorText(readError)}</p><Button variant="outline" onClick={() => { void journalQuery.refetch(); void settingsQuery.refetch(); void periodsQuery.refetch(); void accountsQuery.refetch(); }}>Try again</Button></Card></div>;
-  if (!journal || !detail) return <div className="p-4 md:p-6"><Card className="space-y-3 p-5"><p className="font-semibold">Journal not found in the active company.</p><Button asChild variant="link" className="px-0"><Link to="/app/accounting/journals">Back to journal entries</Link></Button></Card></div>;
+  if (needed.some((query) => query.isLoading)) return <PageLoading />;
 
-  const maySubmit = journal.status === "draft" || journal.status === "rejected";
-  const mayApprove = journal.status === "submitted" && !(separateApprover && (journal.created_by === user?.id || journal.submitted_by === user?.id));
-  const mayPost = journal.status === "approved" && !(separateApprover && journal.approved_by === user?.id);
-  const workflowBlocked = journal.status === "submitted" && separateApprover && (journal.created_by === user?.id || journal.submitted_by === user?.id)
-    ? "A different user must approve this journal."
-    : journal.status === "approved" && separateApprover && journal.approved_by === user?.id
-      ? "A different user must post this journal."
-      : null;
+  const { journal, lines, audit } = detail;
+  const { status } = journal;
+  // Without the settings we can't tell, so assume the stricter rule. The final say is never this page's.
+  const secondPerson = settingsQuery.data?.require_separate_approver ?? true;
+  const currency = journal.currency ?? settingsQuery.data?.base_currency ?? "NGN";
+  const places = placesFor(lines.flatMap((line) => [Number(line.debit), Number(line.credit)]), settingsQuery.data?.decimal_places ?? 2);
+  const cash = (value: number | string) => Number(value) ? money(Number(value), currency, places) : "";
+  const total = (side: "debit" | "credit") => lines.reduce((sum, line) => sum + Math.round(Number(line[side] || 0) * 10000), 0) / 10000;
+  const kind = entryKind(journal);
+  const title = entryTitle(journal.description);
+  const reference = entryReference(journal);
+  const mine = journal.created_by === user?.id || journal.submitted_by === user?.id;
+  const blocked = !secondPerson ? null
+    : status === "submitted" && mine ? "Someone else must approve this, because you wrote it."
+    : status === "approved" && journal.approved_by === user?.id ? "Someone else must add this to the accounts, because you approved it." : null;
+  const sentBackWhy = status === "rejected" ? audit.map((event) => event.action === "journal.rejected" ? auditReason(event) : null).find(Boolean) : null;
+  const undoneBy = kind === "undo" ? journal.reversal_of_journal_id : null;
+  const month = openPeriodFor(periodsQuery.data ?? [], day);
+  const busy = finish.isPending || reject.isPending || reverse.isPending;
+  const people = [["Written by", journal.created_by], ["Approved by", journal.approved_by], ["Added by", journal.posted_by]] as const;
 
-  const runConfirmAction = async () => {
-    if (!confirmAction || !journalId || isPending) return;
-    setActionError(null);
-    try {
-      if (confirmAction === "submit") {
-        await submitMutation.mutateAsync({ journalId });
-        toast.success("Journal submitted for approval");
-      } else if (confirmAction === "approve") {
-        await approveMutation.mutateAsync({ journalId });
-        toast.success("Journal approved");
-      } else {
-        await postMutation.mutateAsync({ journalId });
-        toast.success("Journal posted");
-      }
-      setConfirmAction(null);
-    } catch (error) {
-      setActionError(errorText(error));
-      toast.error("Journal action failed", { description: errorText(error) });
-    }
+  const steps: Partial<Record<AccountingJournalStatus, { button: string; title: string; note: string; done: string }>> = {
+    draft: secondPerson ? { button: "Send for approval", title: "Send this for approval?", note: "Someone else checks it. You can’t change it while it waits.", done: "Sent for approval" }
+      : { button: "Add to accounts", title: "Add this to your accounts?", note: "It counts in your figures straight away. It can’t be changed after that, only taken back out.", done: "Added to your accounts" },
+    submitted: secondPerson ? { button: "Approve", title: "Approve this entry?", note: "You have checked the accounts and amounts. Someone else then adds it to the accounts.", done: "Approved" }
+      : { button: "Approve and add", title: "Approve this and add it to your accounts?", note: "It counts in your figures straight away. It can’t be changed after that, only taken back out.", done: "Added to your accounts" },
+    approved: { button: "Add to accounts", title: "Add this to your accounts?", note: "It counts in your figures straight away. It can’t be changed after that, only taken back out.", done: "Added to your accounts" },
   };
-
-  const runReject = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (rejectMutation.isPending) return;
-    if (!journalId || rejectReason.trim().length < 3) {
-      setActionError("Provide a rejection reason of at least three characters.");
-      return;
-    }
-    setActionError(null);
-    try {
-      await rejectMutation.mutateAsync({ journalId, reason: rejectReason.trim() });
-      toast.success("Journal rejected");
-      setRejectOpen(false);
-      setRejectReason("");
-    } catch (error) {
-      setActionError(errorText(error));
-      toast.error("Journal could not be rejected", { description: errorText(error) });
-    }
+  if (status === "rejected") steps.rejected = { ...steps.draft!, button: secondPerson ? "Send again" : "Add to accounts" };
+  const next = steps[status];
+  const open = (what: typeof asking) => { setProblem(null); setReason(""); setDay(isoDay(new Date())); setAsking(what); };
+  const run = async (act: () => Promise<unknown>, done: string) => {
+    if (busy) return;
+    setProblem(null);
+    try { await act(); toast.success(done); setAsking(null); } catch (error) { setProblem(accountingProblem(error)); }
   };
-
-  const runReverse = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (reverseMutation.isPending) return;
-    if (!journalId || !reversalDate || !reversalPeriodId || reverseReason.trim().length < 3) {
-      setActionError("Choose a reversal date and open period, and provide a reason of at least three characters.");
-      return;
-    }
-    setActionError(null);
-    try {
-      await reverseMutation.mutateAsync({ journalId, p_reversal_date: reversalDate, p_period_id: reversalPeriodId, p_reason: reverseReason.trim() });
-      toast.success("Reversal journal created");
-      setReverseOpen(false);
-      setReverseReason("");
-    } catch (error) {
-      setActionError(errorText(error));
-      toast.error("Journal could not be reversed", { description: errorText(error) });
-    }
-  };
+  const why = reason.trim();
 
   return (
     <div>
-      <PageHeader
-        title={journal.description || "Journal entry"}
-        description={`${dateLabel(journal.journal_date)}${journal.reference ? ` · Ref ${journal.reference}` : ""}`}
-        actions={<><Badge variant="secondary" className={statusClass[journal.status]}>{journal.status}</Badge><Button asChild variant="outline" size="sm" className="gap-1.5"><Link to="/app/accounting/journals"><ArrowLeft className="h-4 w-4" />All journals</Link></Button></>}
-      />
-      <div className="space-y-5 p-4 md:p-6">
-        <Card className="flex flex-wrap items-center gap-2 p-4">
-          {journal.status === "draft" && <Button asChild variant="outline" size="sm" disabled={isPending}><Link to={`/app/accounting/journals/${journal.id}/edit`}>Edit draft</Link></Button>}
-          {maySubmit && <Button size="sm" disabled={isPending} onClick={() => setConfirmAction("submit")} className="gap-1.5"><Send className="h-4 w-4" />Submit</Button>}
-          {journal.status === "submitted" && <><Button size="sm" onClick={() => setConfirmAction("approve")} disabled={!mayApprove || isPending} className="gap-1.5"><Check className="h-4 w-4" />Approve</Button><Button size="sm" variant="outline" disabled={isPending} onClick={() => { setActionError(null); setRejectOpen(true); }}><X className="mr-1 h-4 w-4" />Reject</Button></>}
-          {journal.status === "approved" && <Button size="sm" onClick={() => setConfirmAction("post")} disabled={!mayPost || isPending} className="gap-1.5"><ShieldCheck className="h-4 w-4" />Post</Button>}
-          {journal.status === "posted" && <Button size="sm" variant="outline" disabled={isPending} onClick={() => { setActionError(null); setReversalDate(""); setReversalPeriodId(""); setReverseOpen(true); }} className="gap-1.5"><RotateCcw className="h-4 w-4" />Reverse</Button>}
-          {workflowBlocked && <p className="w-full text-xs text-warning" role="status">{workflowBlocked}</p>}
-        </Card>
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(260px,0.7fr)]">
-          <Card className="overflow-hidden">
-            <div className="border-b border-border p-4"><h2 className="text-sm font-semibold">Journal lines</h2><p className="mt-1 text-xs text-muted-foreground">Period {periods.find((period) => period.id === journal.period_id)?.name ?? journal.period_id} · {journal.currency ?? settingsQuery.data?.base_currency ?? "—"}</p></div>
-            <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm"><thead className="border-b border-border bg-muted/30 text-left text-xs uppercase text-muted-foreground"><tr><th className="px-4 py-3">Account</th><th className="px-4 py-3">Description</th><th className="px-4 py-3 text-right">Debit</th><th className="px-4 py-3 text-right">Credit</th></tr></thead><tbody>{detail.lines.map((line, index) => {const account = accountMap.get(line.account_id); return <tr key={line.id ?? `${line.account_id}-${index}`} className="border-b border-border last:border-0"><td className="px-4 py-3"><span className="font-mono text-xs">{account?.account_code ?? line.account_id}</span><span className="ml-2">{account?.account_name ?? "Account unavailable"}</span></td><td className="px-4 py-3 text-muted-foreground">{line.description || "—"}</td><td className="px-4 py-3 text-right tabular-nums">{amountLabel(line.debit)}</td><td className="px-4 py-3 text-right tabular-nums">{amountLabel(line.credit)}</td></tr>;})}</tbody></table></div>
-          </Card>
-          <Card className="p-4">
-            <h2 className="text-sm font-semibold">Workflow details</h2>
-            <dl className="mt-3 divide-y divide-border text-sm">
-              <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Reference</dt><dd className="text-right">{journal.reference || "—"}</dd></div>
-              <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Created by</dt><dd className="max-w-[65%] truncate text-right">{getActorLabel(journal.created_by)}</dd></div>
-              <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Submitted by</dt><dd className="max-w-[65%] truncate text-right">{getActorLabel(journal.submitted_by)}</dd></div>
-              <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Approved by</dt><dd className="max-w-[65%] truncate text-right">{getActorLabel(journal.approved_by)}</dd></div>
-              <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Rejected by</dt><dd className="max-w-[65%] truncate text-right">{getActorLabel(journal.rejected_by)}</dd></div>
-              <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Posted by</dt><dd className="max-w-[65%] truncate text-right">{getActorLabel(journal.posted_by)}</dd></div>
-              <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Posted at</dt><dd className="text-right">{dateLabel(journal.posted_at)}</dd></div>
-              {journal.reversal_of_journal_id && <div className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">Reversal of</dt><dd className="max-w-[65%] truncate text-right">{journal.reversal_of_journal_id}</dd></div>}
-            </dl>
-          </Card>
-        </div>
+      <PageHeader title={title} description={[journal.journal_number, reference && `Reference ${reference}`].filter(Boolean).join(" · ") || undefined} actions={back} />
+      <div className="space-y-4 p-4 md:p-6">
+        <section aria-label="Where this entry stands" className={cn(BLUE_PANEL, "flex flex-wrap items-center gap-x-8 gap-y-4")}>
+          <div className="min-w-0"><p className="text-sm text-white/90">{dayWords(journal.journal_date)}</p><p className="text-3xl font-semibold tabular-nums">{money(total("debit"), currency, places)}</p></div>
+          <div className="min-w-0 flex-1 basis-60 text-sm"><p className="text-base font-semibold">{ENTRY_STATUS[status].label}</p>
+            <p className="text-white/90">{blocked ?? (sentBackWhy ? `Why: ${sentBackWhy}` : status === "draft" ? "It doesn’t count in your figures yet." : status === "submitted" ? "Check the accounts and amounts below." : status === "approved" ? "One step left: add it to your accounts." : status === "rejected" ? "It doesn’t count in your figures." : status === "reversed" ? "Another entry undid it, so together they come to nothing." : kind === "invoice" ? "Added by itself when the invoice was signed." : kind === "payment" ? "Added by itself from the payment." : "It counts in your figures.")}</p></div>
+          <div className="flex flex-wrap gap-2">
+            {status === "draft" && <Button asChild size="sm" className={cn(GLASS, "gap-1.5")}><Link to={`/app/accounting/journals/${journal.id}/edit`}><Pencil className="h-4 w-4" />Change</Link></Button>}
+            {status === "rejected" && <Button asChild size="sm" className={GLASS}><Link to={`/app/accounting/journals/new?copy=${journal.id}`}>Make a corrected copy</Link></Button>}
+            {status === "submitted" && <Button size="sm" className={cn(GLASS, "gap-1.5")} disabled={busy} onClick={() => open("reject")}><X className="h-4 w-4" />Send back</Button>}
+            {next && <Button size="sm" className={cn(ON_BLUE, "gap-1.5")} disabled={busy || Boolean(blocked)} onClick={() => open("finish")}>{status === "draft" && secondPerson ? <Send className="h-4 w-4" /> : <Check className="h-4 w-4" />}{next.button}</Button>}
+            {kind === "invoice" && journal.source_record_id && <Button asChild size="sm" className={GLASS}><Link to={`/app/invoices/${journal.source_record_id}`}>Open the invoice</Link></Button>}
+            {undoneBy && <Button asChild size="sm" className={GLASS}><Link to={`/app/accounting/journals/${undoneBy}`}>See the entry it undid</Link></Button>}
+            {status === "posted" && kind !== "year-end" && <Button size="sm" className={cn(GLASS, "gap-1.5")} disabled={busy} onClick={() => open("reverse")}><Undo2 className="h-4 w-4" />Take it back out</Button>}
+          </div>
+        </section>
 
-        <Card className="overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-border p-4"><Clock3 className="h-4 w-4 text-muted-foreground" /><div><h2 className="text-sm font-semibold">Activity history</h2><p className="mt-1 text-xs text-muted-foreground">Recorded Accounting audit events for this journal.</p></div></div>
-          {detail.auditError ? <p className="px-4 py-3 text-sm text-warning" role="status">Audit history is unavailable: {detail.auditError.message}</p> : detail.audit.length === 0 ? <p className="px-4 py-6 text-center text-sm text-muted-foreground">No audit events are available for this journal.</p> : <div className="divide-y divide-border">{detail.audit.map((entry, index) => <div key={entry.id ?? `${entry.created_at}-${index}`} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3 text-sm"><div><p className="font-medium">{entry.action ?? entry.entity_type ?? "Accounting event"}</p>{entry.details && <p className="mt-1 text-xs text-muted-foreground">{typeof entry.details === "string" ? entry.details : JSON.stringify(entry.details)}</p>}</div><div className="text-right text-xs text-muted-foreground"><p>{dateLabel(entry.created_at)}</p><p>{entry.actor_id || "System"}</p></div></div>)}</div>}
-        </Card>
-        {actionError && <p className="text-sm text-destructive" role="alert">{actionError}</p>}
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
+          <section aria-label="The two sides" className={cn(CARD, "overflow-x-auto")}>
+            <table className="w-full min-w-[520px] text-sm">
+              <thead className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground"><tr><th scope="col" className="px-5 py-2.5 font-medium">Account</th><th scope="col" className="px-3 py-2.5 text-right font-medium">Debit</th><th scope="col" className="px-5 py-2.5 text-right font-medium">Credit</th></tr></thead>
+              <tbody>{lines.slice().sort((a, b) => (a.line_number ?? 0) - (b.line_number ?? 0)).map((line, index) => { const account = accounts.get(line.account_id); const note = entryTitle(line.description ?? ""); return (
+                <tr key={line.id ?? index} className="border-b border-border/70 last:border-0"><td className="px-5 py-3"><span className="font-semibold">{account?.account_name ?? "Account not found"}</span> <span className="text-muted-foreground">{account?.account_code}</span>{line.description && note !== title && <span className="block text-muted-foreground">{note}</span>}</td><td className="px-3 py-3 text-right tabular-nums">{cash(line.debit)}</td><td className="px-5 py-3 text-right tabular-nums">{cash(line.credit)}</td></tr>
+              ); })}</tbody>
+              <tfoot className="border-t border-border bg-muted/50 font-semibold"><tr><td className="px-5 py-2.5">Total</td><td className="px-3 py-2.5 text-right tabular-nums">{cash(total("debit"))}</td><td className="px-5 py-2.5 text-right tabular-nums">{cash(total("credit"))}</td></tr></tfoot>
+            </table>
+          </section>
+          <section aria-labelledby="entry-history" className={cn(CARD, "p-5 text-sm")}>
+            <h2 id="entry-history" className="font-semibold">What happened</h2>
+            {people.some(([, id]) => nameOf(id)) && <dl className="mt-3 space-y-1.5 border-b border-border pb-3">{people.map(([label, id]) => { const name = nameOf(id); return name && <div key={label} className="flex justify-between gap-3"><dt className="text-muted-foreground">{label}</dt><dd className="truncate font-medium">{name === "you" ? "You" : name}</dd></div>; })}</dl>}
+            {detail.auditError ? <p className="mt-3 text-muted-foreground">The history couldn’t be loaded. Refresh the page to try again.</p> : audit.length === 0 ? <p className="mt-3 text-muted-foreground">Nothing recorded yet.</p> : (
+              <ol className="mt-3 space-y-3">{audit.map((event, index) => { const said = auditReason(event); return <li key={event.id ?? index} className="flex gap-2.5"><i aria-hidden className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" /><span><span className="block font-medium">{auditWords(event)}</span>{said && <span className="block">“{said}”</span>}{event.created_at && <span className="block text-muted-foreground">{new Date(event.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span>}</span></li>; })}</ol>
+            )}
+          </section>
+        </div>
       </div>
 
-      <AlertDialog open={Boolean(confirmAction)} onOpenChange={(open) => !open && setConfirmAction(null)}>
-        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmAction === "submit" ? "Submit journal for approval?" : confirmAction === "approve" ? "Approve this journal?" : "Post this journal?"}</AlertDialogTitle><AlertDialogDescription>{confirmAction === "post" ? "Posting records this journal in the ledger. Posted journals cannot be edited; corrections require a reversal." : confirmAction === "approve" ? "Approval confirms this journal is ready to post. The server enforces any separate-approver requirement." : "This moves the journal into the approval workflow."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel><AlertDialogAction disabled={isPending} onClick={(event) => { event.preventDefault(); void runConfirmAction(); }}>{isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Confirm</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
-      </AlertDialog>
-
-      <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>
-        <DialogContent><DialogHeader><DialogTitle>Reject journal</DialogTitle><DialogDescription>Provide a reason so the submitter knows what needs attention.</DialogDescription></DialogHeader><form onSubmit={runReject} className="space-y-4"><div className="space-y-2"><Label htmlFor="reject-reason">Rejection reason</Label><Textarea id="reject-reason" minLength={3} value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} required /></div>{actionError && <p className="text-sm text-destructive" role="alert">{actionError}</p>}<DialogFooter><Button type="button" variant="outline" onClick={() => setRejectOpen(false)}>Cancel</Button><Button type="submit" disabled={rejectMutation.isPending}>{rejectMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Reject journal</Button></DialogFooter></form></DialogContent>
-      </Dialog>
-
-      <Dialog open={reverseOpen} onOpenChange={setReverseOpen}>
-        <DialogContent><DialogHeader><DialogTitle>Reverse posted journal</DialogTitle><DialogDescription>The original journal remains unchanged. A new offsetting journal is created in the selected open period.</DialogDescription></DialogHeader><form onSubmit={runReverse} className="space-y-4"><div className="grid gap-3 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="reversal-date">Reversal date</Label><Input id="reversal-date" type="date" value={reversalDate} onChange={(event) => { setReversalDate(event.target.value); setReversalPeriodId(""); }} required /></div><div className="space-y-2"><Label>Open period</Label><Select value={reversalPeriodId} onValueChange={setReversalPeriodId}><SelectTrigger aria-label="Reversal period"><SelectValue placeholder="Choose a period" /></SelectTrigger><SelectContent>{eligibleReversalPeriods.map((period) => <SelectItem key={period.id} value={period.id}>{period.name} · {period.starts_on} to {period.ends_on}</SelectItem>)}</SelectContent></Select></div></div><div className="space-y-2"><Label htmlFor="reversal-reason">Reason</Label><Textarea id="reversal-reason" minLength={3} value={reverseReason} onChange={(event) => setReverseReason(event.target.value)} required /></div>{actionError && <p className="text-sm text-destructive" role="alert">{actionError}</p>}<DialogFooter><Button type="button" variant="outline" onClick={() => setReverseOpen(false)}>Cancel</Button><Button type="submit" disabled={reverseMutation.isPending || eligibleReversalPeriods.length === 0}>{reverseMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Create reversal</Button></DialogFooter></form></DialogContent>
+      <Dialog open={asking !== null} onOpenChange={(isOpen) => { if (!isOpen && !busy) setAsking(null); }}>
+        <DialogContent className="max-w-[calc(100%-2rem)] sm:max-w-md">
+          {asking === "finish" && next && <>
+            <DialogHeader><DialogTitle>{next.title}</DialogTitle><DialogDescription>{next.note}</DialogDescription></DialogHeader>
+            <Problem text={problem} />
+            <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setAsking(null)}>Not yet</Button><Button disabled={busy} onClick={() => void run(() => finish.mutateAsync({ journalId, status, secondPerson }), next.done)}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Yes, {next.button.toLowerCase()}</Button></DialogFooter>
+          </>}
+          {asking === "reject" && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (why.length < 3) { setProblem("Say why in a few words."); return; } void run(() => reject.mutateAsync({ journalId, reason: why }), "Sent back"); }}>
+            <DialogHeader><DialogTitle>Send this entry back?</DialogTitle><DialogDescription>Say what is wrong, so the person who wrote it knows what to fix.</DialogDescription></DialogHeader>
+            <div className="space-y-1.5"><Label htmlFor="entry-reason">What is wrong?</Label><Textarea id="entry-reason" value={reason} onChange={(event) => setReason(event.target.value)} required /></div>
+            <Problem text={problem} />
+            <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Send it back</Button></DialogFooter>
+          </form>}
+          {asking === "reverse" && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!month.period) return; if (why.length < 3) { setProblem("Say why in a few words."); return; } const periodId = month.period.id; void run(() => reverse.mutateAsync({ journalId, p_reversal_date: day, p_period_id: periodId, p_reason: why }), "Taken back out of your accounts"); }}>
+            <DialogHeader><DialogTitle>Take this back out of your accounts?</DialogTitle><DialogDescription>We add an opposite entry that cancels it. Both stay in your records.{kind === "invoice" || kind === "payment" ? " The invoice itself does not change." : ""}</DialogDescription></DialogHeader>
+            <div className="space-y-1.5"><Label htmlFor="undo-day">Date it is taken out</Label><Input id="undo-day" type="date" required value={day} onChange={(event) => setDay(event.target.value)} />{month.problem && <p className="text-sm text-destructive">{month.problem}</p>}</div>
+            <div className="space-y-1.5"><Label htmlFor="entry-reason">Why?</Label><Textarea id="entry-reason" value={reason} onChange={(event) => setReason(event.target.value)} required /></div>
+            <Problem text={problem} />
+            <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(null)}>Cancel</Button><Button type="submit" disabled={busy || !month.period}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Take it back out</Button></DialogFooter>
+          </form>}
+        </DialogContent>
       </Dialog>
     </div>
   );

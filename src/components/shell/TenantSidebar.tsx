@@ -125,8 +125,9 @@ export function TenantSidebar() {
     ...(canAccessAccounting && accountingOn ? [{
       title: "Accounting",
       items: [
+        { title: "Overview", url: "/app/accounting", icon: LayoutDashboard, tone: TONES.blue, end: true },
         { title: "Waiting list", url: "/app/accounting/waiting", icon: Hourglass, tone: TONES.amber },
-        { title: "Chart of Accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen, tone: TONES.violet },
+        { title: "Chart of accounts", url: "/app/accounting/chart-of-accounts", icon: BookOpen, tone: TONES.violet },
         { title: "Journal entries", url: "/app/accounting/journals", icon: BookOpenCheck, tone: TONES.green },
         { title: "Financial reports", url: "/app/accounting/reports", icon: PieChart, tone: TONES.cyan },
         { title: "Accounting setup", url: "/app/accounting/setup", icon: Landmark, tone: TONES.rose },
@@ -150,7 +151,7 @@ export function TenantSidebar() {
     })).filter((folder) => folder.items.length > 0);
 
   // Accounting starts closed so Sales and Invoicing fit on one screen.
-  const isOpen = (folder: Folder) => collapsed || Boolean(term) || (folderState[folder.title] ?? (folder.title !== "Accounting" || folder.items.some(isActive)));
+  const isOpen = (folder: Folder) => collapsed || Boolean(term) || (folderState[folder.title] ?? (folder.title !== "Accounting" || pathname.startsWith("/app/accounting")));
   const setFolder = (title: string, open: boolean) => {
     const next = { ...folderState, [title]: open };
     setFolderState(next);

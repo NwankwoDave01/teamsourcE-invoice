@@ -23,6 +23,8 @@ global.ResizeObserver = class ResizeObserver {
   disconnect() {}
 };
 
+window.HTMLElement.prototype.scrollIntoView = vi.fn();
+
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
@@ -43,6 +45,8 @@ let latestQueryClient: QueryClient;
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: mocks.from, rpc: mocks.rpc } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => mocks.auth }));
+vi.mock("@/hooks/useLedger", () => ({ useLedger: () => ({ data: undefined, isError: false, refetch: vi.fn() }) }));
+vi.mock("@/hooks/useAccountingOperations", () => ({ useAccountingSettings: () => ({ data: null }) }));
 vi.mock("@/hooks/useAccountingChartOfAccounts", () => ({
   useChartOfAccounts: mocks.useChartOfAccounts,
   useCreateChartAccount: () => mocks.create,
@@ -264,12 +268,10 @@ describe("Chart of Accounts interface", () => {
       />,
     );
 
-    expect(screen.getByText("1000")).toBeInTheDocument();
-    expect(screen.getByText("Asset")).toBeInTheDocument();
-    expect(screen.getByText("debit")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: /account code/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Account type" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Normal balance" })).not.toBeInTheDocument();
+    expect(screen.getByText(/1000 · What you own/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Code")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("What is it for?")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Normal balance")).not.toBeInTheDocument();
   });
 
   it("shows required-field validation before attempting account creation", async () => {
@@ -287,12 +289,38 @@ describe("Chart of Accounts interface", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
     expect(await screen.findByText("Account code is required.")).toBeInTheDocument();
     expect(screen.getByText("Account name is required.")).toBeInTheDocument();
     expect(screen.getByText("Choose a valid account type.")).toBeInTheDocument();
-    expect(screen.getByText("Choose a valid normal balance.")).toBeInTheDocument();
     expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it("fills in the code and the usual side from the kind of account", async () => {
+    const onCreate = vi.fn().mockResolvedValue("new");
+    const onOpenChange = vi.fn();
+    render(<AccountFormDialog open mode="create" accounts={[{ ...account, account_code: "5900", account_type: "expense" }]} companyId="company-1" isPending={false} onOpenChange={onOpenChange} onCreate={onCreate} onUpdate={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Fuel" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "What is it for?" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: /Money spent/ }));
+    expect(screen.getByLabelText("Code")).toHaveValue("5910");
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ account_code: "5910", account_type: "expense", normal_balance: "debit", allow_manual_posting: true, is_control_account: false })));
+  });
+
+  it("lets nobody switch off an account TS360 writes to, but lets them switch it on", async () => {
+    const menu = async (row: typeof account) => {
+      cleanup();
+      mocks.query.data = [row];
+      renderPage();
+      fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Cash" }), { key: "Enter" });
+      return (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    };
+    expect(await menu({ ...account, is_control_account: true })).toEqual(["Edit"]);
+    expect(await menu(account)).toEqual(["Edit", "Switch off"]);
+    expect(await menu({ ...account, is_control_account: true, is_active: false })).toEqual(["Edit", "Switch on"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Switch on" }));
+    await waitFor(() => expect(mocks.update.mutateAsync).toHaveBeenCalledWith({ accountId: "account-1", input: expect.objectContaining({ is_active: true, is_control_account: true }) }));
   });
 
   it("renders database-backed loading, error, and empty states", async () => {
@@ -304,9 +332,10 @@ describe("Chart of Accounts interface", () => {
     mocks.query.isLoading = false;
     mocks.query.isError = true;
     mocks.query.error = new Error("Request failed");
+    mocks.query.data = undefined as never;
     renderPage();
-    expect(screen.getByText("Accounts could not be loaded")).toBeInTheDocument();
-    expect(screen.getByText("Request failed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("your accounts");
+    expect(screen.queryByText("Request failed")).not.toBeInTheDocument();
     cleanup();
 
     mocks.query.isError = false;
@@ -314,7 +343,6 @@ describe("Chart of Accounts interface", () => {
     mocks.query.data = [];
     renderPage();
     expect(screen.getByText("No accounts yet")).toBeInTheDocument();
-    expect(screen.getByText("Total accounts")).toBeInTheDocument();
   });
 
   it("redirects roles without Accounting permission", async () => {

@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import {
-  approveJournal,
+  addYear,
   closeFiscalYear,
-  createAccountingPeriod,
-  createFiscalYear,
   createJournal,
+  finishJournal,
   getAccountingAudit,
   getAccountingJournals,
   getAccountingJournal,
@@ -14,17 +13,18 @@ import {
   getAccountingSettings,
   getActivePostableAccounts,
   getFiscalYears,
-  postJournal,
+  getJournalCounts,
   rejectJournal,
   reverseJournal,
   setAccountingPeriodStatus,
-  submitJournal,
   updateAccountingSettings,
   updateDraftJournal,
   type JournalDraft,
   type JournalListFilters,
   type SettingsUpdate,
 } from "@/lib/accounting/operations";
+import type { YearPlan } from "@/lib/accounting/calendar";
+import type { AccountingJournalStatus } from "@/integrations/supabase/appSchema";
 
 const setupKey = (name: string, companyId: string | null) => ["accounting", name, companyId] as const;
 export const journalListKey = (companyId: string | null) => ["accounting-journals", companyId] as const;
@@ -69,6 +69,15 @@ export function useAccountingJournals(filters: JournalListFilters) {
   });
 }
 
+export function useJournalCounts() {
+  const { companyId, roles } = useAuth();
+  return useQuery({
+    queryKey: [...journalListKey(companyId), "counts"],
+    enabled: Boolean(companyId) && isAllowed(roles),
+    queryFn: () => getJournalCounts(companyId as string),
+  });
+}
+
 export function useAccountingJournal(journalId: string | undefined) {
   const { companyId, roles } = useAuth();
   return useQuery({
@@ -96,6 +105,8 @@ const invalidateSetup = (queryClient: ReturnType<typeof useQueryClient>, company
 };
 const invalidateJournals = (queryClient: ReturnType<typeof useQueryClient>, companyId: string | null, journalId?: string) => {
   void queryClient.invalidateQueries({ queryKey: journalListKey(companyId) });
+  void queryClient.invalidateQueries({ queryKey: setupKey("ledger", companyId) });
+  void queryClient.invalidateQueries({ queryKey: ["accounting-report"] });
   if (journalId) void queryClient.invalidateQueries({ queryKey: journalDetailKey(companyId, journalId) });
 };
 
@@ -108,12 +119,13 @@ export function useUpdateAccountingSettings() {
   });
 }
 
-export function useCreateFiscalYear() {
+export function useAddYear() {
   const { companyId, roles } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { p_name: string; p_starts_on: string; p_ends_on: string }) => createFiscalYear(requireCompany(companyId, roles), input),
-    onSuccess: () => invalidateSetup(queryClient, companyId, ["fiscal-years", "periods"]),
+    mutationFn: (plan: YearPlan) => addYear(requireCompany(companyId, roles), plan),
+    // A year that was only half added must show, so the rest can be added.
+    onSettled: () => invalidateSetup(queryClient, companyId, ["fiscal-years", "periods"]),
   });
 }
 
@@ -122,16 +134,7 @@ export function useCloseFiscalYear() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (fiscalYearId: string) => closeFiscalYear(requireCompany(companyId, roles), fiscalYearId),
-    onSuccess: () => invalidateSetup(queryClient, companyId, ["fiscal-years"]),
-  });
-}
-
-export function useCreateAccountingPeriod() {
-  const { companyId, roles } = useAuth();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { p_fiscal_year_id: string; p_name: string; p_starts_on: string; p_ends_on: string }) => createAccountingPeriod(requireCompany(companyId, roles), input),
-    onSuccess: () => invalidateSetup(queryClient, companyId, ["periods"]),
+    onSuccess: () => { invalidateSetup(queryClient, companyId, ["fiscal-years"]); invalidateJournals(queryClient, companyId); },
   });
 }
 
@@ -141,6 +144,17 @@ export function useSetAccountingPeriodStatus() {
   return useMutation({
     mutationFn: ({ periodId, status }: { periodId: string; status: Parameters<typeof setAccountingPeriodStatus>[2] }) => setAccountingPeriodStatus(requireCompany(companyId, roles), periodId, status),
     onSuccess: () => invalidateSetup(queryClient, companyId, ["periods"]),
+  });
+}
+
+/** Moves an entry as far as it can go. Whatever step fails, the entry itself is refreshed so the page shows where it stands. */
+export function useFinishJournal() {
+  const { companyId, roles } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ journalId, status, secondPerson }: { journalId: string; status: AccountingJournalStatus; secondPerson: boolean }) =>
+      finishJournal(requireCompany(companyId, roles), journalId, status, secondPerson),
+    onSettled: (_result, _error, { journalId }) => invalidateJournals(queryClient, companyId, journalId),
   });
 }
 
@@ -169,17 +183,8 @@ export function useCreateJournal() {
 export function useUpdateDraftJournal() {
   return useJournalMutation<{ journalId: string; draft: JournalDraft }>((companyId, input) => updateDraftJournal(companyId, input.journalId, input.draft));
 }
-export function useSubmitJournal() {
-  return useJournalMutation<{ journalId: string }>((companyId, input) => submitJournal(companyId, input.journalId));
-}
-export function useApproveJournal() {
-  return useJournalMutation<{ journalId: string }>((companyId, input) => approveJournal(companyId, input.journalId));
-}
 export function useRejectJournal() {
   return useJournalMutation<{ journalId: string; reason: string }>((companyId, input) => rejectJournal(companyId, input.journalId, input.reason));
-}
-export function usePostJournal() {
-  return useJournalMutation<{ journalId: string }>((companyId, input) => postJournal(companyId, input.journalId));
 }
 export function useReverseJournal() {
   return useJournalMutation<{ journalId: string; p_reversal_date: string; p_period_id: string; p_reason: string }>((companyId, input) => reverseJournal(companyId, input.journalId, {
