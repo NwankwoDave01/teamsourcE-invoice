@@ -42,9 +42,14 @@ export function nextRenewal(renewsOn: string | null, months: number, now = new D
   return new Date(Date.UTC(year, month - 1 + months, Math.min(day, last))).toISOString().slice(0, 10);
 }
 
+/** What a payment was for. */
+export type PaymentTerm = "month" | "year" | "first";
+const TERMS: Record<PaymentTerm, string> = { month: "one month", year: "one year", first: "set-up and first year" };
+export const paymentWords = (payment: { plan: "basic" | "pro"; term: PaymentTerm | null }) => `${payment.plan === "pro" ? "Pro" : "Basic"}${payment.term ? `, ${TERMS[payment.term]}` : ""}`;
+
 const REFUSALS = [
   "Only a company administrator can start the trial", "This company already has Pro", "The free trial has already been used", "Only the software owner can do this",
-  "Choose a date that has not passed", "The payment date cannot be in the future",
+  "Choose a date that has not passed", "The payment date cannot be in the future", "Enter a full email address", "Enter their name", "This email is already on the list", "The last super admin cannot be removed",
 ];
 /** Plain words for a refusal. Anything unexpected never shows its technical text. */
 export function planError(error: unknown) {

@@ -20,11 +20,11 @@ INSERT INTO public.company_members (company_id, user_id, status) VALUES
 INSERT INTO public.user_roles (user_id, company_id, role) VALUES
   ('00000000-0000-0000-0000-000000000801', '00000000-0000-0000-0000-0000000005c1', 'company_admin'),
   ('00000000-0000-0000-0000-000000000802', '00000000-0000-0000-0000-0000000005c1', 'staff_user'),
-  ('00000000-0000-0000-0000-000000000803', '00000000-0000-0000-0000-0000000005c2', 'company_admin'),
-  ('00000000-0000-0000-0000-000000000804', NULL, 'super_admin');
+  ('00000000-0000-0000-0000-000000000803', '00000000-0000-0000-0000-0000000005c2', 'company_admin');
+INSERT INTO public.software_owners (email, user_id, joined_at) VALUES ('plan4@example.invalid', '00000000-0000-0000-0000-000000000804', now());
 
 CREATE FUNCTION pg_temp.act(_n integer) RETURNS void LANGUAGE sql AS $$
-  SELECT set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'aal', 'aal1',
+  SELECT set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'aal', CASE WHEN _n = 4 THEN 'aal2' ELSE 'aal1' END,
     'sub', '00000000-0000-0000-0000-00000000080' || _n, 'session_id', '00000000-0000-0000-0000-00000000090' || _n)::text, true);
 $$;
 CREATE FUNCTION pg_temp.a() RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT '00000000-0000-0000-0000-0000000005c1'::uuid $$;
@@ -86,7 +86,7 @@ SELECT extensions.is(pg_temp.try_as_user(format('INSERT INTO public.plan_payment
 SELECT extensions.throws_ok(format('SELECT public.owner_set_company_plan(%L, ''pro'')', pg_temp.a()), '42501', NULL, 'an administrator cannot use the owner''s controls');
 SELECT extensions.throws_ok(format('SELECT public.owner_record_plan_payment(gen_random_uuid(), %L, ''pro'', 1, current_date, current_date + 5)', pg_temp.a()), '42501', NULL, 'an administrator cannot use the owner''s payment form');
 SELECT extensions.throws_ok('SELECT public.owner_save_plan_prices(0, 0, 0, 0, true)', '42501', NULL, 'an administrator cannot change prices');
-SELECT extensions.is(pg_temp.count_as_user('company_plans'), 0, 'an administrator cannot read the plan list');
+SELECT extensions.is(pg_temp.try_as_user('SELECT count(*) FROM public.company_plans'), '42501', 'an administrator cannot read the plan list');
 SELECT extensions.is(pg_temp.try_as_user('SELECT private.company_has_pro(gen_random_uuid())'), '42501', 'the plan check itself is private');
 SELECT pg_temp.act(3);
 SELECT extensions.throws_ok(format('SELECT public.company_plan_state(%L)', pg_temp.a()), '42501', NULL, 'another company''s plan is private');

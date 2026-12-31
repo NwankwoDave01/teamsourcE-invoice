@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import type { CompanyPlanRow, PlanPaymentRow, PlanPricesRow } from "@/integrations/supabase/appSchema";
+import type { PlanPricesRow } from "@/integrations/supabase/appSchema";
 import type { PlanState } from "@/lib/plan";
 
 /** Until the plans update is live there is nothing to limit, so every company keeps everything. */
@@ -49,61 +49,5 @@ export function usePlanPrices() {
       if (error) throw error;
       return data;
     },
-  });
-}
-
-/** Every company’s plan. Only the software owner gets any rows. */
-export function useAllPlans() {
-  return useQuery({
-    queryKey: ["all_plans"],
-    queryFn: async (): Promise<Map<string, CompanyPlanRow>> => {
-      const { data, error } = await supabase.from("company_plans").select("company_id,plan,renews_on,trial_started_at,trial_ends_at,chosen_at,updated_at");
-      if (error) throw error;
-      return new Map((data ?? []).map((row) => [row.company_id, row]));
-    },
-  });
-}
-
-export function useCompanyPlanPayments(companyId: string) {
-  return useQuery({
-    queryKey: ["all_plans", "payments", companyId],
-    queryFn: async (): Promise<PlanPaymentRow[]> => {
-      const { data, error } = await supabase.from("plan_payments").select("id,company_id,plan,amount,paid_on,covers_until,note")
-        .eq("company_id", companyId).order("paid_on", { ascending: false }).order("created_at", { ascending: false }).limit(5);
-      if (error) throw error;
-      return data ?? [];
-    },
-  });
-}
-
-export type PlanChange =
-  | { kind: "set"; companyId: string; plan: "basic" | "pro" | "trial"; renewsOn: string | null }
-  | { kind: "payment"; id: string; companyId: string; plan: "basic" | "pro"; amount: number; paidOn: string; coversUntil: string; note: string };
-
-export function useChangePlan() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (change: PlanChange) => {
-      const { error } = change.kind === "set"
-        ? await supabase.rpc("owner_set_company_plan", { p_company_id: change.companyId, p_plan: change.plan, p_renews_on: change.renewsOn })
-        : await supabase.rpc("owner_record_plan_payment", {
-          p_id: change.id, p_company_id: change.companyId, p_plan: change.plan, p_amount: change.amount, p_paid_on: change.paidOn, p_covers_until: change.coversUntil, p_note: change.note || null,
-        });
-      if (error) throw error;
-    },
-    onSettled: () => Promise.all([queryClient.invalidateQueries({ queryKey: ["all_plans"] }), queryClient.invalidateQueries({ queryKey: ["plan"] })]),
-  });
-}
-
-export function useSavePlanPrices() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (prices: PlanPricesRow) => {
-      const { error } = await supabase.rpc("owner_save_plan_prices", {
-        p_basic_setup: prices.basic_setup, p_basic_year: prices.basic_year, p_pro_month: prices.pro_month, p_pro_year: prices.pro_year, p_shown: prices.shown_to_customers,
-      });
-      if (error) throw error;
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["plan-prices"] }),
   });
 }

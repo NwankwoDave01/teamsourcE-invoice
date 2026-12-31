@@ -39,3 +39,5 @@
 - On Basic, keep Sales, Accounting and their setup in sight: mark them with ProTag and open ProShowcase, never the real page and never an empty gap. Add new Pro pages to src/lib/proFeatures.ts and behind PlanGate.
 - The gear opens Setup (src/lib/crm/setupCatalog.ts) in the same arrangement on both plans. On Basic only items marked `basic` open; the rest show locked.
 - Work out the invoice reports only in src/lib/invoiceReports.ts: signed Naira invoices, with credit notes taken off.
+- The super admin dashboard is a separate app (src/OwnerApp.tsx) opened only on its own address; never link to it or show owner controls in the customer app. Who may use it is the software_owners list, not a company role, and every read or change goes through owner_* functions that require the phone code and return counts, never what is inside an invoice, customer or account.
+- The server accepts the dashboard's address only from the deployment setting ADMIN_SITE_URL. Resetting a lost phone always needs two super admins other than that person; show its button only when it can work.

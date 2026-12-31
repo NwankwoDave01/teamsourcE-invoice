@@ -64,9 +64,10 @@ function makeQuery(table: string) {
 
   const resolve = (terminal: "then" | "single" | "maybeSingle" = "then") => {
     const db = mocks.db;
-    if (table === "user_roles") {
+    if (table === "software_owners") {
       if (filters.user_id) return { data: db.superAdmins.includes(String(filters.user_id)) ? { user_id: filters.user_id } : null, error: null };
-      return { data: db.superAdmins.map((user_id) => ({ user_id })), error: null };
+      // Someone added but not joined yet has no account here and never counts.
+      return { data: [...db.superAdmins.map((user_id) => ({ user_id })), { user_id: null }], error: null };
     }
     if (table === "mfa_rollout_assignments") {
       if (operation === "upsert" && db.failAssignment) return { data: null, error: { code: "assignment_failed" } };
@@ -198,6 +199,19 @@ describe("two-person MFA recovery", () => {
     const result = await call("request", { targetUserId: target, reason: "case 1001 verified" });
     expect(result.statusCode).toBe(503);
     expect(mocks.createClient).not.toHaveBeenCalled();
+  });
+
+  it("says whether it is switched on without touching anything", async () => {
+    expect((await call("status")).body).toEqual({ enabled: true });
+    vi.stubEnv("MFA_ADMIN_RECOVERY_ENABLED", "false");
+    expect((await call("status")).body).toEqual({ enabled: false });
+    expect(mocks.createClient).not.toHaveBeenCalled();
+  });
+
+  it("refuses anyone who is not on the super admin list", async () => {
+    mocks.db.superAdmins = ["admin-b", "admin-c"];
+    expect((await call("request", { targetUserId: target, reason: "case 1010 verified" })).statusCode).toBe(403);
+    expect(mocks.db.request).toBeNull();
   });
 
   it("requires a recent TOTP-backed AAL2 session", async () => {

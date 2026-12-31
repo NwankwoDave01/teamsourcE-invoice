@@ -1,6 +1,6 @@
 # Inactivity session handling (preview source only)
 
-The authenticated `/app` and `/admin` routes warn at 58 minutes and expire at
+The authenticated `/app` routes, and every page of the separate super admin dashboard, warn at 58 minutes and expire at
 60 minutes. Public authentication, confirmation and invitation acceptance pages
 do not run the idle controller. Thresholds are centralized in `src/lib/idleSession.ts`.
 

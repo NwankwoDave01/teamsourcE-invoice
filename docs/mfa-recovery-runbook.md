@@ -12,10 +12,12 @@ The pre-request hook is not configured on the live project yet. The migration th
 
 ## Two-person administrative recovery
 
+Super administrators are the people on the `software_owners` list. They ask for and approve a reset on the super admin dashboard ("Lost phone"), which is served on its own address and needs `ADMIN_SITE_URL` set server side.
+
 The recovery API is disabled unless `MFA_ADMIN_RECOVERY_ENABLED=true` is set server side. It requires a recently TOTP-verified AAL2 super administrator for every action. A request must record a support case ID and an out-of-band identity-verification method; never place identity documents, passwords, TOTP secrets, access tokens, or recovery codes in the request.
 
 1. A super administrator other than the target creates a request.
-2. A second, different, recently AAL2-verified super administrator approves it. Both administrators must still have the global `super_admin` role at approval time.
+2. A second, different, recently AAL2-verified super administrator approves it. Both administrators must still be on the super admin list (`software_owners`) and have joined at approval time.
 3. For a super administrator target, both administrators must be separate from the target. This requires at least two active super administrators besides the target.
 4. If there are too few independent super administrators, the endpoint records a `blocked` request with reason `insufficient_independent_superadmins` and performs no factor or session change. Do not override the block or approve it as a single administrator. Escalate to the Supabase organization owner and TS360 security management using a separately approved two-person process. Until that process is authorized, no automatic recovery exists for a sole remaining super administrator.
 5. Once approved, the server first assigns mandatory MFA for the target, then deletes all TOTP factors through Supabase Auth Admin. The user must enroll a new TOTP factor before accessing ERP data. Factor-removal errors remain audited as failed; the mandatory assignment stays in place so a partial deletion cannot unlock the account.

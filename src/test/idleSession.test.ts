@@ -59,7 +59,7 @@ describe("inactivity deadlines", () => {
   it.each(["/", "/auth/login", "/auth/signup", "/auth/confirm", "/auth/accept-invite", "/api-docs", "/application"])("excludes %s", (path) => {
     expect(isAuthenticatedPath(path)).toBe(false);
   });
-  it.each(["/app", "/app/dashboard", "/admin/overview"])("includes %s", (path) => {
+  it.each(["/app", "/app/dashboard"])("includes %s", (path) => {
     expect(isAuthenticatedPath(path)).toBe(true);
   });
   it("accepts timestamp/status only and rejects malformed or future records", () => {

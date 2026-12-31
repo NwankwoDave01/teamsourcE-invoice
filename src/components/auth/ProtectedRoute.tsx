@@ -3,7 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
 import { useCrmAccess } from "@/hooks/useCrmAccess";
 
-export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = false, requireCrmSettings = false, requireCrmCustomRecordsAccess = false, requireAccountingAccess = false }: { requireSuperAdmin?: boolean; requireCrmAccess?: boolean; requireCrmSettings?: boolean; requireCrmCustomRecordsAccess?: boolean; requireAccountingAccess?: boolean }) {
+export function ProtectedRoute({ requireCrmAccess = false, requireCrmSettings = false, requireCrmCustomRecordsAccess = false, requireAccountingAccess = false }: { requireCrmAccess?: boolean; requireCrmSettings?: boolean; requireCrmCustomRecordsAccess?: boolean; requireAccountingAccess?: boolean }) {
   const {
     user,
     mfaRequired,
@@ -57,12 +57,8 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
     return <div className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
 
-  if (requireSuperAdmin && !isSuperAdmin) {
-    return <Navigate to={companyId ? "/app/dashboard" : "/auth/login"} replace />;
-  }
-
   if (requireCrmAccess && (!crmAccess.data?.canAccess || crmAccess.isError)) {
-    return <Navigate to={companyId ? "/app/dashboard" : isSuperAdmin ? "/admin/overview" : "/auth/login"} replace />;
+    return <Navigate to={companyId ? "/app/dashboard" : "/auth/login"} replace />;
   }
 
   if (requireCrmSettings && (!crmAccess.data?.canManageProfiles && !crmAccess.data?.canCustomize || crmAccess.isError)) {
@@ -75,10 +71,10 @@ export function ProtectedRoute({ requireSuperAdmin = false, requireCrmAccess = f
 
   if (requireAccountingAccess
     && !(companyId && (roles.includes("company_admin") || roles.includes("finance_officer")))) {
-    return <Navigate to={companyId ? "/app/dashboard" : isSuperAdmin ? "/admin/overview" : "/auth/login"} replace />;
+    return <Navigate to={companyId ? "/app/dashboard" : "/auth/login"} replace />;
   }
 
-  if (!requireSuperAdmin && !companyId && !isSuperAdmin) {
+  if (!companyId && !isSuperAdmin) {
     return <Navigate to="/auth/login" state={{ reason: "no_active_membership" }} replace />;
   }
 

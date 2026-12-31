@@ -115,20 +115,19 @@ export function hasSameOrigin(req: ApiRequest): boolean {
   if (originHeader === null || hostHeader === null || !hostHeader) return false;
 
   const previewOrigin = vercelPreviewOrigin();
-  const configuredOrigin = configuredSiteOrigin();
   const isVercelPreview = process.env.VERCEL === "1" && process.env.VERCEL_ENV === "preview";
-  const expectedOrigin = isProduction()
-    ? isVercelPreview ? previewOrigin : configuredOrigin
-    : null;
+  // The super admin dashboard has its own address. Both come from deployment settings, never from the request.
+  const expectedOrigins = (isVercelPreview ? [previewOrigin] : [configuredOrigin("AUTH_SITE_URL"), configuredOrigin("ADMIN_SITE_URL")])
+    .filter((origin): origin is URL => origin !== null);
 
   try {
     const requestOrigin = originHeader === undefined
-      ? (isProduction() ? expectedOrigin : developmentOrigin(hostHeader))
+      ? (isProduction() ? expectedOrigins.find((origin) => isTrustedRequestAuthority(req, hostHeader, origin)) : developmentOrigin(hostHeader))
       : parseOrigin(originHeader);
     if (!requestOrigin) return false;
 
-    if (expectedOrigin) {
-      if (requestOrigin.origin !== expectedOrigin.origin) return false;
+    if (isProduction()) {
+      if (!expectedOrigins.some((origin) => origin.origin === requestOrigin.origin)) return false;
     } else if (!isAllowedDevelopmentOrigin(requestOrigin)) {
       return false;
     }
@@ -174,8 +173,8 @@ function parseOrigin(value: string): URL | null {
   }
 }
 
-function configuredSiteOrigin(): URL | null {
-  const configured = process.env.AUTH_SITE_URL;
+function configuredOrigin(setting: "AUTH_SITE_URL" | "ADMIN_SITE_URL"): URL | null {
+  const configured = process.env[setting];
   if (!configured) return null;
   try {
     const url = new URL(configured);

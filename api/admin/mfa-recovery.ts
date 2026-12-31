@@ -18,6 +18,10 @@ function claimsFrom(token: string): Record<string, unknown> | null {
 const handler: ApiHandler = async (req, res) => {
   if (req.method !== "POST") { methodNotAllowed(res, "POST"); return; }
   if (!hasSameOrigin(req)) { respondJson(res, 403, { error: "Cross-origin request rejected" }); return; }
+  // Lets the dashboard leave the button out while the reset is switched off.
+  if (bodyOf(req).action === "status") {
+    respondJson(res, 200, { enabled: process.env.MFA_ADMIN_RECOVERY_ENABLED === "true" && Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY) }); return;
+  }
   if (process.env.MFA_ADMIN_RECOVERY_ENABLED !== "true") { respondJson(res, 503, { error: "Administrative MFA recovery is not enabled" }); return; }
 
   const url = process.env.SUPABASE_URL;
@@ -48,10 +52,10 @@ const handler: ApiHandler = async (req, res) => {
     if (!state.aal2) { respondJson(res, 403, { error: "Authenticator verification is required", code: "mfa_required" }); return; }
 
     const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-    const { data: role, error: roleError } = await admin.from("user_roles").select("user_id")
-      .eq("user_id", session.user.id).eq("role", "super_admin").is("company_id", null).limit(1).maybeSingle();
-    if (roleError) throw roleError;
-    if (!role) { respondJson(res, 403, { error: "Super administrator access is required" }); return; }
+    const { data: owner, error: ownerError } = await admin.from("software_owners").select("user_id")
+      .eq("user_id", session.user.id).limit(1).maybeSingle();
+    if (ownerError) throw ownerError;
+    if (!owner) { respondJson(res, 403, { error: "Super administrator access is required" }); return; }
 
     const body = bodyOf(req);
     const action = body.action;
@@ -71,10 +75,9 @@ const handler: ApiHandler = async (req, res) => {
       }
       const { data: target, error: userError } = await admin.auth.admin.getUserById(targetUserId);
       if (userError || !target.user) { respondJson(res, 404, { error: "Target account not found" }); return; }
-      const { data: superAdminRows, error: superAdminError } = await admin.from("user_roles").select("user_id")
-        .eq("role", "super_admin").is("company_id", null);
+      const { data: superAdminRows, error: superAdminError } = await admin.from("software_owners").select("user_id");
       if (superAdminError) throw superAdminError;
-      const superAdmins = new Set((superAdminRows ?? []).map((row) => row.user_id));
+      const superAdmins = new Set<string>((superAdminRows ?? []).flatMap((row) => row.user_id ? [row.user_id] : []));
       const independentAdmins = [...superAdmins].filter((id) => id !== targetUserId);
       const { error: expireError } = await admin.from("mfa_recovery_requests").update({ status: "expired" })
         .eq("target_user_id", targetUserId).in("status", ["pending", "approved"]).lte("expires_at", new Date().toISOString());
@@ -107,10 +110,9 @@ const handler: ApiHandler = async (req, res) => {
       if (!recovery) { respondJson(res, 404, { error: "Pending recovery request not found or expired" }); return; }
       if (recovery.target_user_id === session.user.id) { respondJson(res, 403, { error: "The target account cannot approve its own recovery" }); return; }
       if (recovery.requested_by === session.user.id) { respondJson(res, 403, { error: "A different administrator must approve this request" }); return; }
-      const { data: superAdminRows, error: superAdminError } = await admin.from("user_roles").select("user_id")
-        .eq("role", "super_admin").is("company_id", null);
+      const { data: superAdminRows, error: superAdminError } = await admin.from("software_owners").select("user_id");
       if (superAdminError) throw superAdminError;
-      const superAdmins = new Set((superAdminRows ?? []).map((row) => row.user_id));
+      const superAdmins = new Set<string>((superAdminRows ?? []).flatMap((row) => row.user_id ? [row.user_id] : []));
       if (!superAdmins.has(recovery.requested_by) || !superAdmins.has(session.user.id)) {
         const { error } = await admin.from("mfa_recovery_requests").update({ status: "blocked", result_code: "recovery_admin_role_changed" })
           .eq("id", requestId).eq("status", "pending");

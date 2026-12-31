@@ -104,6 +104,7 @@ beforeEach(() => {
   vi.stubEnv("SUPABASE_URL", "https://project.supabase.co");
   vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "publishable-key");
   vi.stubEnv("AUTH_SITE_URL", "https://app.example.com");
+  vi.stubEnv("ADMIN_SITE_URL", "");
   vi.stubEnv("VERCEL", "");
   vi.stubEnv("VERCEL_ENV", "");
   vi.stubEnv("VERCEL_URL", "");
@@ -315,6 +316,30 @@ describe("Vercel-managed Supabase sessions", () => {
     expect(mocks.auth.signOut).toHaveBeenCalledOnce();
     expect(mocks.rpc).toHaveBeenCalledWith("current_mfa_access_state");
     expect(mocks.rpc).not.toHaveBeenCalledWith("complete_business_registration");
+  });
+
+  it("answers the super admin address only once the deployment names it", async () => {
+    const reads = async (host: string) => {
+      const { response, result } = makeResponse();
+      await authHandler(makeRequest("GET", "/api/auth/session", undefined, { host, "sec-fetch-site": "same-origin" }), response);
+      return result.statusCode;
+    };
+    const signIn = async (host: string, origin: string) => {
+      const { response, result } = makeResponse();
+      await authHandler(makeRequest("POST", "/api/auth/logout", {}, { host, origin }), response);
+      return result.statusCode;
+    };
+    expect(await signIn("admin.example.com", "https://admin.example.com")).toBe(403);
+    vi.stubEnv("ADMIN_SITE_URL", "https://admin.example.com");
+    expect(await signIn("admin.example.com", "https://admin.example.com")).toBe(200);
+    expect(await signIn("app.example.com", "https://app.example.com")).toBe(200);
+    expect(await reads("admin.example.com")).toBe(200);
+    // One address can never act for the other, and nothing else is let in.
+    expect(await signIn("app.example.com", "https://admin.example.com")).toBe(403);
+    expect(await signIn("admin.example.com", "https://app.example.com")).toBe(403);
+    expect(await signIn("admin.example.com.attacker.example", "https://admin.example.com")).toBe(403);
+    vi.stubEnv("ADMIN_SITE_URL", "http://admin.example.com");
+    expect(await signIn("admin.example.com", "http://admin.example.com")).toBe(403);
   });
 
   it("rejects unconfigured or insecure canonical origins and header-injected redirects", async () => {
